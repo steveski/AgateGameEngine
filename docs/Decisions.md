@@ -1,0 +1,683 @@
+# Onyx Decision Log
+
+Every deviation from `docs/Architecture.md` or a design document gets an entry here (Arch §17.6): date, context,
+decision, consequences, affected documents. The affected documents are updated in the same commit, so this log is the
+history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
+edit this file (Roadmap §0).
+
+## 2026-12-02 — Phase 1 gate
+
+**Context.** The Phase 1 gate (Roadmap Phase 1, Arch D74) asked the user to approve the design, to answer U1–U7 and to
+accept or strike each data addition of Arch §0. The user's reply, verbatim: "U! yes, U2 none, U3 yes, U4 I added an
+origin to github already, U5 no I don't want any further costs incurred, U6 yes, U7 yes, all". "U!" is U1, and "all"
+accepts every data addition. The reply answers every gate question and objects to nothing, so it is the design approval
+that Roadmap Phase 1 asks for, including Arch §1's non-goals (the undo scope of D65), WP 2.0's `.claude/settings.json`
+(it enables the `onyx` MCP server and pre-allows the `mcp__onyx__*` tools) and WP 2.3's commit hooks
+(`core.hooksPath=.githooks`, D47). The six residual items that the design verification left after its two fix rounds,
+held for these answers because S1.0 depended on U3, are fixed with them (under "Residual verification items"). Facts the
+orchestrator checked on 2026-12-02:
+- `origin` is a public GitHub repository (GitHub's REST API answers for it without authentication) and still empty (no
+  refs); a git credential helper is configured, so pushes use the user's own git credentials; the `gh` CLI is not
+  authenticated.
+- podman is not installed on the dev box; docker is, and D45 refuses docker.
+- GitHub's billing documentation: standard GitHub-hosted runners are free for public repositories; larger runners are
+  billed in every repository; a private repository's runner minutes count against a free quota and can then be billed.
+
+**Answers.**
+
+| Question | Answer | Consequence | Affected documents |
+|---|---|---|---|
+| U1: asio 1.39.0 | Approved ("U! yes") | asio 1.39.0 (BSL-1.0) joins the locked pins: WP 2.1 vendors it and records its archive SHA-256 with `Vendor.py update`, `OnyxEditorLib` links it unconditionally, and WP 4.2's TCP transport is asio only (D27); the POSIX `poll` / WinSock `WSAPoll` transport, the alternative the user declined, is not planned | Arch D27, §0, §2, §3.1; Dependencies §1, §4; Automation.md §10.1, §19, §21; Roadmap 2.1, 4.2 |
+| U2: engine license | None ("U2 none") | The engine gets no license: it is proprietary, all rights reserved by its owner, and the repository has no `LICENSE` file; exports still ship the license texts of every third-party `Player` entry, so an export's `LICENSES/` holds third-party texts only (no `Onyx.txt`; E12's expected license set has no engine entry); third-party attribution files such as `Tests/Data/Notice.md` stay | Arch §0, §2; Dependencies §1; Export.md E12, §6.3, §17 |
+| U3: release containers | Approved ("U3 yes") | `Scripts/Package.py` builds Linux release runtimes in rootless podman exactly as D45 states; the user installs rootless podman on the dev box before the Phase 10 gate, whose release gate runs the first real container build (WP 10.3's tests use a fake `podman`), and the report of the gate before Phase 10 reminds the user; every branch for a declined U3 became D46's contingency for a release gate whose container path cannot run, under the S1.0 rule | Arch D46, §0, §14, §15, §16.1, §18; Dependencies §1, §8; Export.md E16, §10, §11, §16, §17; Automation.md §15; Testing.md §2.1, §5.3, §10.4, §15, §19; Requirements.md §1; Roadmap §0, 12.4, 12.5, Phases 10, 11, 12 and the final demo |
+| U4: CI remote | Created ("U4 I added an origin to github already") | The user's public GitHub repository is `origin` (still empty); CI runs there on standard GitHub-hosted runners at no cost, and from the Phase 2 gate on the orchestrator pushes `main` (the gate-tested `HEAD`, D116) with the user's own git credentials after checking that `origin` is still public, so the Phase 1 commit reaches `origin` with that first push (D117); `ONYX_CI_TOKEN` is optional; the `release-linux` job runs `packaging` except `Packaging.Storage: *` through the new `Scripts/Ci/Jobs.json` step field `Exclude`, since its container has no podman; the private-repository wording and every branch for a declined U4 are gone | Arch D80, D108, D116, D117, §0, §1, §2, §16.7, §17.2, §17.4, §18; Dependencies §8; Requirements.md §1; Testing.md §1, §10.1, §10.3, §12, §18, §19; Export.md §14; Research/RHI.md §9; Roadmap §0, 2.0, 2.3, 12.3, Phases 1, 2, 5, 12 |
+| U5: agent-run credential and budget | Declined ("U5 no I don't want any further costs incurred") | No Console API key, no `apiKeyHelper`, no per-token billing and no run with the user's own credential either, so no agent run executes (D118). This answer is D118's standing `NotVerified` acceptance of every `AgentRun` proof and of every proof that reads an agent run's output, which WP 2.3 records in `Scripts/ToolVersions.json` citing this entry's heading and every gate report lists; the user may withdraw it or grant U5 at any later gate (a grant removes the entry and records the per-run cost caps as `Scripts/ToolVersions.json` `AgentRunGrant`, and every due run runs at the next gate). The model-free machinery is still built and gated (`AgentRun.py` with its self-tests on fakes, the prompts, the agent-facing documents and their lints, the MCP server and its scripted-client tests), and B22 gains the model-free proofs `CoverageCheck` (4), `Lint: AgentRun self-test` (4) and `CoEditing: *` (11); WP 12.5 runs nothing and has nothing to merge; the Phase 12 final demo stays the user's own check with their own Claude Code login, outside the gates | Arch D68, D107, D118, §0, §2, §3.5, §12.2, §17.4, §18; Requirements.md §1, B22, M3; Testing.md T2, §1, §2.2, §2.4, §4.3, §10.1, §10.4, §18, §19; Dependencies §8; Automation.md §15; Export.md §16; Roadmap §0, 2.3, 4.6, 12.1, 12.5, 12.6, Phases 2, 4, 12 and the final demo |
+| U6: download hosts | Approved ("U6 yes") | `Vendor.json` `ApprovedHosts` lists `www.lua.org` and `dl.polyhaven.org` besides GitHub's archive hosts; `Vendor.py` still refuses any other host, and the manual-download fallback is not planned | Arch D105, D115, §0; Dependencies §1, §7.1, §7.2; Roadmap 2.1 |
+| U7: macOS compiler floor | Approved ("U7 yes") | The macOS floor is Apple Clang 16 (Xcode 16.0), deployment target still macOS 12.0, verified by the `macos` CI job (`macos-15` with Xcode 16.0); toolchain tables say Apple Clang 16+ (Xcode 16.0+), and no Apple Clang 15 floor or "Apple Clang 15 not verified" item remains | Arch D104, §1, §18; Dependencies §8; CodeStyle §4, §8; Testing.md §10.4, §12; Core.md §8; Scripting.md §16; Research/Automation.md §9; Research/SimulationScripting.md §6; Roadmap §0 |
+| Data additions | All accepted ("all") | WP 2.1 vendors `Vendor/MiniaudioTestData`, `Vendor/GltfSampleAssets` (it pins the commit and stops and asks the user if the subset exceeds 30 MiB) and `Vendor/FontLicenses` (it pins the `google/fonts` commit), and `stb_vorbis.c` comes with WP 2.0's Stb; the fallbacks (WAV-only import, no OGG import, the Onyx-authored replacement glTF fixtures, ProggyClean as `Mono`) are not planned, while `GltfFixtureWriter` stays for the synthetic `cgltf_write` files; proof names stay independent of fixtures | Arch D26, §0; Dependencies §1, §2, §3; Requirements.md §1; Audio.md §14; Assets.md §2.1, §13; Export.md §6.3; Roadmap 2.1, 3.2, Phases 3, 6 |
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D26 | Built-in fonts Roboto-Medium and Cousine-Regular from the pinned Dear ImGui tag, with their license texts in `Vendor/FontLicenses`; no `ProggyClean.ttf` fallback | A fallback font that the user's acceptance of `Vendor/FontLicenses` makes unnecessary | Arch §0; Dependencies §3; Export.md §6.3 |
+| D27 | asio 1.39.0 (BSL-1.0) is a locked pin since the user approved it (U1), confined to one `.cpp`; `OnyxEditorLib` links it on every platform, and no fallback transport is planned | The open U1 question and the Onyx `poll`/`WSAPoll` fallback behind the same interface | Arch §2, §3.1; Dependencies §1, §4; Automation.md §10.1, §19, §21; Roadmap 2.1, 4.2 |
+| D46 | Every release gate checks the native `linux-gcc-dist` runtime (Dist parity, symbol scan, license check) and, with `build/Runtimes/Linux/` removed first, builds the tested tree's container runtime with `Package.py --platform linux --container podman --no-install`, installed beside no editor, and every gate first removes `bin/Runtimes/` from the build directory of each preset it runs; only where the `Package.py` step exits 3 because D45's container path cannot run (podman unavailable, or the pinned image or snapshot unobtainable) does `--gate release` record each container case that then skips as `NotVerified` with `Package.py`'s reason in the release `GateRecord` and pass when every other case passes (any other `Package.py` failure, or a container case that skips after a successful build, fails it), while `Containers.Status` stays `Approved` and Linux exports say `Distributable: false`; no gate step needs an acceptance: `--check-requirements` reads the user's acceptances from the working tree that the `N.gate` commit then records and fails unless every `NotVerified` item that the records report is accepted, and accepted CI failures (D108) and agent-run proofs (D118) take the same route; a Dist/Release `StateHash` mismatch always fails the release gate | U3 is approved, so the branch for a declined U3 became a contingency; under D116's order Phase 10's own gate could not close when the container path cannot run, because the release gate needed an acceptance that only the later `N.gate` commit records, and an acceptance written into the working tree first gives the release `GateRecord` a tree that is not `HEAD`'s (S1.0); no gate step built the container runtime, so the container cases checked whatever runtime an earlier `Package.py` run had left, possibly of an earlier tree (with none, S1.0's rule would have recorded them `NotVerified` even with podman installed), and a failing container build went unseen; a runtime that `Package.py`'s default install or `AgentRun.py setup` left beside an editor took precedence over the dev player in the `export` cases (Export.md §5, §17); and `Package.py`'s exit 3 also covered defects of the repository's own container setup (`Containers.Status` not `Approved`, storage outside `.cache/containers/`), which would have become items to accept instead of failures (they exit 1 now, Export.md §10) | Arch §0, §3.5, §14, §15, §16.1, §16.6, §17.4, §17.5, §18; Testing.md §2.1, §5.3, §10.1, §10.2, §10.4, §13, §15, §18, §19; Export.md E16, §10, §11, §16, §17; Requirements.md §1; Dependencies §8; Roadmap §0, Phases 2, 10, 11, 12 |
+| D68 | `AgentRun.py` refuses unless `Scripts/ToolVersions.json` records a U5 grant (no `NotVerified` entry accepts `AgentRun` proofs, since a grant removes D118's, and the per-run cost caps that the user set with it are recorded) and a credential is set, both checked before any `claude` process starts, whatever credential the environment holds; `--max-budget-usd` takes the run's recorded cap | With U5 declined, an `ANTHROPIC_API_KEY` that the environment holds for another purpose would have started runs billed per token, with no defined cap | Arch §12.2; Dependencies §8; Testing.md §10.4, §18; Roadmap 4.6, Phase 4 |
+| D80 | The weston-headless Wayland smoke runs in CI (§16.7) | The U4 condition on the smoke | Arch §18 |
+| D104 | Xcode 16.0's Apple Clang 16 on `macos-15` is the macOS floor the user approved (U7) | U7's open proposal | Arch §1, §18; Dependencies §8; CodeStyle §4, §8; Testing.md §10.4, §12; Core.md §8; Scripting.md §16; Research/Automation.md §9; Research/SimulationScripting.md §6 |
+| D105 | Downloads outside GitHub come only from hosts the user approved at a gate: `www.lua.org` and `dl.polyhaven.org`, both approved at the Phase 1 gate (U6); no manual-download fallback | The open U6 question and its offline manual fallback | Arch §0; Dependencies §1, §7.2; Roadmap 2.1 |
+| D107 | A proof that a user-accepted `NotVerified` item covers (D46's container cases, a CI job accepted at its gate, D118's agent-run proofs) holds by that acceptance | "User-declined decisions" no longer fit: U3 and U4 are granted, and U5's decline carries a standing acceptance | Arch §16.6; Requirements.md §1; Testing.md §10.1, §18; Roadmap Phase 2 |
+| D108 | `--fetch-ci` reads the job results of the gate-tested `HEAD` through the GitHub REST API under D117 | A required U4 token for the results of a public repository | Arch §16.7, §18; Testing.md §10.1; Dependencies §8 |
+| D115 | `Vendor.json` `ApprovedHosts` lists GitHub's archive hosts plus `www.lua.org` and `dl.polyhaven.org` (U6, D105), and `Vendor.py` refuses any other host, with no manual-file instruction | The declined-U6 case and its manual files | Dependencies §7.1, §7.2; Roadmap 2.1 |
+| D116 | The phase end's push of the gate-tested `HEAD` follows D117 at every gate from Phase 2 | The U4 condition on the push | Arch §17.2, §17.4; Roadmap §0; Testing.md §10.1 |
+| D117 | CI runs on the user's public GitHub repository (`origin`, created by the user at the Phase 1 gate, U4) and costs nothing: `ci.yml` uses only standard GitHub-hosted runners, never larger or self-hosted runners and never paid services; before each push the `pre-push` hook runs `RunTests.py --check-origin`, which refuses the push unless GitHub's REST API shows that the pushed repository is public, and the phase-gate procedure then stops and asks the user; the orchestrator pushes `main` with the user's own git credentials, never with `--no-verify`, never force-pushes and never pushes WP branches; `RunTests.py --fetch-ci` reads the runs and jobs of the public repository without authentication and uses `ONYX_CI_TOKEN` only when it is set (never logged or written), stopping with a message that names `ONYX_CI_TOKEN` on a 401, 403 or 404 response or when the rate limit is reached | U4's plan of a private repository with a required token: the user chose a public repository and declined any further cost (U5), GitHub bills larger runners in every repository and a private repository's runner minutes beyond its free quota, and the unauthenticated API limit (60 requests per hour) covers one gate's job results | Arch §0, §1, §2, §16.7, §17.2, §17.4, §17.6, §18, D80, D108, D116; Dependencies §8; Requirements.md §1; Testing.md §1, §10.1, §10.3, §12, §18, §19; Export.md §14; Roadmap §0, 2.0, 2.3, 12.3, Phases 1, 2 |
+| D118 | U5 is declined, so no agent run executes. The user's Phase 1 gate answer is the standing `NotVerified` acceptance of every `AgentRun` proof and of every proof that reads an agent run's output (`Examples/Trifall/**`, `Tests/AgentRuns/<Run>/Attempts/**`, `Tests/Scenarios/AgentRuns/*.jsonl`, `Golden System/Trifall/*`), which WP 2.3 records as one `Scripts/ToolVersions.json` `NotVerified` entry citing the `docs/Decisions.md` heading "2026-12-02 — Phase 1 gate"; the tests that read those outputs are registered only when their input exists, so no `OX_TEST_PENDING` marker waits for a run; every gate report lists the accepted items; if the user grants U5 at a later gate, the entry is removed and every due agent run runs at the next gate | Agent-run proofs due from the Phase 4 gate, and Trifall's checks that read run output, with no credential to run them: the user declined any further cost, while B22 keeps the model-free automation and MCP tests and the Phase 12 final demo, which the user runs with their own Claude Code login | Arch §0, §2, §3.5, §12.2, §17.4, §17.6, §18, D68, D107; Requirements.md §1, B22, M3; Testing.md T2, §1, §2.2, §2.4, §4.3, §10.1, §10.4, §18, §19; Dependencies §8; Automation.md §15; Export.md §16; Roadmap §0, 2.3, 4.6, 12.1, 12.5, 12.6, Phases 2, 4, 12 and the final demo |
+
+### Residual verification items
+
+| Item | Fix | Affected documents |
+|---|---|---|
+| R3#17 | The per-environment promise reads the same everywhere, the optional parts (c) and (d) included: the macOS universal slices are different `Architecture`s, so physics hashes are promised only within one environment; world matrices may differ across environments (platform, compiler or math library), and `StateHash` equality is promised only within one environment; the offline PCM hash is comparable, and cooked bytes are identical, only within one environment; each cites Arch §14, D94, and Export.md E14's rationale gives the same cooked-bytes scope, citing Assets.md §11. The risk row that the item placed in Assets.md §16 is in §14 | Physics.md §10; Scene.md §11; Audio.md §8; Assets.md §11, §14; Export.md E14; the "Determinism wording" row of the fix-round-2 entry below |
+| S0.5 | Audio.md §15's Windows COM row: the Null-mode fallback and thread cases call `ma_context_init({ ma_backend_null })`, which runs `CoInitializeEx` on the test's main thread (`miniaudio.h:43403` → `:43155`), so `windows` and `windows-min` exercise the COM path from the Phase 8 gate (Arch D108), and only opening a real WASAPI device stays a review item. Its platform row, one statement with S1.6 item 2, drops the Phase 12 manual device check that no Roadmap item scheduled: `windows`, `windows-min` and `macos` run the Offline and Null tests from the Phase 8 gate, a failure is fixed there or recorded in a `KI-8-<n>` file that the user accepts as `NotVerified`, and device opening and playback on WASAPI and CoreAudio stay review items. Renderer.md §23 as under S1.6 | Audio.md §15; Renderer.md §23; D108's affected documents in the fix-round-1 entry and the "CI mitigations" row of the fix-round-2 entry below |
+| S1.0 | The chosen rule, for every `NotVerified` acceptance: no gate step needs an acceptance that is committed only after it. `--gate release` records each container case it could not run (one that skips after the gate's `Package.py` step exits 3, D46) as `NotVerified`, with its reason, in the release `GateRecord` (new field `NotVerified[]`; `Summary.json` `NotVerified[]` holds `{Name, Reason}`) and passes when every other case passes; a Dist/Release `StateHash` mismatch always fails it. Only `--check-requirements` checks acceptances: it reads `HEAD`'s `GateRecord`s and, from the working tree, the acceptances that the `N.gate` commit then records (`Scripts/ToolVersions.json` `NotVerified` entries `{Decision, Items[], Reason}`, each citing the `docs/Decisions.md` heading of the user's acceptance, which must exist), and fails unless every `NotVerified` item that the records report is accepted; it reads the acceptance headings and a CI job's `KI-N-<n>` file from the working tree too, and an accepted container case counts only while `HEAD`'s `docs/Decisions.md` lacks its heading, so each release gate that cannot run the container path asks the user again. Chosen over an `N.amend-<k>` acceptance followed by a rerun of both gates and over an acceptance before the Phase 10 gate, because it removes the circular dependency without rerunning gates and every acceptance (container cases, CI failures, agent runs) now takes one route, the one that CI and agent-run acceptances already took, so D116's order stays unchanged. Nits: Testing.md §5.3's growth puts release-runtime parity in Phase 10, and Arch §16.6 and this log say that no attempt is added after the counting gate instead of "only at" it (the Trifall and workflow runs add their attempts in WP 12.5, and Trifall's dry run is at the Phase 10 gate) | Arch D46, §16.6, §17.4, §17.5; Testing.md §5.3, §10.1, §10.2, §10.4, §13, §15, §18, §19; Export.md E16, §16, §17; Requirements.md §1; Dependencies §8; Roadmap §0, Phases 2, 10; the fix-round-2 entry below |
+| S1.6 | Renderer.md §23's MoltenVK row, one accurate statement with S0.5 item 3: sample counts use caps gating, which the capabilities and `PipelineCache` cases of `Scripts/Ci/MacOSRHICases.txt` cover in the `macos` job against the bundled MoltenVK from WP 12.3; renderer GPU tests do not run on macOS, so fast math and cube storage views stay review items, backed by the bit-pattern finite tests (Renderer.md §20) and the cube writes that the `Environment` GPU cases prove on lavapipe (§22). Audio.md §15 as under S0.5. Item 3, the chosen meaning: "ported research probes" are the module WPs' own `unit` cases, each ported by the WP that owns the probed code (Arch §16.7, Testing.md §12), so WP 12.3 lists none and covers only its own work (the `golden` job and its container, the macOS LunarG SDK with `MacOSRHICases.txt`, the Wayland smoke, the Windows lavapipe evaluation, the fixes of CI known issues), and Export.md §14 drops "and WP 12.3 finalizes them". Item 4: the macOS RHI probe cases run from the Phase 12 gate (WP 12.3). Item 5: Testing.md §19's Phase 5 row reads the validation layer on CI from the Phase 5 `--fetch-ci` summaries of `linux-clang` and `linux-asan` | Renderer.md §23; Audio.md §15; Arch §16.7, §18; Testing.md §12, §19; Export.md §14; Research/RHI.md §9; Roadmap 12.3 |
+| S2.0 | Testing.md §19's Phase 12 row states the workflow-run condition as Roadmap Phase 12 and Arch §12.2 do: `InstructionFiles` holds the session root's `CLAUDE.md` and nothing outside the session root except a managed policy `CLAUDE.md` (Arch D110); the optional case "a logged managed-policy `CLAUDE.md` path passes" joins the workflow part of `Lint: AgentRun self-test` | Testing.md §18, §19; Roadmap Phase 12 |
+| S2.1 | Item 1, the preferred fix: `VK_LOADER_LAYERS_DISABLE=set:~implicit~` has its own row for every device-creating CTest label (`gpu golden scenario feature export packaging perf`, the soak included), and Dependencies §8 says "every device-creating CTest label"; the `ONYX_SETTINGS_DIR` rationale says that a windowed player started by a script "never reads or writes its `Settings.json` under `~/.config/`", since the Vulkan loader still scans `~/.config/vulkan/` read-only (Dependencies §8). Item 2: this log's fix-round-1 facts bullet notes that fix round 2 dropped sccache, and D110's affected documents add Testing.md §8.3 and §10.1 | Testing.md §2.3; Dependencies §8; the fix-round-1 entry below |
+
+**Consequences.** Arch §0 gains D117 and D118 and records the answers in "User decisions at the Phase 1 gate (answered
+2026-12-02)", with a Status column for the data additions; D26, D27, D46, D68, D80, D104, D105, D107, D108, D115 and
+D116 are refined, and Arch's status line and §17.6 name the gate answers. asio 1.39.0 joins the locked pins; no other
+pin changed. Requirements.md B4 records that U1–U7 were asked together and answered, and its proof
+`Decision Phase 1 gate` reads this heading. The user installs rootless podman on the dev box before the Phase 10 gate,
+and the report of the gate before Phase 10 reminds the user; a release gate whose container path still cannot run
+follows D46, and `--check-requirements` then passes only once the user has accepted its `NotVerified` container cases.
+The orchestrator makes the first push at the Phase 2 gate: the gate-tested `HEAD` of `main`, which brings the Phase 1
+commit to `origin`. Before each push the `pre-push` hook (`RunTests.py --check-origin`) checks through GitHub's REST
+API that `origin` is still public, else the push is refused and the orchestrator asks the user; the orchestrator pushes
+with the user's own git credentials, never with `--no-verify`, never force-pushes and never pushes WP branches, and
+CI runs only on pushes to `main` and only on standard GitHub-hosted runners, so CI costs nothing (D117, Arch §16.7). No
+agent run executes and nothing is billed per token: `AgentRun.py` refuses every run until a U5 grant is recorded,
+whatever credential the environment holds (D68, D118); every gate report lists the agent-run items that the user's
+answer accepts. The Phase 1 documents with this entry form the first bootstrap commit (`Phase: 1`,
+`Work-Package: 1.gate`, Arch D74); the orchestrator then tags `phase-1` and pauses.
+
+**Bootstrap review.** Verdict: approve by fresh-context reviewer (Arch D74). The review of the Phase 1
+documents found every Roadmap Phase 1 criterion met and no blocking item. Its non-blocking notes were applied afterwards:
+- the `pre-push` hook with `RunTests.py --check-origin` makes D117's public-origin check mechanical;
+- `linux-asan` installs clang-format and clang-tidy 23 and lavapipe (Testing.md §12);
+- the `Vendor/MiniaudioTestData/data/` paths;
+- CodeStyle.md's authority sentence;
+- a table cell in Research/Automation.md.
+
+A second fresh-context review of those edits asked for three fixes: no push with `--no-verify`, the `--check-origin`
+exit codes, and D117's affected documents. After they were applied it approved.
+
+## 2026-12-02 — Design verification fix round 2 (Phase 1)
+
+**Context.** A second verification pass re-checked the fix-round-1 changes and reported residual gaps in 19 issues:
+the requirements check could not pass at the Phase 11 gate or at any gate after v1 (proofs whose tests only the
+release gate runs), and Testing.md read its JUnit files and `Empty` steps differently from Arch; the feature-matrix
+universe had no implementer and the Feature Test's main-run records no selection rule; the per-environment determinism
+wording, the MSVC side of the Lua header pragma and the exporter's `PlayerVersionInfo` disagreed with the rest of the
+design; the round-1 entry below missed two refined decisions and document schemas lacked their envelope; ten CI
+mitigations still pointed at Phase 12, CI results had no defined commit, CI step authorship was double and the
+validation-layer question waited for WP 12.3 while the Linux GPU jobs ran from Phase 5; the EnTT exemption, the
+multi-file license texts and the `RunTests.py` synopsis were half applied; an MCP instruction unit cited an unlisted
+tool; Trifall's `-text` byte lock cannot outrank the example's own `.gitattributes`; the pak rerun did not exist at the
+Phase 10 gate and dropped `--tests` and `--fixed-dt`; the workflow-run part of `Lint: AgentRun self-test` sat in
+Phase 4 although its code is WP 12.1's, and a `repository` run in a worktree would read the user's own local settings;
+some CTest labels, the soak script and sccache could still reach the user's home; and the commit audit failed in a
+reused clone while the post-v1 flow had no route to shared files. The chief architect fixed all of them; choices
+between alternatives are under "Conflicts decided". Facts verified for this entry (sources inside the repository):
+- Claude Code (cached `settings.md`, "Where Claude Code keeps the local file in a git repository", and
+  `permissions.md`): in a worktree Claude Code reads and writes `.claude/settings.local.json` at the main checkout's
+  root and keys workspace trust there; a git repository nested inside another is its own trust root.
+- Claude Code (cached `memory.md`): `.claude/AGENTS.md` loads at session start like `AGENTS.md` when no `CLAUDE.md`
+  counts; `InstructionsLoaded` hooks do not fire for an `AGENTS.md` read through the Project instructions setting but
+  do for one that a `CLAUDE.md` imports; `settings-reference.md` lists `allowManagedHooksOnly` and `disableAllHooks`,
+  which stop hooks from running.
+- The pinned nlohmann/json guards its GCC pragmas with `#ifdef __GNUC__` (`json/include/nlohmann/json.hpp:3713`), and
+  its changelog records MSVC warning C4068 "unknown pragma 'GCC'" (`.cache/research/json/ChangeLog.md:715`); CMake's
+  Ninja generators pass MSVC's `-external:I` for SYSTEM includes from VS 16.10 (cached `release_3.22.html`).
+- The pinned Vulkan-Headers `LICENSE.md` only links to its license texts, `LICENSES/Apache-2.0.txt` (SHA-256
+  `cfc7749b…`, as Dependencies §3 states) and `LICENSES/MIT.txt`; NVRHI keeps `LICENSE.txt` and
+  `ThirdPartyLicenses.txt`; ImGui's `docs/FONTS.md` gives Roboto Apache-2.0 and Cousine OFL-1.1.
+- The Vulkan loader scans `$XDG_CONFIG_HOME` (else `~/.config`) and `$XDG_DATA_HOME` (else `~/.local/share`) for layer
+  manifests, and `VK_LOADER_LAYERS_DISABLE=~implicit~` disables every implicit layer (cached
+  `LoaderLayerInterface.md`).
+- Taken from the tools' manuals, not from the cache, and proven by the build or test that first uses them: MSVC's
+  `#pragma system_header` (VS 2019 16.10 and later; the `windows` and `windows-min` CI builds of `OnyxVendorSmoke`),
+  ccache's `-k`/`--get-config` (WP 2.0's configure check under the opt-in `OX_USE_CCACHE`), and git's attribute
+  precedence, in which a `.gitattributes` in a deeper directory overrides the root file for the paths below it (the
+  CRLF cases of `Lint: AgentRun self-test` and of the `Lint: Trifall provenance` self-test).
+
+**Consequences.** Arch §0 gains D116, and D17, D71, D94, D99, D106, D107, D108, D110, D111, D112, D113, D114 and D115
+are refined; U4 pushes the gate-tested `HEAD`. Every phase gate whose due set holds Phase 10 also runs `--gate
+release`, Phase 11 and every post-v1 gate included, and the phase end follows one order (D116). `Scripts/AgentRun.py`
+and `T/Lint/AgentRun/**` move 4.6 → 10.4 → 12.1, so the Phase 10 agent run has the pak rerun and the workflow-run
+self-test lands with its code in Phase 12. The `repository` workflow run uses a local clone. `Examples/Trifall/` is
+content-locked through git's own normalization instead of a root `-text` rule. sccache is no longer supported. WP 10.2
+receives `PlayerReport*` to fill `Environment`, and WP 12.6 the orchestrator's gate-recorded known-issue files. No pin
+changed. The Phase 1 gate still needs the user's answers to U1–U7 and the data additions.
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D116 | Phase end in a fixed order on the gate-tested `HEAD`: `--gate phase`, `--gate release` whenever Phase 10 is in the due set, the agent run, the push and `--fetch-ci`, `--check-requirements`, then the `N.gate` commit and its `phase-N` tag | The Phase 11 gate and every post-v1 gate failing on release-only proofs (`Packaging.DistParity: *`, `Packaging.Export: *`, `Fuzz: *`, `Soak: *`); "the gate commit" holding the acceptance of its own CI failures | Arch §0 U4, §16.6, §16.7, §17.4, D107, D108; Requirements.md §1; Testing.md §10.1, §10.2, §12, §18, §19; Dependencies §8; Roadmap §0, Phases 2, 10, 11 |
+
+**Refined decisions.** D17 and D94 (the determinism promise holds within one environment, not per build and machine);
+D71 (the `repository` workflow run is a local clone, never a worktree); D99 (the forwarding headers' pragma depends on
+the compiler; the fake-header test runs in GCC and Clang presets, and the Windows CI builds prove MSVC's branch); D106
+(a label may also be empty in the worktree of its first-test WP; `Empty` steps list `"JUnit": null`); D107 (one CTest
+rule: a Passed result in at least one listed JUnit file and no other result in any; golden results count only from a
+case that passed in the gate; an `AgentRun` proof reads the run's last attempt); D108 (CI results belong to the
+gate-tested `HEAD`; WP 2.3 writes every job but `golden` and every step of Phases 2–11; the validation layer is settled
+at the Phase 5 gate; WP 12.3 fixes the causes of open CI known issues and WP 12.6 closes the files); D110
+(`.claude/AGENTS.md` excluded, the session root's `CLAUDE.md` required in the log, `<repo>` paths; every child process
+of an agent run and every demo gets the cache variables and `VK_LOADER_LAYERS_DISABLE=~implicit~`; CTest sets
+`XDG_CACHE_HOME` and `ONYX_SETTINGS_DIR` for every label and `MESA_SHADER_CACHE_DIR` for every device-creating one;
+ccache only, with absolute paths, `-Xclang -fno-pch-timestamp` with Clang and configure checks of `ccache -k cache_dir`
+and `ccache -k sloppiness`); D111 (a `player.run` hash takes part in self-consistency and expectation updates only when
+comparable; the pak rerun mirrors every hash-relevant argument and is WP 10.4's; the exporter's version probe reads
+`Environment` and never compares it); D112 (the template's `AGENTS.md` and `CLAUDE.md` move to 12.4, not all six agent
+files); D113 (the audit checks each named record where it exists; the work-package rules apply in every phase, and
+post-v1 changes reach shared files through orchestrator amendments); D114 (content lock through git's normalized content
+instead of a `-text` byte lock); D115 (`URL` or `Archive`/`Member` sources, a member's own hash, and `License.Files`).
+
+### Conflicts decided
+
+| Conflict | Decision | Why |
+|---|---|---|
+| Release-only proofs after Phase 10: due only at gates that run `--gate release` versus running the release gate at every later gate | Every gate whose due set holds Phase 10 runs `--gate release` (D116) | "Once due, always due" keeps one meaning, and Dist parity, packaging, fuzzing and the soak stay proven after every later change, the GUI phase and post-v1 batches included; the price is the release steps' time at those gates |
+| `FeatureUniverse.json`: a 10.0 amendment of `CoverageRecorder`, a transfer of `CoverageRecorder*.cpp` to 10.4, or the Feature Test harness | The harness (`T/System/Feature/`, WP 10.4) writes it | Arch §16.4 and Renderer.md §5 already named the harness, and no shared test-support file changes hands in Phase 10 |
+| Main-run selection: a list of case names in two scripts versus a recorded flag | `TestCaseRecord.MainRun`, set through `RecordEditor`/`RecordPlayer` | `RunTests.py` (Phase 2) and `CheckCoverage.py` (WP 10.4) read one explicit field that cannot drift from the harness |
+| Pak rerun at the Phase 10 gate: move the code into Phase 10 versus keep bundled runtimes away from that run | `AgentRun.py` transfers to WP 10.4, which adds the rerun | The Trifall dry run and later gates meet bundled runtimes too; an install-order rule would be fragile |
+| Workflow-run part of `Lint: AgentRun self-test`: move it to 12.1 versus build the settings generator in 4.6 | Move it to WP 12.1 and the Phase 12 acceptance | 4.6 would build settings that no Phase 4 code uses |
+| Trifall lock: hash git's normalized content versus fail any attempt with CR bytes | Normalized content (D114) | It equals what the project would commit (D96) and costs no paid attempt for a line ending |
+| sccache: an isolation check for its server versus dropping it | Drop it; ccache only | An opt-in cache needs one tool, and no configure check here can prove which cache and configuration a running sccache server uses |
+| CI step authorship: 2.3 writes every step versus 12.3 adds its own | 2.3 writes every job but `golden` and every step of Phases 2–11; 12.3 adds `golden` and its own steps | Each step has exactly one author, and the golden container is chosen only in Phase 12 |
+| Validation-layer question: WP 12.3 versus the first CI run of `gpu` | The Phase 5 gate, by the ordinary CI failure rule | The Linux GPU jobs run `gpu` from WP 5.2 on; waiting for 12.3 would leave them failing at seven gates |
+| Post-v1 single changes: a tool mode without ownership checks versus permanent rules | Permanent rules; frozen headers and shared files change through orchestrator amendments | No new tool mode and the same reviewed path as v1; round 1's "outside v1 they cost nothing" is withdrawn |
+| Commit audit trigger: records present in the checkout versus each named record | Each named record where it exists; a missing record is no error | A clone that runs its own gates or commits its own work packages still audits everyone else's commits |
+| Counted agent-run attempt at later gates: a recorded `Counted` flag versus the last attempt | The last attempt | D69 already makes the counted attempt the last one, and no attempt is added after its gate, so no new field is needed |
+| `Empty` step JUnit: an empty JUnit file versus `null` | `"JUnit": null` | No file pretends that a CTest run happened |
+
+### Refinements
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Feature matrix | The 10.4 harness writes `FeatureUniverse.json`; `TestCaseRecord` with `MainRun`, error-path records ignored; golden results only from passed cases; `ContinuousCollision=true` as the boolean example (`LockRotation` is a `bvec3`) | Arch §8.2, §16.4, §16.5; Testing.md §3, §5.3, §6.3, §10.1, §18; Roadmap 9.5, 10.4 |
+| Document types | `FeatureUniverse`, `ComponentTypes`, `TestCaseRecord`, `GoldenResult`, `CiJobResult` | Arch §8.2; Testing.md §3, §6.3, §10.1; Dependencies §8 |
+| Document schemas | `GenerateDocumentSchema` adds the required root `FormatVersion` and `Type`; `schema.get` serves whole-document schemas | Core.md §2.5; Automation.md §8 (`schema.get`); Roadmap 2.2 |
+| Core log and sweep | "16 MiB or more" in §2.2; the 2.4 test `Log: SetFile renames a log file of 16 MiB or more to .old`; the sweep under its registered name | Core.md §2.2, §9 |
+| Export contracts | `PlayerVersionInfo.Environment`, read and never compared; the `--version --json` example and `RuntimeManifest.Version` carry it, and the manifest matches the probe in every key but `Environment.MathLibrary` (a host property on Linux and macOS); resolver tests for both; the parity repeats' screenshot reason | Export.md §5, §9, §11, §15, §16, §17; Roadmap 10.0 |
+| Player report | WP 10.2 fills `Environment` by transfer of `PlayerReport*` from 8.4 (from 5.6 before it); the symbol scan's CTest names the dev player | Runtime.md §11.5, §15; Roadmap 5.6, 8.4, 10.2 |
+| Scenario runner | A `player.run` hash joins self-consistency and `--update-expectations` only when comparable; tests for that and for the editor's `--version --json` | Arch §14; Automation.md A33, §12, §13, §22 |
+| MCP instructions | Unit 10 lists `play.step`; a test checks that each unit's cited tools are in its row | Automation.md §11.3, §22 |
+| CI mitigations | Every design's Windows and macOS mitigation runs from its WP's gate; failures are fixed or accepted (D108) | Core.md §8; RHI.md §14; Runtime.md §16; Automation.md §21; Scripting.md §16, §19; Editor.md §15; Export.md §16; Audio.md §15; at the Phase 1 gate also Renderer.md §23 |
+| EnTT path | "The only engine path"; the smoke source is lint L4's one exemption; `L4Exempt` shown in the abridged rules | Arch §10.2; Dependencies §5; Scene.md §2; Testing.md §9.4 |
+| Runner synopsis | Two run forms; `--gate` takes no `--preset`, `--labels` or `--tests` | Arch §16.6 |
+| Lua headers | Compiler-conditional pragma; fake-header test in GCC and Clang presets | Arch D99; Dependencies §1, §5; Scripting.md §2, §16; Testing.md §9.6, §18, §19; Roadmap 2.1, Phase 2 |
+| Vendor manifest | `License.Files` (FontLicenses, VulkanHeaders, NVRHI); FontLicenses SPDX `Apache-2.0 AND OFL-1.1`; `update --source` | Arch §3.5, D115; Dependencies §3, §7.1, §7.2; Export.md §6.3; Roadmap 2.0 |
+| Requirements | B5 cites D110 and the two workflow runs | Requirements.md §2 |
+| Determinism wording | Non-goals say "across environments"; at the Phase 1 gate the remaining per-machine, per-build and per-platform scopes say "within one environment" (Arch §14, D94) | Physics.md §1; Runtime.md §1; Testing.md §1; at the Phase 1 gate also Physics.md §10, Scene.md §11, Audio.md §8, Assets.md §11, §14, Export.md E14 |
+| Known issues | WP 12.6 receives the orchestrator's gate-recorded `KI-N-<n>` files; WP 12.3 fixes CI causes through amendments | Roadmap §0, 12.3, 12.6 |
+| Phase 2 CI report | All six Phase 2 jobs, `lint` in `linux-gcc13` | Testing.md §19; Roadmap Phase 2 |
+| Validation layer | Settled at the Phase 5 gate, the first CI run of `gpu`: pass, a CI amendment with LunarG layers the user approves there, or an accepted known issue that WP 12.3 fixes | Arch §16.7, §18, D108; Testing.md §10.4, §12, §20; Roadmap 12.3, Phase 5 |
+| CI step authorship and results | WP 2.3 writes every job but `golden` and every step of Phases 2–11, WP 12.3 the rest; `--fetch-ci` reads the gate-tested `HEAD`; `ToolVersions.json` keeps 2.3's toolchain pins | Arch §16.7, D108; Testing.md §10.1, §10.4, §12; Requirements.md §1; Dependencies §8; Roadmap 2.3, 12.3, Phase 2 |
+
+## 2026-12-02 — Design verification fix round 1 (Phase 1)
+
+**Context.** A verification pass re-checked the round-3 fixes and the Phase 2 plan. It reported residual gaps in ten
+round-3 issues (scenario recording paths, Feature Test case statuses, the requirements check, feature-matrix entry
+kinds, the update-expectations proof, golden and hash scopes, Lua header pinning, sanitizer build-time runs, the CI job
+lists) and 23 new issues: Phase 2 could not build or gate as planned (empty test labels, targets without sources,
+untested frozen template headers, 2.4 needing 2.2, unowned sanitizer self-tests, CI jobs that cannot pass before
+Phase 10, 2.1's link edges refused by its own tool, the smoke target refused by lint L4, two-download vendor entries,
+the U6 fallback invisible to worktrees, `__pycache__` in tree hashes, a bootstrap without a repair channel, relative
+suppression paths, a usage error in a demo command), contracts that disagreed across documents (the requirements check,
+agent-run exit codes, MCP texts naming unregistered tools, a phase swap, struck data additions, two test names, CI job
+content, Trifall's byte lock, cross-toolchain player hashes), and hygiene and scope issues (ancestor instruction files
+in workflow runs, ccache and Mesa caches in the user's home, a commit audit that needed uncommitted records). The chief
+architect fixed all of them; choices between alternatives are under "Conflicts decided". Facts verified for this entry
+(sources inside the repository):
+- Claude Code (cached `memory.md`, `settings-reference.md`): `CLAUDE.md` and `CLAUDE.local.md` in every directory above
+  the working directory load at launch; `AGENTS.md` is read when no `CLAUDE.md` exists there or above;
+  `claudeMdExcludes` works in any settings layer with globs over absolute paths, except for a managed policy
+  `CLAUDE.md`; the `InstructionsLoaded` hook reports which instruction files loaded.
+- clang's sanitizer documentation (cached in `.cache/research/sanitizers/`): an ignorelist entry without a section
+  applies to every enabled sanitizer, `[address]`-style sections scope it, and `src:` patterns are globs such as
+  `*/mylib/*`; a relative ASan `suppressions=` path is resolved against the executable's location; ASan suppressions
+  (`interceptor_via_fun`, `interceptor_via_lib`, `interceptor_name`, `odr_violation`, `alloc_dealloc_mismatch`) can be
+  compiled in through `__asan_default_suppressions`.
+- Lua 5.4.9: `LUAL_BUFFERSIZE` is `((int)(16 * sizeof(void*) * sizeof(lua_Number)))` (`lua/src/luaconf.h:775`), used at
+  `lauxlib.h:198`; sol2 v3.5.0 probes `<lua/lua.h>` first (`sol/compatibility/lua_version.hpp:31-35`).
+- Binaries built on the dev box need `GLIBC_2.44` (`docs/Research/AssetsAndBuild.md:367`), so the environment
+  examples now say `glibc 2.44`.
+- Taken from the tools' manuals, not from the cache, and checked by the WP that first uses them: `CPATH` directories
+  are searched after command-line `-I` and before `-isystem` ones, and `#pragma GCC system_header` marks a header as a
+  system header (GCC and Clang; WP 2.1's fake-header test proves the combination); ccache's `CCACHE_DIR` and
+  `CCACHE_CONFIGPATH` and sccache's `SCCACHE_DIR` and `SCCACHE_CONF` (WP 2.0's configure check, only with the opt-in
+  `OX_USE_CCACHE`; fix round 2: sccache dropped; the checks are `ccache -k cache_dir` and `ccache -k sloppiness`); the
+  host GitHub redirects release assets to (WP 2.0's first download).
+
+**Consequences.** Arch §0 gains D106–D115, and D29, D71, D74, D93, D94, D95, D98, D99, D101 and D102 are refined; U4
+adds the CI token and every CI job; hard rule 2 names the U4 remote. Roadmap: Phase 2's WPs are re-cut (2.0 adds
+placeholders, Platform stubs, `FixtureFile`, the `.gitignore` entries and the full `Vendor.py`; the template-bearing
+Core headers move to 2.2; 2.4 starts after 2.2 and owns the test-support and sanitizer self-tests; 2.1 owns the target
+CMake files through `--target-cmake`); CI is staged by `Scripts/Ci/Jobs.json`; the end-to-end update-expectations proof
+is a named Phase 8 test; Phase 10 adds the feature-matrix universe accessors and `PlayerReport.Environment`; WP 12.4
+receives the project template's `AGENTS.md` and `CLAUDE.md`. No pin changed. The Phase 1 gate still needs the user's
+answers to U1–U7 and the data additions; U4 now also asks for a CI token.
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D106 | Gate steps write their own JUnit and summary, listed in the `GateRecord`; a label without tests is allowed only until its first-test WP merged (fix round 2: or while that WP is the one under test), and a step of only such labels is `Empty` (fix round 2: listed with `"JUnit": null`) | Gates failing on unpopulated labels from WP 2.3 on; two sanitizer steps overwriting one JUnit, which lost B3's proof | Arch §8.2, §16.6; Testing.md T27, §2.1, §10.1, §10.2, §18, §19; Roadmap 2.3, Phase 2 |
+| D107 | The requirements check: due proofs over gated phases plus the closing one; five proof kinds read from the gate's records; declined decisions and accepted CI failures | Arch §16.6 contradicting Requirements.md §1; a swapped Phase 10/11 demanding unbuilt work | Arch D93, §16.6, §17.4; Requirements.md §1; Testing.md §10.1, §18; Roadmap §0, Phase 2 |
+| D108 | CI staged by `Scripts/Ci/Jobs.json` `From` WPs; full-history checkout; `--fetch-ci` with the U4 token; failing jobs fixed or accepted | Jobs that could not pass before Phases 9–12; no result fetch; shallow clones hiding trailers; `windows-min` missing from U4 | Arch §0 U4, §2, §8.2, §16.7, §17.1, §17.4, §18; Requirements.md §1; Testing.md T28, §1, §10.1, §12, §19; Dependencies §8; Export.md §14; Roadmap 2.3, 12.3, Phase 2; in fix round 2 also the staged CI mitigations of Core.md §8, RHI.md §14, Runtime.md §16, Automation.md §21, Scripting.md §19, Editor.md §15, Export.md §16 and Audio.md §15, and at the Phase 1 gate Renderer.md §23 |
+| D109 | Placeholder sources for empty targets; test executables only with tests; Platform stubs; template-bearing Core headers completed by 2.2 | Targets without sources; 2.0 freezing untested reflection templates | Arch §3.1; Core.md (status), §2.1; Testing.md §2.2; Roadmap 2.0, 2.2, 2.4 |
+| D110 | Workflow runs exclude ancestor instruction files and log loaded ones; caches inside run, `$TMP` or `.cache/` directories; `OX_USE_CCACHE` OFF by default | Ancestor `CLAUDE.md` files outside the repository entering workflow runs; Mesa and ccache in the user's home | Arch D71, §3.2, §3.3, §12.2; Dependencies §8; Testing.md §18 (and §2.3, §2.4, §8.3, §10.1 in fix round 2); Roadmap §0, 2.0, 4.6, 12.1, Phase 4 |
+| D111 | `Environment` in `PlayerReport` and `--version --json`; `player.run` `HashComparable`; like-with-like recorded and live comparisons; agent-run pak rerun | Agent-run criteria and replays comparing a GCC 13 runtime with a Clang editor | Arch §1, §12.2, §14, §15; Automation.md A33, §8, §11.3, §13, §15, §22; Export.md §8 (and §5, §9 in fix round 2); Runtime.md §11.4, §11.5, §15; Roadmap 10.0, 10.3, Phases 10, 12 |
+| D112 | Registry-gated MCP instruction units; `PlannedCommands` and `PlannedScripts`; the template's `AGENTS.md` and `CLAUDE.md` to 12.4 | Phase 4 texts naming Phase 6–10 tools; `onyx-phase-gate` citing `AgentRun.py` before 4.6; no owner for later texts | Arch §17.1; Automation.md A32, §11.3, §22; Testing.md §9.5a, §18; Roadmap 2.0, 2.3, 4.3, 4.4, 12.4, Phases 2, 4 |
+| D113 | Clone-verifiable trailers and audit; the parallel-WP rules are the v1 process; single-WP phases after v1 (fix round 2: a per-record audit, and the rules apply in every phase) | `--gate phase` impossible in a fresh clone; no change flow after Phase 12 | Arch §17.3, §17.4, §17.6; Testing.md §10.3, §18; Roadmap §0, Phase 2 |
+| D114 | `Examples/Trifall/**` byte-locked: `-text`, exempt from F1–F4 (fix round 2: content-locked through git's normalized content instead of `-text`) | Lint rules that only a new paid run could satisfy | Arch §2; Testing.md §9.5, §18; Roadmap 2.0, 2.3, Phase 2 |
+| D115 | `Vendor.json` `Sources` lists and `ApprovedHosts`; the main checkout's download cache | Two-download entries; U6 declined but still downloading; worktrees missing manual files | Arch §0; Dependencies §1, §3, §7.1, §7.2; Roadmap 2.0, 2.1 |
+
+**Refined decisions.** D29 (the append-open hook performs the log's 16 MiB `.old` rollover through `rolloverBytes`), D71
+(ancestor exclusion), D74 (the 2.3 commit may fix 2.0 files), D93 (entry kinds, engine universes, both boolean values),
+D94 (`--version --json`, environment equality across presets of one toolchain, hashes only in packaging repeats, the
+UCRT on Windows), D95 (the `${ProjectDir}` prefix, `Inputs` only with inputs, path-typed F17, the replay check before
+`Result`), D98 (no `suppressions=` paths, `__asan_default_suppressions`, a preset-wide sectioned ignorelist), D99
+(`OnyxLuaHeaders` with `#pragma GCC system_header`; the smoke source's L4 exemption), D101 (`ToDocument`/`FromDocument`
+only; `Entries` and `Asserted` are `JSONObject` members) and D102 (`play.get_state` in Edit returns the last session's
+tests); Arch §12.2 step 1 now exits 4 for an old Claude Code.
+
+### Conflicts decided
+
+| Conflict | Decision | Why |
+|---|---|---|
+| Empty gate labels: an `Empty` result versus a self-contained `unit` test in 2.0 | Each label may lack tests only until its first-test WP merged (`Scripts/TestLabels.json`); a step of only such labels is `Empty` | No artificial test; the per-label check, on the same trailer mechanism as `OX_TEST_PENDING`, keeps a label that empties later from passing silently, also inside a step with other labels |
+| Template-bearing Core headers: 2.0 implements them versus 2.2 completes them | 2.2 completes them (transfer), 2.0's declarations stay fixed | Their tests are 2.2's; no WP runs in parallel with 2.2 that needs them complete |
+| Stub sources: listed stub files with transfers versus generated placeholders | Generated placeholders for empty targets; real stub files only for Platform's frozen OS-service functions | Six transfers fewer; frozen interfaces keep the `N.0` stub convention |
+| CI growth: named `.github/**` amendments per phase versus data with `From` WPs | `Scripts/Ci/Jobs.json` written once by 2.3, finalized by 12.3 | No WP of Phases 3–11 edits CI; a step runs exactly when its WP has merged |
+| A failing CI job at a gate: must pass versus triage | Fixed at that gate, or a known-issue file the user accepts as `NotVerified` | Windows and macOS code first compiles at the push; the user decides what stays unverified |
+| Editor case statuses: compare the frame-2,900 snapshot versus read them after the stop | `play.get_state` in Edit returns the last session's tests | One exact comparison with the player's report; the same rule as `script.get_errors` |
+| Golden in packaging repeats: extend the `driverInfo` rule versus drop the screenshot | Packaging repeats compare hashes only | The release container's Mesa never matches the golden's; the image is already proven by the `feature`/`export` cases |
+| Cross-toolchain player hashes: change the reference preset versus compare like with like | `HashComparable` and like-with-like checks; the release gate keeps the one cross-toolchain equality | The reference toolchain stays the fast Clang Debug build; agents are told when hashes are comparable |
+| Phase swap: remove the option versus a gated-phase due rule | The due set is the tagged phases plus the closing one | The user keeps the swap; the rule is one sentence and needs no renumbering |
+| Struck data additions: a substitution table versus fixture-neutral names | Fixture-neutral test names | One name per proof whatever the user strikes; nothing to edit at the gate |
+| Trifall lint: normalize `project.write_file` versus exempt the example | Exempt `Examples/Trifall/**` and mark it `-text` (fix round 2 replaced the `-text` mark, which the example's own `.gitattributes` outranks, with hashes of git's normalized content, D114) | Normalizing would change agent content and still cannot fix a `TODO`; the example must equal the agent's bytes |
+| MCP texts: generated from the registry versus per-phase amendments | Registry-gated instruction units; planned names allowed in committed documents until their WP merges | The served text is exact in every phase; committed documents describe the planned workflow and 12.4 reviews the final form |
+| Process scope: move the parallel-WP rules into an optional skill versus scope them | Keep them as the binding v1 process (Roadmap §0) and make only the commit gate permanent and clone-verifiable (fix round 2: the rules apply in every phase, D113) | The roadmap's 60-odd WPs run in parallel worktrees, where these rules prevent collisions; outside v1 they cost nothing |
+| `${ProjectDir}` for other absolute paths: recorder versus `AgentRun.py` | The recorder writes the project prefix; `AgentRun.py` maps `<Dir>/Inputs/` and other `<Dir>/` paths | The recorder knows the project; only the harness knows the run directory |
+
+### Refinements
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Phase 2 order | 2.4 is created after 2.2 merges; Core tests read fixtures through `FixtureFile`; 2.4 owns `T/Unit/{Support,Sanitizers}/**` and `T/Tools/SanitizerProbe/**`; 2.1 is created with `--target-cmake` | Roadmap Phase 2; Testing.md §1, §3, §8.4, §18; Arch §16.1 |
+| Core contracts | `OpenFileForAppend(path, rolloverBytes)` performs the 16 MiB rollover; `ToDocument`/`FromDocument` add and strip the envelope; `FieldInfo` carries list and optional operations; `CoverageDump` maps are `JSONObject` members | Arch D29, §4, D101; Core.md §2.1, §2.2, §2.5, §2.6, §2.7; Roadmap 2.0, 2.2 |
+| Sanitizers | `--gate phase` builds the two sanitizer presets from clean; `Asan.supp` joins the compiled-in suppressions; the self-tests move from 12.2 to 2.4 | Arch §3.2, §16.6, D98; Testing.md T26, §1, §8.4, §10.1, §18, §19; Dependencies §1, §6; Roadmap 2.0, 2.4, 12.2, Phases 2, 3, 5 |
+| Requirements | CTest globs are `fnmatch` patterns; golden proofs need `Compared`; B16 and B23 name fixture-neutral tests (`AudioWorld: every supported clip format decodes and streams`, `GltfSample: *`) | Requirements.md §1, §2; Audio.md §14; Assets.md §13 |
+| Test names | `ExportParity: exported player matches editor checkpoints` and `PlayerSymbols: no editor, importer or socket symbols` everywhere | Export.md §17 |
+| Feature Test | The runner lives only in `FeatureTest.oxscene` and `Second.oxscene`; the editor run reads final counts from `play.step` and statuses after the stop | Testing.md §5.2, §5.3; Arch §16.4; Automation.md §8 |
+| Scenarios | `ScenarioRunOptions`, `ScenarioReport` and `EditorLaunchOptions.UpdateExpectations`; `Tests/Scenarios/Play/UpdateExpectations.jsonl` with one recorded hash and the test `Scenario: --update-expectations rewrites the seeded hash`; A27's wording | Automation.md A27, §12, §22; Roadmap 4.3, 8.4, Phases 4, 8; Testing.md §19 |
+| Lints | F17 checks path-typed params and home prefixes only; L4 exempts `Tests/Vendor/VendorSmoke.cpp`; the sanitizer pre-check compares against the generated property files | Testing.md §9.4, §9.5, §10.1, §18; Arch §4, §16.6 |
+| Vendor smoke | `Vendor: a host lua/lua.h on CPATH or -isystem never reaches sol2` | Testing.md §9.6, §18, §19; Roadmap 2.1, Phase 2 |
+| Agent runs | Exit 3 without a credential, 4 for an old Claude Code; `${TempDir}` for other run-directory paths; `InstructionFiles` in the report | Arch §12.2; Roadmap 4.6, Phase 4 (fix round 2 moved the workflow-run part of the self-test to WP 12.1 and Phase 12) |
+| Verification command | `python3 Scripts/RunTests.py --gate wp` (gates take no `--preset`) | Roadmap Phase 2; Arch §16.6 (fix round 2) |
+
+## 2026-12-01 — Design revision round 3 (Phase 1)
+
+**Context.** A third critic pass reported 54 issues (2 critical, 20 major, 32 minor; several reported twice) on test
+runs in shipped games and smoke runs, Feature Test coverage that could not reach 100 %, traceability of the brief,
+recorded hashes and goldens outside their environment, build-time sanitizer runs, header and toolchain facts, agent-run
+records and work-package ordering. The chief architect fixed every critical and major issue and every minor one; the
+choices between alternative fixes are under "Conflicts decided". Facts verified for this entry (sources inside the
+repository):
+- sol2 v3.5.0 tests `__has_include(<lua/lua.h>)` before `<lua.h>` under `SOL_USING_CXX_LUA`
+  (`.cache/research/sol2/include/sol/compatibility/lua_version.hpp:31-40`); Lua 5.4.9 defines
+  `LUA_VERSION_RELEASE_NUM` as 50409 (`lua/src/lua.h:21-24`).
+- The pinned `MoltenVK-macos.tar`'s `libMoltenVK.dylib` carries `LC_ID_DYLIB` `@rpath/libMoltenVK.dylib` and
+  `minos 12.0` in both slices (x86_64, arm64), read from its load commands with a stdlib Python parser; its
+  `MoltenVK_icd.json` names `./libMoltenVK.dylib`.
+- doctest 2.5.3 discovers tests in a POST_BUILD step (`scripts/cmake/doctest.cmake:135-136`).
+- clang's documentation (cached in `.cache/research/sanitizers/`): `__asan`, `__lsan`, `__tsan` and `__ubsan`
+  default-option hooks and `__lsan`/`__tsan`/`__asan`/`__ubsan_default_suppressions` exist, the environment takes
+  precedence over them, and UBSan runtime suppressions work only for recoverable checks, while
+  `-fsanitize-ignorelist` exempts code at compile time.
+- GitHub's runner images (cached in `.cache/research/ci-runners/`): the macOS 14 images were retired for GitHub
+  Actions arm64 on November 2, and `macos-15-arm64` carries Xcode 16.0–16.4 and 26.x only; Visual Studio 2022 17.8
+  ships CMake 3.27.
+- Mesa main's lavapipe reports sample counts 1/4/8 and `maxSamplerAnisotropy` 16
+  (`rendering-refs/mesa/lvp_device.c:81-82, 1055`), so Testing.md's "anisotropy 16x → 8x on lavapipe" was wrong.
+- Claude Code (cached `mcp.md`, `env-vars.md`): denying `ToolSearch` makes MCP tools load upfront, and
+  `ENABLE_TOOL_SEARCH=true` defers them.
+- Scene's Euler extraction uses `asin` and `atan2` (Scene.md §5.1), so recorded hashes depend on the C math library.
+
+**Consequences.** Arch §0 gains D90–D105, U6 and U7, and D49, D54, D69, D72, D73, D76, D78 and D84 are refined;
+`docs/Requirements.md` is new. Roadmap: Phase 9 moves editor script hosting to 9.4 and the `ScriptCoverage` counters to
+9.0; Phase 11 moves the Preferences panel to 11.3; Phase 12 splits the documentation WP into 12.4 (agent documents and
+guides, before the counted runs) and 12.6 (records, last), merge order 12.2 → 12.3 → 12.1 → 12.4 → 12.5 → 12.6; the
+end-to-end `--update-expectations` acceptance moves from Phase 4 to Phase 8. No pin changed. The Phase 1 gate now
+needs the user's answers to U1–U7 and the data additions.
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D90 | Tests run only on request: `--tests`, `play.start`/`player.run {RunTests = true}`; never in smoke runs, GUI Play or interactive players | Every export of a project with a test waiting more than 3 frames failing its smoke run; shipped games and GUI Play running and failing the developer's harness | Arch §11.4, §12.1, §15, §16.4, §17.2; Runtime.md §3.7, §11.4–§11.6, §14, §15; Scripting.md S20, §9.6, §9.7, §10, §11.2, §20; Automation.md A29, §8, §14, §15, §22; Export.md E11, §8, §11, §17; Testing.md T23, §5.3, §17; Editor.md §4.2, §9.1, §16; Roadmap 8.0, 8.4, 9.3, 10.1, 10.3, 11.1, 12.1, Phases 9, 10, 12 |
+| D91 | Failing checks are catchable errors; re-registering a finished case is ignored | `Test.Fail` impossible to assert; Trifall's R reload faulting its test script | Arch §11.4; Scripting.md S21, §9.7, §10, §20; Automation.md §14, §15; Roadmap 9.3, Phase 9 |
+| D92 | `Runner:` cases make the Feature Test's `Scene.Load` and `Application.Quit` calls; the `--gpu none` variant is the three-process set | `AssertedBindings` and the `--gpu none` coverage criterion unreachable | Arch D78, §16.4; Testing.md T8, T9, §5.2, §5.3, §6.3; Scripting.md §10, §18, §20; Roadmap 9.5, 10.4, Phase 10 |
+| D93 | `docs/Requirements.md` traceability with `--check-requirements`; `FeatureMatrix.json` gate; extended presence; review rule against set-then-get-only checks | Brief sentences without traced proofs; must-haves defined only in the orchestrator's prompt; features reached but not checked | Arch §1, §2, §8.2, §16.4–§16.6, §17.2; Requirements.md; Testing.md T24, §5.1, §6.3, §10.1, §19; Scene.md §15; Roadmap §0, Phases 1–3, 10, 12 |
+| D94 | Recorded hashes carry their environment; in-case goldens compare only on the manifest's Mesa; the reference preset; `env-` refreshes | Recorded expectations and the Final golden failing by construction in CI, other presets and after a dev-box update | Arch §1, §12.2, §14, §16.3, §16.6, §16.7, §17.5, D73, D76; Automation.md A30, §12, §13, §22; Core.md §2.7, §3.3; Export.md §5, §9 (fix round 2), §11, §17; Testing.md T25, §3, §4.1, §10.1–§10.3, §12; Roadmap §0, Phases 4, 8 |
+| D95 | `${InputsDir}` and the `Inputs` directive; lint F17; replays pass from a fresh worktree | Committed replays naming files under one machine's `build/` and the user's home path | Arch §12.2; Automation.md A30, §13; Testing.md §9.5; Roadmap §0, 4.6, Phases 4, 8, 9, 10, 12 |
+| D96 | `ProjectFiles` = the project's trackable files | `Examples/Trifall/` needing exports and machine paths in the index | Arch D72, §2, §12.2; Roadmap 12.5, Phase 12 |
+| D97 | Deferred tool loading in every agent run (`ENABLE_TOOL_SEARCH=true`, `ToolSearch` allowed); a `tools/list` size bound | Counted runs silently loading every schema upfront when `ToolSearch` was denied | Arch D49, §12.2, §18; Automation.md A31, §11.2, §22; Roadmap 4.3, 4.6, Phases 4, 12 |
+| D98 | Compiled-in sanitizer defaults and suppressions; compile-time ignorelist | Build-time tool runs and test discovery aborting the sanitizer builds | Arch §2, §3.1, §3.2; Testing.md T26, §2.2, §8.4, §9.5, §18, §19; Dependencies §1, §6; Roadmap 2.0, Phases 2, 3, 5 |
+| D99 | Generated `lua/` forwarding headers; `ScriptSol.h` with a version assertion; lint L4 for `<sol/…>` | sol2 compiling against a host Lua while the vendored one is linked | Arch §4; Scripting.md S16, §2; Dependencies §5; Testing.md §9.4; Roadmap 2.1, 9.0, Phase 2 |
+| D100 | `ox_copy_moltenvk` for every dev executable; the dylib copied unchanged and codesigned in exports; `otool -D` check | No WP copying MoltenVK before Phase 10; `install_name_tool` at export time | Arch §2, §3.1, §15, D84; Dependencies §5; RHI.md §2, §11; Export.md §6.1, §10, §15; Testing.md §2.2, §12, §16; Roadmap 5.0, 5.2, 10.1–10.3 |
+| D101 | `CoverageDump` gains `Asserted`; reflected data only; files through `CoverageRecorder` | A frozen header without the field three WPs need; file I/O in Core | Core.md §2.7, §9; Testing.md §6.2; Scripting.md §10, §12; Arch §16.5 |
+| D102 | `play.step` returns `Tests` counts | Three pass criteria reading a field the command did not return | Arch §12.1; Automation.md §8, §11.3, §15; Scripting.md §10; Testing.md §17; Roadmap 8.4, Phase 9 |
+| D103 | Editor hosting in 9.4, `ScriptCoverage` in 9.0, Preferences panel in 11.3, WP 12.4 before and 12.6 after the counted runs | WPs whose tests could not pass in their own worktree; counted runs on documents that changed afterwards | Arch D69, §12.2; Roadmap §0, Phases 9, 11, 12; Scripting.md §18, §20; Automation.md §7; Editor.md §2.1; Export.md §9 |
+| D104 | `macos-15` with Xcode 16.0 and U7; `windows-min` with MSVC 14.38; the IDE's bundled CMake | A retired CI image; a compiler floor nothing builds; an IDE that cannot configure the presets | Arch §1, §3.4, §16.7, §17.2, §18; Dependencies §8; Testing.md §10.4, §12; Roadmap 12.3 |
+| D105 | U6 approves the `www.lua.org` and `dl.polyhaven.org` downloads, with an offline manual fallback | Vendored downloads from hosts the hard rule does not name | Arch §0, §17.1; Dependencies §1; Roadmap Phase 1 |
+
+### Conflicts decided
+
+| Conflict | Decision | Why |
+|---|---|---|
+| Tool loading in bare agent runs: `ENABLE_TOOL_SEARCH=false` (upfront) with the workflow runs proving deferred loading (critic) versus deferred loading everywhere | Deferred everywhere: `ENABLE_TOOL_SEARCH=true`, `ToolSearch` the one built-in tool allowed and checked | It is Claude Code's default and the user's mode, the descriptions are written for it, and it costs less context and budget; the `tools/list` size bound still protects clients that load upfront |
+| Re-registering a test case name after a reload: ignore finished names versus a new `Test.IsRegistered` | Ignore finished names with one Info line; pending names still raise | No new binding to cover and teach; an agent's natural `OnCreate` keeps working after a reload |
+| Script editing: an "open in default application" action versus a non-goal | Non-goal with the external-editor workflow (copy path, LuaLS stubs, polling hot reload) | The editor keeps spawning only `OnyxPlayer` and `codesign`; a real code editor is a product of its own |
+| Recorded hashes: environment fingerprint versus Onyx-owned transcendental math for cross-machine equality | Fingerprint, self-consistency elsewhere, reference preset, `env-` refreshes | Cross-machine determinism stays an Arch §1 non-goal; owning `sin`, `atan2`, `pow` and Lua's `math` is v1.x scope and risk |
+| Shell test: `--project` on a copy of `Empty` versus transferring `T/System/Shell/**` to 6.5 | `--project` from Phase 5 | The test keeps one owner and one command line |
+| `schema.get` formats: named `N.0` amendments versus a registration table | Named amendments (5.0, 8.0, 10.0), each case pending on its implementing WP | No new shared registration point; the catalog row states the owners |
+| Sanitizer build-time runs: compiled-in defaults versus building host tools without sanitizers | Compiled-in defaults plus a compile-time ignorelist | One build tree; host tools still run instrumented; UBSan runtime suppressions cannot work under `-fno-sanitize-recover=all` |
+| Editor script hosting: a working 9.0 amendment, a new WP, or 9.4 | 9.4, which already owns the editor side of scripting and merges after the VM | No new WP, no behaviour in an interface WP |
+| 4.4's scaffolding test, 9.0's coverage counters, 11.1's Preferences panel | Pending marker for 4.4 (the copy rule is 4.3's); ownership moves for the counters (9.0) and the panel (11.3) | The counters are part of 9.0's working builder; the panel draws with 11.3's field drawers |
+| Download hosts: approval versus "the pins imply their hosts" | Approval as U6, with an offline manual fallback | The hard rule's wording names GitHub; the user decides, and a decline costs only a manual download |
+| macOS compiler floor: raise to Apple Clang 16 versus keep 15 as not verified | Ask the user (U7), proposing Apple Clang 16 | The floor is the user's locked decision; no hosted runner can build Apple Clang 15 any more |
+
+### Refinements
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Shell and player | The Phase 5 shell test runs `--project` on a copy of `Tests/Data/Projects/Empty` (an entity-less start scene, `.meta` files committed); `ONYX_WINDOW_PLATFORM` selects GLFW Null for windowed player tests; the log file is `<ExeStem>.log` everywhere | Arch §3.2; Core.md §3.4, §9; Runtime.md §2, §13, §15; RHI.md §15; Testing.md §3; Roadmap 4.0, 5.6, Phase 5 |
+| Expectations | The end-to-end `OnyxEditor run --update-expectations` acceptance is 8.4's `T/Scenarios/Play` scenario; Phase 4 proves the rewrite in-process over a test-only registry | Automation.md §12, §22; Testing.md §19; Roadmap Phases 4, 8 |
+| Input | `InputEvent` combination rules are rules on values (the canonical writer emits every field), with a canonical round-trip test | Core.md §3.4, §9; Runtime.md §9 |
+| Lints | F16 matches whole PascalCase words (`Window.h` passes); F17 rejects absolute paths in scenarios; L6 covers engine headers and allows ImGui and NVRHI in editor headers; F11 covers the ignorelist; `CheckAgentDocs.py` checks the template's own rules, cited scripts and flags, and, from WP 4.3, every cited tool, command and executable flag; `audit` validates each commit's trailers against the gate and review records | Arch §2, §4, §17.1, §17.3; Testing.md §9.4, §9.5, §9.5a, §10.3, §18; Roadmap 2.3, 4.3, Phases 2, 4 |
+| Shaders | `ShaderBindings` uses a subset rule over the pipelines registered with `OX_REGISTER_PIPELINES` (frozen by 5.0); per-set probe shaders (6.0) compare for equality; `PrewarmAll` skips sample counts the device lacks; lavapipe clamp tests read the device's masks | Arch §13.3, §13.5; RHI.md §7.2, §8.2, §15; Renderer.md §15, §22; Testing.md §4.3; Roadmap 5.0, 5.2, 6.0, Phases 5–7 |
+| Ownership | `O/Scene/TransformMath*.cpp` (3.3), `T/Unit/Runtime/{InputPlayback,DebugDraw}*` (8.1), `T/Editor/App/**` (11.1), `Tests/Data/Notice.md` (2.1), `T/Lint/AgentDocsReferences/**` (4.3), `OSh/Test/BindingProbes/**` (6.0), `T/Tools/FakePlayer/**` (10.1, outside every test glob; the one exception to R14), `cmake/OnyxMoltenVK.cmake` (5.0 → 5.2), `Tests/Sanitizers/*` (2.0 → 12.2) | Roadmap Phases 2–12; Testing.md §2.1, §20; Export.md §17; Arch §16.1 |
+| Protocol and catalog | −32700 has its own kind `InvalidJSON`; `schema.get` formats and the `editor.get_stats` `Renderer` field arrive with named `N.0` amendments | Automation.md §8, §9, §22; Roadmap 5.0, 6.0, 8.0, 10.0 |
+| Records and paths | Attempt folders are `Attempts/Attempt<n>/` (lint F6); `Dependencies §8` lists every location agent runs write; `Renderer.md` names golden suites `Renderer/<Area>/<Name>`; `Scene.md` calls Core's `MigrateDocument`; `Physics.md` header comments state the (fraction, `UserData`, sub-shape ID) order; Audio's `SetPaused` holds only miniaudio output | Arch §12.2; Dependencies §8; Renderer.md §22; Scene.md §6.1; Physics.md §5.2; Audio.md §4.2, §5.1, §6.1, §14 |
+| Trifall recipe | Step 18 checks the report, not the golden (goldens hold only on lavapipe); tests after the R reload use new names behind a `Session` flag | Automation.md §15; Scripting.md §10 |
+| CI | The `macos` job runs an explicit RHI case list, each case its own process, with `VK_DRIVER_FILES` at the ICD JSON beside the test executable; `Readme:*` belongs to the export spec | Testing.md §2.2, §12; Arch §16.7 |
+
+## 2026-12-01 — Design revision round 2 (Phase 1)
+
+**Context.** A second critic pass reported 67 issues (3 critical, 30 major, 34 minor) on agent-run feasibility,
+process bootstrap, work-package ordering and ownership, interface ownership, test enforcement and build facts. The chief
+architect fixed all of them; where two critics proposed different fixes, the choice is under "Conflicts decided". Facts
+re-verified for this entry (sources inside the repository, or measured on the dev box):
+- Claude Code (cached `headless.md`, `permissions.md`, `mcp.md`, `env-vars.md`, `claude-directory.md`): `--bare`
+  never reads OAuth credentials or the keychain and needs `ANTHROPIC_API_KEY` or an `apiKeyHelper` from `--settings`;
+  it still reads settings files and their permission rules; its MCP, system-reminder and background-task limits hold
+  from v2.1.286; `CLAUDE_CONFIG_DIR` relocates settings, history and `.claude.json`; `CLAUDE_CODE_TMPDIR` relocates
+  temp files (default `/tmp` on Linux); `--no-session-persistence` writes no transcript or image file; in `claude -p`
+  an untrusted folder's `.mcp.json` servers connect but `permissions.allow` rules are ignored, and trust can be
+  recorded as `projects["<root>"].hasTrustDialogAccepted` in `.claude.json`; a successful text result over 50,000
+  characters (or the tool's `anthropic/maxResultSizeChars`, ≤ 500,000) is moved to a file under `~/.claude/projects/`;
+  image results count against `MAX_MCP_OUTPUT_TOKENS` (25,000).
+- Vulkan loader: the swapchain probe and a minimal loader probe, run with `VK_LOADER_DRIVERS_SELECT=*lvp*` and
+  `VK_LOADER_LAYERS_DISABLE=~implicit~`, receive three WARNING messages (type GENERAL, `pMessageIdName` "Loader
+  Message", `messageIdNumber` 0) through the instance-chained messenger; none without the variables.
+- doctest 2.5.3 (`scripts/cmake/doctest.cmake:145`, `doctestAddTests.cmake:104-110`) passes `PROPERTIES` as one flat
+  list re-emitted element by element, so a list-valued property keeps only its first element.
+- NVRHI (`CMakeLists.txt:224-230, 386-412`): `nvrhi_vk` uses `src/common` objects of `nvrhi` without a link edge.
+- g++ 16.2 slim LTO objects (`-flto=auto -fno-fat-lto-objects`) fail to link with `-fuse-ld=lld` ("undefined symbol:
+  main") and link with GNU ld.
+- GLFW 3.5.1 (`src/platform.c:86-99`) selects Wayland when `XDG_SESSION_TYPE=wayland` and `WAYLAND_DISPLAY` are set;
+  `src/wl_window.c` raises `GLFW_FEATURE_UNAVAILABLE` for icon, position, opacity, floating, cursor position and
+  missing pointer lock or confinement.
+- Jolt v5.7.0 (`Jolt/Jolt.cmake:974-983`, `Jolt/Core/Core.h:177-181`) emits `JPH_USE_SSE4_*` for MSVC only under
+  Visual Studio generators; MSVC defines no `__SSE4_1__`, so Ninja builds fall back to SSE2.
+
+**Consequences.** Arch §0 gains D68–D89 and U5; D51 gains the event-stamped frame rule; Arch §2, §3, §4, §5, §8, §10.5,
+§11, §12, §15, §16, §17 and §18 change as listed below; Roadmap §0 gains the forced-update, CMake-ownership,
+`docs/Performance.md` and attempt rules; Phase 2 runs 2.0 and 2.3 serially (merge order 2.0 → 2.3 → 2.1 → 2.2 → 2.4);
+Phase 12 splits WP 12.1 into 12.1 (contract, checks, harness) and 12.5 (the runs; merge order 12.2 → 12.3 → 12.1 →
+12.5 → 12.4). Identifier spellings in this log's earlier entries follow D87. No pin changed. The Phase 1 gate now needs
+the user's answers to U1–U5 and the data additions.
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D68 | Agent runs: U5 credential, `CLAUDE_CONFIG_DIR`/`CLAUDE_CODE_TMPDIR` in the run directory, `--no-session-persistence`, `--max-budget-usd`, Claude Code ≥ 2.1.286 | Every agent-run gate failing under a subscription-only login; user settings and session files outside the repository; unpinned bare-mode behaviour | Arch §0, §3.5, §12.2, §18; Roadmap §0, Phase 1, 4.6, Phase 4; Testing.md §10.4, §18; Dependencies §8 |
+| D69 | Numbered, kept attempts; only the first attempt after a change counts; stop after three failures | Gates passing after unrecorded failures | Arch §12.2; Roadmap §0, Phase 12 |
+| D70 | MCP attach on `project.open` of a project held by a same-build editor | No MCP path to a running GUI editor from the repository root | Arch §12.2; Automation.md A25, §8, §10.3, §11.3, §11.4, §21, §22; Roadmap 4.3, Phases 4 and 11; Editor.md §16 |
+| D71 | Non-bare workflow runs (repository worktree, scaffolded project) with `--permission-mode dontAsk` | The real workflow (agent docs, skill, settings, `.mcp.json`, `Games/`) tested only by hand | Arch §12.2; Roadmap 12.1, 12.5, Phase 12 |
+| D72 | `Examples/Trifall/` copied verbatim and hash-checked; an observable contract in the prompt; contract-based system tests reviewed before the run | A hand-fixed example presented as agent-built; gameplay checked only by the agent's own tests | Arch §2, §12.2; Automation.md §15; Roadmap 10.4, 12.1, 12.5; Testing.md §18, §19 |
+| D73 | `run --update-expectations` for recorded `StateHash` values | Recorded scenarios broken by every legitimate simulation change | Arch §12.2; Automation.md A27, §12, §13; Roadmap §0; Testing.md T22, §10.3 |
+| D74 | Bootstrap of the commit gate (Phase 1, 2.0, 2.3), 2.3 serial, hooks and a `GateRecord` before 2.1, 2.2, 2.4 | Gate machinery that cannot gate its own creation | Arch §17.3; Roadmap Phases 1 and 2; Testing.md §10.3 |
+| D75 | Goldens in the WP's own squash commit; separate golden commits only for environment refreshes | Split commits failing the patch-id and gate checks | Arch §16.3; Testing.md T22, §4.2 |
+| D76 | `Work-Package:` grammar `N.k`, `N.amend-<k>`, `N.gate`, `env-<date>` | Routine commits without a defined trailer | Arch §17.3, §17.5; Testing.md §10.3, §18; Dependencies §7.2; Roadmap §0, Phase 2 |
+| D77 | Numeric shadow and GTAO tests with stated widths and tolerances | Soft shadows and good SSAO judged only by eye | Renderer.md §10, §11, §22; Roadmap 7.1, 7.2, Phase 7; Testing.md §4.3, §19 |
+| D78 | "No checks" fails a case; `AssertedBindings` gated from Phase 10 | Feature Test calls without assertions satisfying the gate | Arch §11.4, §16.4, §16.5, §17.2; Scripting.md §10, §11.1, §12, §20; Testing.md T21, §5.3, §6; Roadmap 9.0, 9.3, 9.5, 10.4 |
+| D79 | Result budgets, cursors, ≤ 4 inline images, the adapter's overflow guard, the budget law | MCP results persisted where MCP-only agents cannot read them | Arch §12.1, §16.5; Automation.md A26, §2.5, §8, §11.2, §11.3, §21, §22; Scripting.md §14; Roadmap 4.3, 4.6, Phase 4 |
+| D80 | X11 whenever `DISPLAY` is set; GLFW feature errors are warnings; CI Wayland smoke | Shipped games running an untested Wayland path; benign limits exiting 1 | Arch §3.2, §16.7, §18; Core.md §3.4, §5, §6, §9; Runtime.md §13; Export.md §14; Testing.md §12; Roadmap 5.0, 5.1, Phase 5, 12.3; Dependencies §8 |
+| D81 | Loader notices of the test environment's own filters logged at Info | Every device-creating test failing on machines with a second ICD or implicit layers | Arch §16.2; RHI.md §5.1, §15; Testing.md T20, §2.3; Roadmap 5.2, Phase 5 |
+| D82 | List-valued CTest properties set after doctest discovery; environment pre-check | Silently lost environment and sanitizer options | Arch §16.6; Testing.md T19, §2.2, §2.3, §10.1, §18; Roadmap 2.0, 2.3, Phase 2 |
+| D83 | `nvrhi_vk` → `nvrhi` edge; lld only with Clang | GNU ld link failure; `linux-gcc-dist` failing with lld | Arch §3.1, §3.2, §16.6; Dependencies §5, §8; RHI.md §1; Roadmap 2.1 |
+| D84 | Plain `OnyxPlayer` on every OS; exports assemble the `.app` | Directory-project runs unable to mount `Engine/` on macOS | Arch §2, §3.1, §8.1, §15; Runtime.md §11.2, §13; Export.md §5, §6; Dependencies §5; Roadmap 5.6, 10.2, 10.3 |
+| D85 | `viewport.screenshot` overlays added with their producers; no `Icons` parameter | A Phase 6 command depending on Phase 8 and 11 code; a parameter without output | Arch §12.1; Automation.md §8, §22; Editor.md §2.1, §4.3, §7, §14; Renderer.md §21, §22; Roadmap 6.5, 8.4, 11.0, 11.2 |
+| D86 | One owner each: `InputPlayback` queue, Runtime `ScriptAudio` adapter, `PhysicsSystem` hooks and poses, per-receiver `ScriptContactEvent` | Duplicate queues, two `ScriptAudio` implementations, frozen headers missing methods, two contact orders | Arch §5, §11.2, §12.1; Core.md C13, §3.4, §4, §9; Runtime.md §3, §7, §8, §9, §15; Physics.md §6; Audio.md §1, §4.2, §7, §12; Scripting.md §11; Roadmap 5.0, 5.1, 8.0, 8.1, 9.3 |
+| D87 | Exact acronym list (`Scripts/Acronyms.json`), applied to every name; the designs renamed | Reflected names firing Core's assertion (`Gpu`, `GpuError`, `Cpu`, `UuidSeed`); inconsistent spellings | CodeStyle §1, §8; Core.md §2.6, §9; Testing.md F14; every design document; Roadmap 2.0, 2.2, 2.3 |
+| D88 | `<OS>/` directories and `<Name><OS>.cpp` files selected by `ox_filter_platform_sources`; tests may use platform `#if` | Undefined per-OS source selection; tests forced to break the lint | Arch §2, §4; Testing.md L5, F16, §2.2; CodeStyle §8; Roadmap 2.0, 2.3, 2.4 |
+| D89 | `Window` sizes are logical pixels; windowed players map by the pixel ratio | HiDPI windowed games seeing other coordinates than `play.step` | Arch §15; Scene.md §9; Runtime.md §2, §3.7, §11.3, §11.4, §15; Core.md C13, §3.4; Editor.md §6.4; Roadmap 5.1, 10.2 |
+
+### Conflicts decided
+
+| Conflict | Decision | Why |
+|---|---|---|
+| Wayland: a mandatory Wayland runtime check versus forcing X11 when `DISPLAY` is set (two critics) | Both: X11 whenever `DISPLAY` is set (XWayland), Wayland only without it, feature errors as warnings, and a CI Wayland smoke for the fallback | The dev box cannot run Wayland; XWayland is present on Ubuntu 24.04 desktops; the fallback still gets tested where CI exists |
+| macOS dev player: plain executable versus a dev bundle with `Contents/Resources` discovery (two critics) | Plain executable on every OS; only exports are bundles | Fewer moving parts: one `Engine/` rule (`<exeDir>/Resources`) and the exporter already assembles bundles from parts |
+| Bootstrap: minimal tools in 2.0 versus 2.3 serial after 2.0 (two critics) | 2.3 serial after 2.0; Phase 1, 2.0 and 2.3 committed with a recorded fresh-context review | One implementation of each tool; the only cost is a shorter parallel window in Phase 2 |
+| Phase 2 link edges: reorder to 2.1 before 2.2 versus giving 2.0 the stb targets and early edges | Both: 2.0 owns the stb integration and the edges of what it vendors; merge order 2.0 → 2.3 → 2.1 → 2.2 → 2.4 | Core builds and tests without waiting for every pin |
+| Recorded `StateHash` expectations: update workflow versus self-consistency checks | Update workflow (`--update-expectations`, always exits 1) | Keeps the regression value of recorded hashes, mirrors the golden workflow agents already know |
+| MCP attach: automatic switch on `project.open` versus an attach tool | Automatic switch for a same-build editor; `Conflict` otherwise | No extra tool for agents to learn; the server instructions state it |
+| Input queue owner: Runtime `InputPlayback` versus Core `InputState` | `InputPlayback` (Runtime); `InputState` applies immediately | The frame index and the attach rule live in Runtime |
+| `ScriptAudio`: `AudioSystem` itself versus a Runtime adapter | Runtime adapter, like `ScriptPhysics` | Session-scoped lifetime across switches and one teardown guard |
+| Contact events: one canonical type versus a specified conversion | `EntityContactEvent` canonical; `ScriptContactEvent` a field-for-field per-receiver copy in Physics order | Script cannot include Runtime (Arch §4); a copy without reordering cannot change the order |
+| Lua `Scene.Instantiate` of models: allowed versus dropped from Arch §10.5 | Allowed (Prefab or Model) | `InstantiateModel` is already a pure mapping (D35) usable in play; agents need not wrap a model in a prefab |
+| Acronyms: strict upper case versus Hazel-style exceptions | Strict list, no exceptions besides third-party names | One rule a lint can check; Hazel writes `UUID`, `RendererAPI` |
+| Export parity: 60-frame checkpoints through `player.run` versus 100-frame checkpoints of a spawned executable | `player.run {CheckpointInterval: 100}` against an editor run of 100-frame steps | One procedure through the command agents use; the Feature Test's 100-frame convention |
+| Shadow and AO readout: debug views versus feature-on/feature-off ratios | Ratios of HDR renders | The implementing WP owns them before the debug views (7.4) exist |
+
+### Refinements
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Ownership | Implementing WPs never own target `CMakeLists.txt` files; forced updates of goldens and recorded hashes; `docs/Performance.md` rows by the orchestrator; `Scripts/ToolVersions.json` 2.3 → 4.6 → 10.3 → 12.3; perf helpers in `Tests/Perf/<Module>/`; the three `OE/App` layout headers frozen by 11.0; 6.5's and 8.4's viewport files outside 11.0's freeze, transferred to 11.2; Phase 9 runtime cases as `ScriptSystem:` in 9.1's `T/Unit/Script/Vm/`; WP 12.4 owns only `docs/KnownIssues/README.md` and receives merged WPs' files; `onyx-make-game` has one copy (4.3 → 12.5) | Roadmap §0, Phases 2–12; Testing.md §11; Editor.md §2.1, §15; Runtime.md §15 |
+| Shader tests | `ShaderBindings` is WP 5.2's; sidecars are configure dependencies; stale `.spv` files are pruned | Roadmap 5.2, 5.3; RHI.md §8.3, §15 |
+| Interfaces | `ApplicationSpecification::VSync`; `PlayerOptions.h` frozen by 5.0; `GameData` grows in 10.0; `AssetDiagnostics.h` frozen by 3.0; `SceneChange` records; `GetLastPendingInputFrame`; `Window::GetPixelRatio` | Runtime.md §2, §3.7, §8, §11.6; Assets.md §1, §3.1; Physics.md §6.4; Core.md §3.4; Roadmap 3.0, 5.0, 6.0, 10.0 |
+| Files and names | Migration fixtures `V<N>.json`; `OnyxPlayer/Platform/MacOS/`; exported bundles `<Name>.app`; PolyHaven's license as inline `License.Text`; `ProjectSettings.Scripting` is `ScriptLimits`; Scene defines `GetEnumNames` only for its own enums | Arch §2, §8.2; Core.md §9; Scene.md §3.5, §6.4, §9; Export.md §6; Dependencies §3, §5, §7.1 |
+| Agent files | The agent-file set is exactly six files; `.luarc.json` is tooling | Arch §12.2; Automation.md A28, §14; Roadmap 4.4, 9.5 |
+| Toolchains and CI | Clang 17 in `linux-clang`; lint F15 (CMake ≤ 3.28); "minimum toolchains not verified" while U3 and U4 are declined; the LunarG SDK on macOS; the Feature Test `--gpu none` variant on Windows and macOS; `near`/`far` banned; Jolt SSE4 on MSVC | Arch §1, §4, §16.7, §18; Testing.md §9.4, §9.5, §12; Physics.md §10; Dependencies §5, §8; Roadmap 12.3 |
+| Acceptance | Phase 3 fallbacks for struck data; Phase 8 checks the C++ APIs and Phase 9 the Lua ones; Phase 8's agent run imports a glTF and an HDR; Phase 11 adds every-field drawer commits, GUI import and GUI hot reload; Phase 12's final demo uses the brief's request "Build me a game like Tetris"; Lua `Scene.Instantiate` accepts models | Roadmap Phases 3, 8, 9, 11, 12; Editor.md §16; Scripting.md §9.5, §11.1 |
+| Phase dependencies | 10.0 and 11.0 name their dependency when the user swaps Phases 10 and 11 | Roadmap Phases 10, 11 |
+| Runtime records | `PlayerReport.ScriptErrors` and `Tests` use exactly the `ScriptHost.h` field sets; `OnReload` runs in any editor host | Runtime.md §3.5, §11.5 |
+
+## 2026-12-01 — Design revision round 1 (Phase 1)
+
+**Context.** Critics reviewed the Phase 1 documents for requirement coverage, process enforcement, work-package
+ownership, cross-document consistency and technical facts, and reported 86 issues (5 critical, 33 major, 48 minor). The
+chief architect fixed every critical and major issue and every minor one; where two documents disagreed, the decision
+is below and in `docs/Architecture.md`. Facts re-verified for this entry:
+- LeakSanitizer and lavapipe: the research probe `.cache/research/probes/nvrhi` built with `clang++ -fsanitize=address`
+  and run with `VK_LOADER_DRIVERS_SELECT=*lvp*` passes every check, then reports 240 bytes leaked in 3 allocations,
+  every frame `<unknown module>` (the loader unloads the ICD in `vkDestroyInstance`); the same without validation and
+  with `libvulkan.so.1` preloaded; clean with `detect_leaks=0`.
+- miniaudio 0.11.26 opens Vorbis through a VFS in stb_vorbis push mode, whose length is 0 (`miniaudio.h:66248-66250`,
+  documented at `:10095`); the stream job stores that 0 (`:73478-73490`).
+- NVRHI's timer queries come from one device-wide allocator (`maxTimerQueries` 256 by default, `vulkan.h:74`); a full
+  allocator reports "Insufficient query pool space" (`vulkan-queries.cpp:94-99`).
+- Lua 5.4.9's `table.sort` mixes `clock()` and `time()` into pivots unless `l_randomizePivot` is defined
+  (`ltablib.c:233-259, 394`); `lua.h:149` includes `LUA_USER_H` first.
+- `JPH_DISABLE_TEMP_ALLOCATOR` is only a version-ID bit inside Jolt (`Jolt/Core/Core.h:53`, `RegisterTypes.cpp:88`);
+  Jolt's tests switch to `TempAllocatorMalloc` themselves (`UnitTests/PhysicsTestContext.cpp:18-22`).
+- GLFW's X11 configure stops with `FATAL_ERROR` without the RandR, Xinerama, Xkb, Xcursor, XInput and X Shape headers
+  (`glfw/src/CMakeLists.txt:175-213`).
+- `MoltenVK-macos.tar` (v1.4.2) holds four symlinks, all outside the kept files.
+- Vulkan-Headers' `LICENSES/Apache-2.0.txt` has SHA-256 `cfc7749b…`, the apache.org text, so Roboto's license needs no
+  new download.
+- Claude Code (cached `headless.md`, `skills.md`, `memory.md`): `--bare` loads no `CLAUDE.md`, skill, hook, plugin,
+  auto memory or `.mcp.json`; `-p` shows no workspace-trust or server prompt; project skills are searched up to the
+  repository root; `system/init` lists tools and MCP server status.
+
+**Consequences.** Arch §0 gains D45–D67, a rewritten U3, the new U4 and an explicit list of data additions with
+fallbacks; Roadmap §0 gains the frozen-set, private-header, `N.0`-amendment, cross-WP-test, CMake-integration,
+known-issue and agent-run rules; the merge orders of Phases 3, 5, 6, 8 and 10 change; WP 12.1 depends on Phase 10.
+No pin changed. The decisions need the user's answers to U1–U4 and the data additions at the Phase 1 gate.
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D45 | Rootless podman only, every container byte under `.cache/containers/`, digest-pinned base image, pinned Ubuntu snapshot | Container storage and downloads outside the repository (hard rules) | Arch §0, §15; Export.md E15, §10, §16, §17; Dependencies §1, §8; Testing.md §10.4; Roadmap 10.3 |
+| D46 | Without U3, native Dist checks plus a user-accepted `NotVerified` list; a Dist/Release mismatch blocks the release gate | Phase 12 unpassable without U3; Export.md's "record in KnownIssues" mitigation contradicting a green gate | Arch §0, §14, §16.6, §18; Export.md E16, §11, §16, §17; Testing.md §2.1, §5.3, §10; Roadmap Phases 10, 12 |
+| D47 | Gate and review records keyed by tree hash and patch id; the `commit-msg` hook enforces them and writes the trailers; hooks required | Review and tests before every commit enforced only by convention | Arch §2, §3.5, §16.6, §17.3, §17.5; Testing.md T18, §10.1–§10.3, §18; Roadmap Phase 2 |
+| D48 | `Lint: AgentDocs` checks `AGENTS.md`, `CLAUDE.md`, the skills and the template agent files | Must-have 10 without an automated acceptance; two user hard rules missing from Arch §17.1 | Arch §17.1; Testing.md §9.5a; Roadmap Phases 2, 12 |
+| D49 | `Scripts/AgentRun.py` harness; agent runs at the Phase 4, 8, 9, 10 gates and in WP 12.1 | Undefined zero-intervention setup; MCP-only checked only by reading; agent-usability defects found late | Arch §12.2, §17.4; Automation.md §14, §15; Roadmap §0, Phases 4, 8, 9, 10, 12 |
+| D50 | Session viewport size (`play.start {ViewportWidth, ViewportHeight}`, `--width/--height`), default `ProjectSettings.Window`, letterboxed in the GUI, a determinism input | Viewport size undefined for headless `play.step`; editor and player screenshots of different sizes | Arch §12.1, §14, §15, §16.4; Automation.md A21, §8; Runtime.md §3.7, §7, §11.4, §12; Scripting.md §9.6, §11.1; Editor.md §6.4; Testing.md §5; Export.md §8, §11 |
+| D51 | One frame-index convention (0-based running frame; "after N frames" for screenshots) | `ScreenshotFrames` without a base; a Feature Test quit at a frame that never ran | Arch §5, §12.1; Automation.md A22, §8, §15; Runtime.md §3.2, §11.4; Scripting.md §9.6, §10; Testing.md §5.2, §5.3; Export.md §11 |
+| D52 | A second input script while events are pending is `Conflict`; `Input[]` and `input.inject` merge | `InputFile` re-attached on every `play.step` breaking parity | Arch §12.1; Automation.md §8; Runtime.md §3.7, §9; Testing.md §5.3; Export.md §11 |
+| D53 | Coverage kinds `LuaBindings` (with constants), `ComponentFields` and `Components` | Field-less components and constants outside the gated universes | Arch §11.4, §16.5; Scripting.md §12, §14; Testing.md T5, §6 |
+| D54 | Feature Test presence per (component, field); features of the first-wins components stay on; the final frame's content | Two readings of "every field non-default" | Arch §16.4; Testing.md §5.1, §5.2; Scene.md §15; Roadmap 3.5 |
+| D55 | `ScriptEngine` in `EditorProject` and `PlayerApplication`; WP 9.5 wires the hosts | No Phase 9 WP owned host wiring | Arch §11.1; Runtime.md §2, §3.7; Scripting.md S18, §11.2, §18; Export.md §9; Roadmap Phase 9 |
+| D56 | Static or Kinematic targets raise; bodiless entities are ignored; deg/s converted once in Runtime's `ScriptPhysics` adapter | Three documents with different rules; a possible double conversion | Physics.md §6.3, §6.4, §9, §12; Runtime.md §7, §8, §15; Scripting.md S19, §9.4, §11.1; Roadmap 8.4 |
+| D57 | Debug draws expire by `Advance(previous scaled delta)` at step 1 | `Clear()` at step 1 discarding every duration | Arch §5; Runtime.md §3.2, §7, §15; Core.md §2.7; Scripting.md §9.6 |
+| D58 | `UserSettings.OutputVolume` scales the output only | `Volume` vs `MasterVolume` key and semantics | Arch §15; Runtime.md §11.3, §11.6; Audio.md §8 |
+| D59 | Clip length recorded at import in a cooked `.oxclip` | Every Vorbis stream refused (push-mode length 0) | Arch §8.3, §9.2; Assets.md §2.1, §3.3, §4, §5, §7, §9, §13; Audio.md §6.4, §11, §14, §15; Export.md §4; Roadmap 3.0, 3.2, 8.3 |
+| D60 | One device-wide `GPUTimerPool` (`maxTimerQueries` 1024) | A second `SceneRenderer` overflowing NVRHI's allocator | Arch §13.5; RHI.md §3.1, §6, §15; Renderer.md §3, §15, §22; Roadmap Phases 5, 6 |
+| D61 | LeakSanitizer only on `unit` and `editor`; `detect_leaks=0` on device-creating labels | LSan failing every lavapipe process; library suppressions that cannot match | Arch §16.6; Testing.md T16, §2.3, §8.4, §10.1, §20; Roadmap Phase 5 |
+| D62 | No identifier equals a Win32 A/W macro (`ReadEnvironmentVariable`); lint token rule | A guaranteed Windows build break in `Process.h` | Arch §4; Core.md §3.3; Testing.md §9.4; CodeStyle §1 |
+| D63 | Constant `l_randomizePivot()` in `OnyxLuaUser.h` | Wall-clock pivots in `table.sort` | Arch §0, §14; Dependencies §6; Scripting.md §2, §15, §20 |
+| D64 | Script import checks size and UTF-8; `project.write_file` and `asset.refresh` add `InspectScript` diagnostics | Import versus command diagnostics; unowned Phase 9 hooks | Arch §9.2; Scripting.md §5.1, §14; Automation.md §8; Roadmap 9.4 |
+| D65 | Undo scope stated; `asset.set_import_settings` undoable through a `.meta` snapshot | "Undo for every edit" narrowed silently | Arch §1, §12.1; Automation.md §1, §4.1, §8; Roadmap 4.5, 12.4 |
+| D66 | `ProjectSettings.Publishing {BundleIdentifier, Version, Build}` | Hardcoded `com.example.<Name>` and version 1.0 | Arch §8.3, §15, §18; Scene.md §9; Export.md §6.2, §7, V10; Roadmap 3.0, 3.4, 10.0, 10.2 |
+| D67 | One known-issue file per issue, `docs/KnownIssues/KI-<WP>-<n>.md` | Parallel WPs colliding on `KnownIssues.md` and on `KI-<n>` numbers | Arch §2, §3.2, §17.1, §17.5; CodeStyle §5; Testing.md F4, F11; Roadmap §0, 2.0, 12.4; Audio.md §15; Core.md §8; RHI.md §5.1 |
+
+### Conflicts decided
+
+| Conflict | Decision | Why |
+|---|---|---|
+| Physics.md "no effect" vs Scripting.md and Runtime.md "error" for forces on Static or Kinematic bodies; Runtime.md "error" vs the others "ignored" without a body | Scripting's rule (D56) | Loud on a programming mistake, quiet on an entity that is merely inactive |
+| Physics.md breaks equal-distance ray hits by Jolt handle, Scripting.md promises UUID | Ties by the owner UUID stored as body `UserData`, then sub-shape ID | The Lua promise is the contract agents read; handles are unstable across runs that create bodies differently |
+| Arch "newer path" vs Assets.md "oldest mtime" keeps a duplicated handle | The byte-smaller path keeps it | Git checkouts set arbitrary mtimes; every clone must decide alike |
+| Assets.md ASCII-only case folding vs Core.md's `ProjectPathSet` | `ProjectPathSet` everywhere | One folding rule |
+| Model root name: "the model" (Arch), file stem (Scene.md), glTF scene name (Assets.md) | The caller's `Name`, else the file stem; `ModelData.Name` is metadata | Predictable for agents; glTF scene names are often empty or generic |
+| `OnyxResources` and `OnyxPackaging` both copying license texts | `OnyxPackaging` only | Two Ninja rules for one output fail the build |
+| Runtime.md `Time.GetFrame()`, `FixedStep`, `Alpha`, unbounded `TimeScale` vs Scripting.md | Scripting's API: `GetFrameCount`, `ScriptTimeInfo` exactly, `TimeScale` in [0, 100] | Scripting.md is authoritative for the Lua surface (Arch §11.3) |
+| `--log-level` names differ between OnyxPlayer and OnyxEditor | Core's `LogLevel` names plus `off` for both | One flag grammar for harnesses |
+| `RequestLoadScene` (void) vs `RequestSceneSwitch` (error to the caller) | `Result<void> RequestLoadScene(AssetHandle)` | The frozen interface must carry the error |
+| `PhysicsSystem(…, const ProjectSettings&, …)` with one `Step` vs Runtime's `PreSync`/`Step`/`PostSync` | `const PhysicsSettings&` and one `Step(h)`, sub-steps traced | `SceneRuntime` holds only `PhysicsSettings`; one call keeps the order in Physics.md |
+| `MaxStepsPerFrame` vs `MaxFixedStepsPerFrame` | `MaxFixedStepsPerFrame` | Scene.md owns `ProjectSettings` |
+| `Session` naming both the editor's lock file and the runtime store | Document type and file `EditorSession` | `schema.get` and `play.get_state` no longer collide |
+| `Tests/FeatureTest/ASSETS.md`, `Tests/Data/NOTICE` vs file rule F6 | `Provenance.md`, `Notice.md` | Keeps F6 without exceptions |
+| Testing.md's perf workload vs Renderer.md §15's perf scene | Renderer.md §15 owns it | One scene for one budget |
+| Critic: gate records in `build/Gates/` | In the git common directory (`onyx/gates/`, `onyx/reviews/`) | The orchestrator's checkout and every worktree must see the same records |
+| Critic: Trifall should use the seven tetrominoes | Keep the two trominoes on an 8×16 well | Every mechanic of "a game like Tetris" is still tested (gravity, moves, rotation against walls and stack, soft and hard drop, row clears, score, top-out, restart), and the example stays an original design that does not reproduce Tetris's protected look (the seven tetrominoes on a 10×20 well were held protected expression in Tetris Holding v. Xio Interactive, 2012), which matters for a repository the user may publish. The user's own "build me a game like Tetris" at the final demo is not limited by this |
+
+### Refinements
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Ownership | `N.0` frozen sets are explicit header lists; implementing WPs own `Internal/<Area>/**`; `N.0` additive amendments named per phase (5.0 `EditorContext::GetGPU()` and `PlayerReport.h`, 6.0 viewport and renderer registration and the frame skeleton, 7.0 stub passes, 8.0 `PlayerReport` script fields, 9.0 `EditorProject::GetScripts()`, script registration, docs-export stub, 10.0 `ShippedLicenses` and the `OnyxPackaging` stub, 11.0 the GUI entry and `SetWindowCapture`); CMake target files transfer to 2.1 and are shared registration points afterwards; WP 12.4 may edit `AGENTS.md`, `CLAUDE.md` and `Decisions.md`; WP 12.1 owns `onyx-make-game` | Arch §17.4; Roadmap §0 and Phases 2–12 |
+| Cross-WP tests | `OX_TEST_PENDING("N.k")` markers with automatic transfer; merge orders 3.0→3.3→3.1→3.2→3.4→3.5, 5.0→5.1→5.3→5.2→…, 6.0→6.1→6.2→6.3→6.4→6.5, 8.0→8.2→8.3→8.1→8.4, 10.0→10.2→10.1→10.3→10.4 | Roadmap §0, Phases 2–10; Testing.md T17, §2.4 |
+| Unowned paths | `T/Unit/Renderer/<Area>/**`, `T/Unit/Runtime/*` per WP, `T/Data/Projects/{Empty,Scene,Play}` (4.0), `T/Data/{Core,Platform,Script}/**`, `T/Support/{Scene,Physics,Audio}/**`, command test paths per implementing WP, golden images with the calling test directory | Roadmap Phases 2–12; Testing.md §3, §6.1 |
+| Player golden | Phase 6 renders the static project `Tests/Data/Projects/PlayerStatic` | Roadmap Phase 6; Testing.md §4.3, §5.3; Renderer.md §22; Runtime.md §15 |
+| Data additions | `stb_vorbis.c`, `GltfSampleAssets`, Cousine's `OFL.txt` and `MiniaudioTestData` listed for approval with fallbacks; Apache-2.0 text from Vulkan-Headers | Arch §0; Dependencies §1–§3, §5 |
+| CI remote | U4: a private GitHub remote with Actions from the Phase 2 gate; platform verification status in every report and the README | Arch §0, §1, §16.7, §18; Roadmap Phases 2, 12; Testing.md §12 |
+| Commands | `project.create/open` accept launch-relative paths; `viewport.screenshot {Overlays}`; `play.step` `StopReason: Quit`; `player.run {ViewportWidth, ViewportHeight}`; `rpc.hello` reads a published revision mirror; `serve`, `run`, `mcp` and `docs export` are always headless; GUI polling submits `asset.refresh` | Arch §6, §9.3, §12; Automation.md A21–A24, §8, §9, §12; Editor.md §4.3, §14; Assets.md §6 |
+| Interfaces | `IWindowCapture` frozen by 11.0; `PlayerReport.h` frozen by 5.0; `GetShippedLicenses()` frozen by 10.0; `GameData {Scope<IAssetDataSource>, AssetHandle StartScene}`; `GraphicsDevice::Execute`; `VulkanGetInstanceProcAddr` declared once in `Platform/Window.h`; `VK_ENABLE_BETA_EXTENSIONS` as a per-source CMake definition; `ReplaceComponent` joins Scene's FIFO | Roadmap Phases 5, 10, 11; Runtime.md §11; Renderer.md §18; Core.md §3.4; RHI.md §2; Scene.md §5.3; Scripting.md §11.1 |
+| Platform | Windows `\\?\` extended-length paths; `Console::AttachToParent` touches only absent streams; no `vs2022` preset; Python ≥ 3.12; GLFW X11 build headers listed and checked; `Vendor.py` validates only selected archive members | Arch §3.1, §3.4; Core.md §3.3, §6, §9; Dependencies §7.2, §8; Testing.md §10, §16 |
+| Tools and style | GLSL prefixes asserted by the reflection test and CheckFiles F12; `std::filesystem` allowed in `OnyxShaderTools`; `TempAllocatorMalloc` under `JPH_DISABLE_TEMP_ALLOCATOR`; LuaLS stub grammar test and golden excerpt replace the manual LuaLS check | Arch §4, §13.4; CodeStyle §6; RHI.md §8; Physics.md §2, §3; Scripting.md §13, §20; Roadmap Phase 9 |
+| Agent paths | No example path outside the repository; `$TMP` is `build/<preset>/TestOutput/Tmp/`; user games go to `Games/` (gitignored) | Roadmap §0; Automation.md §10.3, §15; Runtime.md §11.5; Export.md E9; Arch §2, §12.2 |
+| Research | The TBDs of `docs/Research/RHI.md` name their resolution or the decision that superseded them | Research/RHI.md §7, §9; Roadmap Phase 1 |
+
+## 2026-12-01 — Phase 1 consistency review (WP 1.5)
+
+**Context.** The 13 subsystem designs (WP 1.4) reported cross-cutting conflicts with `docs/Architecture.md`, the Roadmap
+and each other. The chief architect resolved each against the research (`docs/Research/*.md`) and the pinned sources in
+`.cache/research/`, and updated every affected document. Facts re-verified for this entry: glTF samples an undefined
+emissive texture as 1.0 (`gltf-spec/Specification.adoc:2772`); NVRHI enables raster depth bias only for a non-zero
+integer `depthBias` (`nvrhi/src/vulkan/vulkan-graphics.cpp:327`); Jolt disables its temp and custom allocators only for
+ReleaseASAN/ReleaseTSAN (`jolt/Jolt/Jolt.cmake:846`); ImGuizmo culls a gizmo behind the camera with a standard-Z test
+(`imguizmo/src/ImGuizmo.cpp:2862`); miniaudio's `data/` fixtures are public domain (`miniaudio/data/README`).
+
+**Consequences.** The Phase 1 documents are consistent again; Arch §0 gains D28–D44; Roadmap owned paths and acceptance
+wording changed as listed; no pin changed. One addition rides on the Phase 1 approval: `Vendor/MiniaudioTestData`
+(public-domain test audio from the already pinned miniaudio archive).
+
+### Architecture decisions (Arch §0)
+
+| ID | Decision | Resolves | Affected documents |
+|---|---|---|---|
+| D28 | Module-private `<Module>/Internal/*.h` headers may include the module's third-party headers; only the module's `.cpp` files and its unit tests include them; `N.0` never freezes them | RHI `VulkanInternal.h`; Physics, Audio and Script `Internal/` | Arch §2, §4, §17.4; RHI.md R13; Physics.md §2, §11; Audio.md §3; Scripting.md S16; Testing.md §9.4; Roadmap §0, 5.0, 5.2, 8.0, 8.2, 8.3, 9.0 |
+| D29 | Core reaches the OS only through link-time hooks (`Core/PlatformHooks.h`, defined in `Platform/<OS>/`); WP 2.0 ships stub definitions | Core's debugger and UTF-8 log-file needs; 2.2 merging before 2.4 | Arch §4; Core.md C1, §2.1; Testing.md L10; Roadmap 2.0, 2.4 |
+| D30 | `KeyCode`/`MouseButton` (`Core/KeyCodes.h`) and the render enums `CameraProjection`, `ExposureMode`, `Tonemapper`, `TextAlignment`, `QualityPreset` (`Core/RenderTypes.h`) are Core enums | Key codes split across Core and Platform; Scene/Renderer shared enums; `RenderQuality` ownership | Arch §4; Core.md C10, §2.7, §3.4; Scene.md S11, §3.4, §9; Renderer.md §3, §23; Scripting.md §9.5; Roadmap 2.0, 5.0, 5.1 |
+| D31 | One injected-input type, `InputEvent` {Frame (relative to the attach frame), Device, Action Press/Release/Tap/Move/Scroll, Key, Button, HoldFrames (Tap only, ≥ 1), Position, Scroll}; a Tap releases at F + HoldFrames | Missing mouse moves and wheel; `InputEvent` vs `InputScriptEvent` | Arch §8.3, §12.1; Core.md C13, §3.4; Runtime.md §3.7, §9; Automation.md §8 |
+| D32 | `AssetHandle` is a distinct type declared in `Core/UUID.h`; reflection derives `AssetRef` from the member type | Alias versus distinct type; Core's asset-reference hook | Arch §9.1; Core.md C15, §2.4, §2.6; Assets.md A1, §2.4; Scene.md §3.5 |
+| D33 | Strict readers report the caller's code: `InvalidArgument` for params and Lua, `ParseError` for file content | Bad documents reported as "invalid params" | Arch §7; Core.md C17, §2.3, §2.5; Scene.md §11; Assets.md §2.4, §10; Runtime.md §9 |
+| D34 | Throwing NVRHI/vulkan.hpp calls only inside `O/RHI/` wrappers; a `vk::SystemError` after creation is device loss; `ForbiddenCalls` lint | Exceptions escaping NVRHI waits, submission and garbage collection | Arch §4, §7; RHI.md §5.2, §13; Testing.md L8 |
+| D35 | glTF values are converted at import (Euler degrees, sRGB light colors, degrees, computed ranges with a 0.1 m floor, camera fields, `Scale` baked in); `InstantiateModel` maps records under one root entity | Conversion in Assets.md versus Scene.md; root entity | Arch §9.2, §10.5; Assets.md A15, §3.2; Scene.md S12, §8 |
+| D36 | Script-visible audio state comes from the Onyx audio clock (unscaled delta) in every mode; only Offline PCM is bit-exact | GUI `play.step` on a device engine versus "offline audio in deterministic mode" | Arch §5, §6, §14; Audio.md A4; Scripting.md §11.1, §15; Runtime.md §7 |
+| D37 | Generic migration runner `MigrateDocument` in Core; step tables in the owning modules | Asset documents could not include Scene's runner | Arch §8.2; Core.md C16, §2.5; Scene.md §6.4; Roadmap 2.2, 3.4 |
+| D38 | Editor and tools use `<OS config dir>/Onyx/`; OnyxPlayer uses `<OS config dir>/<GameName>/`; log files at `<project>/.onyx/Logs/<ExeStem>.log`, `<OS config dir>/<GameName>/Logs/<ExeStem>.log` (interactive pak runs) or none (headless players) | Player log path; game settings under the engine's name | Arch §7, §8.1, §15; Core.md §2.2, §3.3, §6; Runtime.md §11.3, §13 |
+| D39 | JSON Schema subset adds `exclusiveMinimum`, `minLength`, `maxLength`, `uniqueItems`; string lengths count code points; schemas accept exactly what readers accept except cross-field, reference and project-dependent rules | Schemas looser than the validator | Arch §8.2, §10.3; Core.md C9, §2.6; Scene.md §3.3 |
+| D40 | Build ID computed at build time (`<12-hex commit>[-dirty]`), `OX_BUILD_ID` overrides | Stale configure-time IDs; containers without `.git` | Arch §3.2; Core.md §2.7; Export.md §15, §16; Roadmap 2.0 |
+| D41 | GPU floor adds `R16G16B16A16_UNORM` sampled + linear filter | 16-bit linear PNG textures | Arch §1; RHI.md §3.1; Assets.md §11, §14 |
+| D42 | Audio clips are WAV, OGG Vorbis and FLAC; MP3 compiled out (`MA_NO_MP3`); `.mp3` registers as `Other` with a warning | No redistributable MP3 fixture | Arch §1, §9.2; Assets.md A16, §2.1; Audio.md A1, §14, §15; Dependencies §3, §5 |
+| D43 | `N.0` registration stubs register nothing; a command enters the registry with its handler and tests | Success-counting command coverage failing between `N.0` and its WP | Arch §12.1, §17.4; Automation.md §2.1; Roadmap §0, 4.0, 8.0 |
+| D44 | Shadow depth and normal bias are applied at the receiver, never as raster bias | NVRHI's integer `depthBias` gate; per-light bias needing a pipeline per value | Arch §0, §13.5; Renderer.md §10, §23 |
+
+### Refinements and clarifications
+
+| Area | Decision | Affected documents |
+|---|---|---|
+| Synonyms | Fields carry suggestion-only `Synonyms`; `Transform.Translation` lists `Position` and `Location`, so `Postion` suggests `Translation` | Arch §8.2, §10.1; Core.md C8, §2.6; Scene.md §3.1 |
+| TypeInfo API | One builder: `Units`, `Range`, `MinimumExclusive`, `Length`, `Count`, `Unique`, `Color`, `AssetType`, `Synonyms`, `Required`, `Constraint(rule, fields, predicate)`; enum names through `GetEnumNames<E>()`; kinds incl. `EntityRefList`, `StructList`, `JSONValue`, `Optional` | Core.md §2.6; Scene.md §3.5; Automation.md A5 |
+| JSON writing and reading | `-0` written as `0`; the float32 magnitude `0x15AE43FD` written with 9 digits; duplicate keys are errors; `ID` is a required key; Python scripts write the canonical layout through `Scripts/OnyxJSON.py`, `Vendor.json` included | Arch §3.5, §8.2; Core.md §2.5; Dependencies §7.1; Testing.md §10.2 |
+| Document types | Added `RuntimeManifest`, `Session`, `EditorPreferences`, `EditorState`, `ScriptAPI`, `CoverageDump`, `CoverageReport`, `TestSummary`, `GoldenManifest`, `LayeringRules`, `ToolVersions`, `PerfReport`, `WorkPackage`; `ShaderVariants` is read by CMake without suggestions | Arch §8.2; RHI.md §8.3 |
+| Thread safety | Arch §6 lists every thread-safe type: loggers, VFS/pak/`File::ReadAt` reads (miniaudio streams through the VFS), `SecureRandom`, `Window::PostEmptyEvent`, immutable registries; automation threads include a stdio writer and answer discovery | Arch §6; Core.md §5; Automation.md §17 |
+| Platform services | `IsProcessAlive`, `Console::{DetachIfSoleOwner, AttachToParent}`, `Termination::Install`, `ShowErrorDialog`, `FilePermissions::Executable`, Windows retries for directory moves and removal, `GetUserConfigDirectory(applicationName)`; Window has a vetoable close | Arch §4, §15; Core.md §3.1, §3.3, §3.4; Runtime.md §11, §13; Automation.md §10.3, §19; Export.md §14; Roadmap 2.0, 2.4 |
+| Vulkan headers | Platform's GLFW window TU includes `vulkan.h` (types only); `VULKAN_HPP_DISPATCH_LOADER_DYNAMIC` and `VK_NO_PROTOTYPES` are PRIVATE definitions of `Onyx` and `OnyxGPUTests` | Arch §3.2, §4; RHI.md §1, §13 |
+| Adapter selection | `--gpu <name>` (case-insensitive substring) joins the grammar; portability enumeration on macOS only; Dist builds load only the bundled MoltenVK | Arch §0, §12.2; Runtime.md §11.4; RHI.md §2, §3 |
+| Lazy headless device | `editor.get_status` never creates the device (`GPU.State: Lazy`); Phase 5 checks the lazy states, Phase 6 the llvmpipe adapter after `viewport.screenshot` | Arch §12.2; RHI.md §12, §15; Automation.md §8; Roadmap Phases 5, 6 |
+| Frame bracket | `GraphicsDevice::BeginFrame()` at the start of `OnRender`, `EndFrame()` (the only garbage collection) after present | Arch §5; RHI.md §4.1; Runtime.md §2 |
+| GUI commands | `GUICommandQueue` drains at the frame boundary before `automation.Pump`; panels submit through it | Arch D11, §5; Editor.md §2.2, §3 |
+| Shader roots | `ox_add_shader_directory(… EXCLUDE …)`; roots `Onyx`, `OnyxEditor`, `OnyxTest` (`OnyxTestShaders`, tests only); depfiles under `<build>/ShaderDeps/`; exports pack `Engine/Shaders/Onyx/**` only; NaN tests use bit patterns | Arch §3.1, §13.4, §15; RHI.md §8.3 |
+| Renderer | One `Renderer` per device, one `SceneRenderer` per output; null Emissive slot binds White; a null Normal slot skips normal mapping (`HasNormalTexture`); the asset-side `EnvironmentData` keeps its name and the renderer's record becomes `RenderEnvironment`; the background is written unscaled into the pre-exposed target; High uses 7×7 PCF | Arch §9.4, §13.5; Renderer.md §3, §4, §7, §9, §15, §23; Runtime.md §2 |
+| Binding sets | Arch §13.3 "Bound by" lists debug lines, debug views and overlays; the selection mask and picking alpha-test Mask items through their material set | Arch §13.3; RHI.md §7.1; Renderer.md §4, §14; Editor.md §6.3, §7 |
+| Entity IDs | `EntityID` = EnTT entity index + 1 (`Scene::GetEntityIndex`, `FindEntityByIndex`); the editor maps picks to UUIDs captured at render time | Arch §13.3; Scene.md §5; Editor.md §6.3 |
+| ImGuizmo | Receives a standard-Z twin of the reverse-Z projection | Arch §13.1; Editor.md §6.2 |
+| Presentation poses | `PresentationPose` spans replace `IPoseInterpolator`; `GetPresentationWorld` serves the builder and audio; frozen in `RenderSceneBuilder.h` (WP 6.0) | Renderer.md §16; Runtime.md §10; Audio.md §4.2, §7 |
+| Physics | Pre-sync order: refresh, structure, create, then per body fields, shape, pose; sleeping never ends a contact (dormant pairs); a `RigidBody` without solid colliders gets an empty shape; locks are world axes, Dynamic only; raycast hits carry `Entity` (owner) and `Collider`, `OverlapSphere` returns owners; `StateHash` covers solid bodies only; Jolt traces go to WARN; sanitizer builds disable Jolt's allocators | Arch §5, §10.3, §10.4, §11.2, §11.3, §14; Physics.md §2, §6.4, §9; Runtime.md §6, §8.1; Scripting.md §9.5, §11.1; Dependencies §5 |
+| Runtime | Destroy runs per subtree in phases; RigidBody field changes come before moves; a scene switch validates the target first; teardown ignores structural, switch, physics and audio requests (so every instance gets one `OnDestroy`); callback nesting ≤ 16; exit code 1 beats the `Quit` code and a pending test fails; interactive players seed from the OS, headless runs with 0; the session UUID generator serves every runtime creation; the master volume carries across switches | Arch §5, §10.5, §15; Runtime.md §3, §11.6; Scripting.md §6; Scene.md §14 |
+| Session store | Runtime.md §5 owns the limits (1 MiB, 1,024 keys of 1–128 bytes, depth 16); `ScriptHost` offers validated session methods instead of `JSON&` | Runtime.md §5, §7; Scripting.md §4.3, §9.6, §11.1 |
+| Scripts | Chunks load only through `AssetManager::Get<ScriptAsset>`; no watchdog clock read in deterministic runs; `Time` adds unscaled delta and time; `getmetatable`/`setmetatable`/`warn` sandbox rules and binding caps ratified; hot reload in any editor mode on change notifications; `/bigobj` and 8 MiB stacks; `Test` cases run after `OnUpdate` | Arch §3.1, §3.3, §5, §11; Scripting.md §0, §2, §4, §9.6, §16; Assets.md A17 |
+| Assets | Node tree is the Model's own product; cook key = versioned SHA-256 over digests, settings, sub-asset table and glTF dependency digests (Onyx-side dependency scan); glTF materials cook to `.oxmat`; sub-asset paths are references; `AssetType Other` and the `.meta` ignore list; `Get` returns `Ref<const T>`; `AudioClipAsset {DataPath, Stream}`; `BuiltinAssets` names; prefabs read through `ReadRuntimeData` and cached by Scene's `PrefabLibrary`; registry entries use `AssetType`; packed products are `Cooked/<SHA-256>.<ext>` | Arch §8.3, §9; Assets.md §2, §5, §7, §8, §9; Scene.md §7; Export.md §4 |
+| Project settings and template | `Rendering.Quality` is a `QualityPreset`; `Scripting` is `ScriptLimits` (MiB, 0 = off); `Audio.MasterVolume` is the starting master volume; the project template adds `.gitattributes`, `.claude/settings.json`, a generated `.claude/settings.local.json` and a starter `Main.oxscene` | Arch §12.2; Scene.md §9; Scripting.md §4.1; Automation.md §14; Roadmap 4.4 |
+| Automation | `CommandSpec` fields and `CommandInvocation`; `Undoable: false` categories; `error.data.FailedIndex`; every editor process with a project owns `Session.json`, the MCP engine listens on TCP; CLI flags; `log.read {Since, MinLevel, Logger, Limit}`; headless `play.resume` clears `Paused`; `asset.refresh` is flagged `F`; `run --validation` fails on validation messages; in-process `editor.shutdown`; transports in `OE/Automation/Transport/`; screenshots take an optional `Path`; `scene.batch` cannot roll back script side effects in Play | Arch §12; Automation.md §2, §6, §7, §8, §12, §19, §21; Roadmap 4.2 |
+| Export and player | Runtime resolved first; pak `Engine/` = shaders, environments, fonts, licenses as `LICENSES/`; `RuntimeManifest.json` in every runtime; `--version --json` adds `FormatVersions` (`O/Runtime/FormatVersions.h`); `ExportManifest` beside the distributable; macOS pak is the literal `Game.oxpak`; `/usr/bin/codesign` allowed; the OnyxEditor is a plain executable on every OS; every executable embeds `cmake/Windows/Onyx.manifest`; the bundle identifier stays `com.example.<Name>` in v1 | Arch §3.1, §8.1, §15, §16.7, §18; Export.md §5, §6, §9, §15, §16; Runtime.md §11; Editor.md §13; Automation.md §19 |
+| Validation command | `ValidateProject` lives in `OT/Export/ProjectValidator.h`, frozen by WP 4.0 and implemented by 4.4 → 9.4 → 10.1 | Export.md §9; Roadmap 4.0, 4.4, 9.4, 10.0, 10.1 |
+| Testing | Coverage dumps embed their universes (`Commands` from in-process tests, Lua kinds through the Feature Test harness), counted on entry after argument conversion; one golden sidecar per image; unexpected Error entries fail tests; `--onyx-helper` is the one child mechanism; the Feature Test runner quits at the fixed frame 3,000 and an editor-only error-path session covers `Log.Error` and hot reload; Feature Test scripts are `Assets/Tests/<Area>Tests.lua`; `OX_BUILD_TESTS` requires `OX_BUILD_EDITOR`; soak under `perf`; six fuzz targets; play-copy component law and GUI parity tests | Arch §3.2, §16; Testing.md §3, §5, §20; Runtime.md §15; Editor.md §16; Roadmap 9.5, 11.5, 12.2 |
+| Tooling | Tidy adds `misc-use-internal-linkage`, drops `bugprone-easily-swappable-parameters` and `performance-enum-size`; `s_`/`g_` both pass at namespace scope; EnTT macro exception; enums always wrap and initializer lists always start on the next line; the `DescribeType` field-name lint (F8); sanitizer suppressions need a `KnownIssues.md` entry | Arch §3.2, §10.1, §16.6; CodeStyle §1, §2, §8 |
+| Ownership | `Renderer.cpp` 6.5 → 7.4; `Application*.cpp` 5.1 → 6.5 → 8.4 with `Application.h` frozen complete in 5.0; `ScriptSystem.h` frozen by 8.0 only; `ScriptLimits.h` and `AudioClipProbe.h` frozen by 3.0; 9.0 ships a working builder and `ScriptTestHost`; `T/Unit/RHI/**` (5.2), `T/GPU/Shaders/**` (5.2, which owns the `ShaderBindings` test; corrected in revision round 2); golden images with their suites; `T/Support/{ProcessRunner,CoverageRecorder}` (4.0/4.1), `LogCapture` (2.0); `T/Golden/Player/**` (10.2); `OE/App` headers and the GUI harness (11.0/11.1); `T/GPU/EditorGUI/**` (11.5); `OnyxEditor/Resources/Layouts/` dropped; a Phase 10/11 swap adds `ExportGame` in 10.0 | Roadmap §0 and Phases 2–12; Renderer.md §2; Runtime.md §2; Editor.md §15 |
+| Acceptance wording | Phase 3: an injected Scene v0 → v1 step (Core's `MigrationTest` fixtures in Phase 2); Phase 7: auto exposure +4 EV within 2 % in ≤ 120 frames and −4 EV on the analytic curve; Phase 10: "every command" means the `Commands` gate | Roadmap Phases 2, 3, 7, 10 |
+| Open items | Ubuntu 24.04's validation layer and `VK_EXT_layer_settings` (decided in WP 12.3, fallback LunarG layers pinned); macOS bundle identifier (v1.x `Publishing` settings) | Arch §18; Testing.md §20 |
+
+## 2026-12-01 — Pre-Phase-1 user decisions
+
+**Context.** Before the design started, the user answered the brief's open questions and set the constraints the
+Phase 1 design was given; this entry records them so every document can cite them (Requirements.md B4, B6, B17, B30).
+The user confirms them with the Phase 1 approval; changing any of them needs the user's approval at a gate.
+
+| Topic | Decision |
+|---|---|
+| Engine name (brief: "Start by asking question to determine engine name") | **Onyx**: namespace `Onyx`, macro prefix `OX_`, precompiled header `oxpch.h`, executables `OnyxEditor` (editor) and `OnyxPlayer` (runtime of exported games) |
+| Scripting (brief: "Lua … can be up for discussion") | Lua 5.4 with sol2 |
+| Hard rules | Never look outside the repository root on this machine (no other folders or projects, no `~/` dotfiles, no system headers or sources as reference); the internet only for official documentation and specifications, the GitHub sources of the pinned dependencies and the Hazel repository (style only), downloads under `.cache/`; code style as Hazel with `docs/CodeStyle.md` authoritative; production-grade, no hacks or shortcuts, everything tested; WP agents never commit or change git state |
+| Pause rule | "PLease pause once each phase is complete. I want to decide whether to continue immediately or later" (the user's words): every phase ends at its gate and waits for the user (Roadmap §0, Arch §17.4) |
+| Locked technology | C++20; CMake ≥ 3.28; GCC ≥ 13, Clang ≥ 17, MSVC 2022 17.8+, Apple Clang 15+ (U7 revisits the last); vendored sources at pinned versions built offline; NVRHI on Vulkan on every platform (MoltenVK v1.4.2 on macOS), GLSL compiled to SPIR-V; EnTT, Jolt, miniaudio, nlohmann/json for every text asset, Dear ImGui docking with ImGuizmo, spdlog, doctest with CTest |
+| Pins | GLFW 3.5.1; NVRHI `648f745142a929a1a61c91799a3be1f6969bbcf8` with Vulkan-Headers `vulkan-sdk-1.4.363.0`; glm 1.0.3; miniaudio 0.11.26; Lua 5.4.9; sol2 v3.5.0; Jolt Physics v5.7.0; EnTT v3.16.0; Dear ImGui v1.93.1-docking; ImGuizmo `5b473bc30438dc128520b90b688745bca85c4a91`; spdlog v1.17.0; nlohmann/json v3.12.0; doctest v2.5.3; cgltf v1.15; stb `6b5799bae8a1fe3792691ef4b72ae26434c3e799`; MikkTSpace `3e895b49d05ea07e4c2133156cfa94369e19e409`; glslang 16.6.0 (Dependencies §2) |
+| Must-have outcomes | M1–M11, derived from the brief, quoted verbatim in `docs/Requirements.md` §3 |
+
+**Consequences.** Arch §0 and §17.1, Dependencies §1–§2, Roadmap §0 and `docs/Requirements.md` build on these
+decisions; the Phase 1 gate asks only the questions the design itself raised (U1–U7 and the data additions).
