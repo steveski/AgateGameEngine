@@ -17,7 +17,7 @@ Renderer.md §22, Editor.md §16, Automation.md §8/§13/§22, Runtime.md §11�
 | T3 | Extra registrations live in `Tests/**/Tests.cmake`, included by sorted glob | No WP edits a shared list (Arch §2) |
 | T4 | Coverage is a CTest fixture: `CoverageReset` (setup) → producers → `CoverageCheck` (cleanup) | CTest orders it, also with `-j` and `--schedule-random` |
 | T5 | `Commands` dumps come only from in-process test executables; the three Lua kinds (`LuaBindings`, `ComponentFields`, `Components`, Arch D53) only from Feature Test runs, recorded by their harness | Coverage proves dedicated command tests and Feature Test API use; no hidden file writes in OnyxEditor or OnyxPlayer |
-| T6 | Every Error or Critical log entry that no `LogCapture` expects fails the test | Error paths are tested on purpose, never by accident |
+| T6 | Every Error or Critical log entry that no `LogCapture` expects fails the test: the end of a capture checks every entry logged so far outside the live captures, its own window included, and fails the running case (a `FAIL_CHECK` on the doctest thread); an entry that no capture's end checked is checked after the case and fails the process (exit 1, naming the case) | Error paths are tested on purpose, never by accident. doctest 2.5.3's `Context::run` finalizes a case's result before `test_case_end`, so no listener hook can fail a case after its body; under CTest each case is its own process, so both forms fail exactly that test |
 | T7 | Goldens: Rendering §12 metric, lavapipe only, one manifest sidecar per image; `ONYX_UPDATE_GOLDENS=1` rewrites and still fails | Parallel-safe updates; an update run is never green (Arch §16.3) |
 | T8 | Feature Test main run = exactly 3,000 frames (indices 0–2,999, Arch D51) at seed 1234 and viewport 640×360, tests on (`RunTests`, `--tests`); the runner's `Runner:` cases request the reload at the fixed frame 2,899 and `Application.Quit(0)` during frame 2,999, and the final screenshot is taken after frame 2,999 (Arch D92) | Golden and checkpoints do not move when cases change length; `Scene.Load` and `Application.Quit` run inside passing cases, so they are asserted |
 | T9 | Error-producing API (`Log.Error`) and editor-only callbacks (`OnReload`) are covered by a separate editor error-path session, which also belongs to the `--gpu none` set (Arch D92) | Main runs stay error-free (Arch §16.4); coverage stays allowlist-free (Arch §16.5) on every platform |
@@ -92,7 +92,8 @@ registered test only until its WP appears in a `Work-Package:` trailer on `main`
 
 ### 2.2 `cmake/OnyxTesting.cmake` (WP 2.0)
 ```cmake
-ox_add_test_executable(OnyxGPUTests LABEL gpu SOURCE_DIRS GPU GPU COVERAGE_PRODUCER)
+ox_add_test_executable(OnyxGPUTests LABEL gpu SOURCE_DIRS GPU COVERAGE_PRODUCER
+	COMPILE_DEFINITIONS VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VK_NO_PROTOTYPES) # PRIVATE definitions of the executable
 ox_add_system_tests(FEATURE_SPEC "FeatureTest:*,Parity:*,PlayerShell:*,Shell:*"
 	EXPORT_SPEC "Export*,Player:*,Trifall:*,Readme:*" # doctest wildcards; a lint test proves the partition
 	REQUIRES_INPUT "Trifall:*" "Examples/Trifall/Project.oxproj") # Arch D118: in no spec while the path is absent
@@ -113,6 +114,15 @@ ox_add_helper_test(NAME "Sweep: every finite float32 round-trips" EXECUTABLE Ony
   appended to the directory's `TEST_INCLUDE_FILES` right after doctest's own include file, so it sees the discovered
   list. `ox_add_script_test` registers Python lints. `Tests/CMakeLists.txt` then includes every `Tests/**/Tests.cmake`
   (sorted glob, `CONFIGURE_DEPENDS`).
+- The module's interface, with its synopses at the top of `cmake/OnyxTesting.cmake`:
+  `ox_add_test_executable(<Target> LABEL <label> SOURCE_DIRS <dir>... [SOURCE_GLOBS <glob>...] [COVERAGE_PRODUCER]
+  [COMPILE_DEFINITIONS <definition>...])` (directories and globs relative to `Tests/`), `ox_add_system_tests(...)`,
+  `ox_add_helper_test(NAME <name> EXECUTABLE <Target> HELPER <helper> LABEL <label> [ARGS <argument>...]
+  [WORKING_DIRECTORY <dir>] [PROPERTIES <name> <value>...])`, `ox_add_script_test(NAME <name> LABEL <label> SCRIPT
+  <script.py> [ARGS …] [WORKING_DIRECTORY …] [PROPERTIES …])` and, for a `Tests.cmake` that calls `add_test` itself,
+  `ox_apply_test_label(<test> LABEL <label> [COVERAGE_PRODUCER])`, which gives that test its label's §2.1 properties
+  and §2.3 environment, and `ox_get_test_environment(<label> <outVariable>)`, the label's `ENVIRONMENT_MODIFICATION`
+  list. A test registered without them lacks the environment that `RunTests.py`'s pre-check demands (T19).
 - `ox_add_system_tests` discovers `OnyxSystemTests` once per spec (T2). `REQUIRES_INPUT <pattern> <path>` (Arch D118)
   drops `<pattern>` from its spec while the repository-relative `<path>` does not exist: the `Trifall:` cases (WP 12.1)
   read `Examples/Trifall/`, which only an agent run creates (Roadmap 12.5), so until then they compile with the rest,
@@ -134,14 +144,16 @@ ox_add_helper_test(NAME "Sweep: every finite float32 round-trips" EXECUTABLE Ony
 | `VK_LAYER_SETTINGS_PATH VK_LAYER_VALIDATE_SYNC VK_INSTANCE_LAYERS VK_ICD_FILENAMES VK_DRIVER_FILES ONYX_GPU` | `unset:` | lavapipe labels | Settings come from the application only (RHI.md §5.1) |
 | `MESA_SHADER_CACHE_DIR` | `set:<TestOutput>/MesaShaderCache` | every device-creating label: gpu golden scenario feature export packaging perf | No writes into the user's home (Arch D110); Mesa's cache is multi-process safe |
 | `XDG_CACHE_HOME` | `set:<TestOutput>/Cache` | every label (script tests through `ox_add_script_test`) | Any other cache that defaults to `~/.cache/` stays inside `TestOutput/` (Arch D110) |
-| `ONYX_SETTINGS_DIR` | `set:<TestOutput>/Settings/CTest`; TestMain replaces it with `TestOutput/Settings/<pid>` in doctest processes | every label | Arch §8.1; children inherit it, so a script that starts a windowed player (`RunSoak.py`) never reads or writes its `Settings.json` under `~/.config/` |
+| `TMPDIR` | `set:<TestOutput>/Tmp` (created at configure time) | every label | Temporary files stay inside `TestOutput/` (Arch §16.1): every script's `--self-test` puts its scratch directory there (it falls back to `build/Tmp/` only when `TMPDIR` names no directory inside the repository) |
+| `PYTHONDONTWRITEBYTECODE` | `set:1` | every label | Script tests run from the repository root and import `Scripts/OnyxJSON.py`; no test writes `Scripts/__pycache__/` (Arch §16.1) |
+| `ONYX_SETTINGS_DIR` | `set:<TestOutput>/Settings/CTest`; TestMain replaces it with `TestOutput/Settings/<pid>` in doctest processes (`WriteEnvironmentVariable`, `GetCurrentProcessID`, Core.md §3.3). It tolerates exactly one stub result, `Unsupported` from `WriteEnvironmentVariable` (WPs 2.0–2.3): cases then keep CTest's value, while `Paths::GetUserConfigDirectory` is `Unsupported` too; WP 2.4, which receives `TestMain.cpp` by transfer, removes the tolerance when it implements the function | every label | Arch §8.1; children inherit it, so a script that starts a windowed player (`RunSoak.py`) never reads or writes its `Settings.json` under `~/.config/` |
 | Sanitizer options | §8.4 (two ASan sets: with LeakSanitizer for `unit editor`, `detect_leaks=0` for device-creating labels) | sanitizer presets | Arch D61 |
 
 `ONYX_UPDATE_GOLDENS` and `ONYX_VALIDATION_ABORT` pass through (Arch §3.2). Every row is list-valued, so it reaches the
 tests through the post-discovery script of §2.2 (T19); `RunTests.py` verifies each registered test's
 `ENVIRONMENT_MODIFICATION` and sanitizer options over `ctest --show-only=json-v1` before running, including that every
-test sets `XDG_CACHE_HOME` and `ONYX_SETTINGS_DIR`, and every test of a device-creating label `MESA_SHADER_CACHE_DIR`,
-inside its preset's `TestOutput/` (§10.1).
+test sets `XDG_CACHE_HOME`, `ONYX_SETTINGS_DIR` and `TMPDIR`, and every test of a device-creating label
+`MESA_SHADER_CACHE_DIR`, inside its preset's `TestOutput/` (§10.1).
 
 ### 2.4 Conventions
 - **Names:** `Tests/Unit/<Module>/<Type>Tests.cpp` mirroring sources, `TEST_SUITE("<Module>")`, cases
@@ -156,9 +168,12 @@ inside its preset's `TestOutput/` (§10.1).
   **No retries:** a flaky test is a bug, fixed or reverted before the next commit.
 - **Skips** only for an absent host capability (§15), never for missing features. **Expected errors** are declared
   with `LogCapture` (T6); validation messages are error-level (RHI.md §5.1).
-- **Pending tests** (T17): `TEST_CASE("<Type>: <behaviour>" * OX_TEST_PENDING("N.k"))` compiles the case but
-  `ox_add_test_executable` does not register it; `RunTests.py` lists it under `Pending`, fails `--gate wp` when `N.k`
-  appears in a `Work-Package:` trailer on `main`, and fails `--gate phase` on any marker.
+- **Pending tests** (T17): `TEST_CASE("<Type>: <behaviour>" * OX_TEST_PENDING("N.k"))` compiles the case with
+  doctest's skip decorator (`::doctest::skip`, after a compile-time check that the argument has the form `N.k`), so the
+  discovery's `--list-test-cases`, which the pinned `doctestAddTests.cmake` runs without `--no-skip`, never lists it and
+  CTest never registers it (CMake filters nothing itself); `RunTests.py` finds the pending cases by listing with
+  `--no-skip` or by scanning the sources for the marker (CheckFiles F13), lists them under `Pending`, fails `--gate wp`
+  when `N.k` appears in a `Work-Package:` trailer on `main`, and fails `--gate phase` on any marker.
 - **Input-dependent tests** (Arch D118): a test that reads an agent run's output is registered only while that output
   exists, so it needs no `OX_TEST_PENDING` marker: the `Trifall:` system cases through `REQUIRES_INPUT` (§2.2) and
   `Lint: Trifall provenance` through its own `Tests.cmake` under the same condition on
@@ -192,10 +207,19 @@ namespace Onyx::Testing {
 	// logs, flushes and aborts, so the process fails.
 
 	// "<TestExecutable> --onyx-helper <Name> [arguments]" runs a registered helper instead of doctest and exits with its
-	// return value: child processes, sweeps and benchmarks (Core.md §9). Names are unique (asserted).
+	// return value: child processes, sweeps and benchmarks (Core.md §9). A helper that failed the test (ReportFailure,
+	// a failed doctest assertion, an unexpected Error or Critical entry, an escaped exception) exits 1 whatever it
+	// returned (T6). Names are unique (asserted); OX_TEST_HELPER registers each under its C++ identifier, PascalCase by
+	// the naming lint (Float32Sweep, AtomicWrite).
+	inline constexpr int SkipExitCode = 77;           // CTest's SKIP_RETURN_CODE (§2.1)
+	inline constexpr int HelperUsageExitCode = 2;     // A helper call that names no registered helper, or none
+	inline constexpr std::string_view HelperOption = "--onyx-helper"; // The first argument of a helper call
 	using HelperFunction = int (*)(std::span<const std::string_view> arguments);
-	bool RegisterHelper(std::string_view name, HelperFunction helper);
+	// noexcept: it runs in static initializers (clang-tidy bugprone-throwing-static-initialization)
+	bool RegisterHelper(std::string_view name, HelperFunction helper) noexcept;
 	#define OX_TEST_HELPER(name) /* defines static int name(std::span<const std::string_view>) and registers it */
+	// A pending case (§2.4, T17): doctest's skip decorator; the consteval check rejects a workPackage other than "N.k"
+	#define OX_TEST_PENDING(workPackage) ::doctest::skip(Detail::IsPendingWorkPackage(workPackage))
 
 	const std::string& GetTestOutputDirectory(); // Compiled-in absolute paths: build/<preset>/TestOutput,
 	const std::string& GetRepositoryDirectory(); // the source root (fixtures, goldens)
@@ -204,13 +228,32 @@ namespace Onyx::Testing {
 	// Exits 77 (CTest SKIP) after flushing logs and writing coverage dumps; only for an absent host capability (§2.4).
 	[[noreturn]] void SkipProcess(std::string_view reason);
 
-	// Scoped expectations over every logger; unmet ones fail the case at scope exit. An Error or Critical entry that no
-	// live capture expects fails the case (doctest thread) or the process (other threads; exit 1 after the run).
+	// For test support code (TempDirectory, LogCapture, fixtures), not for cases. Testing.h:
+	namespace Detail {
+		// FAIL_CHECK at the running case's TEST_CASE line on the doctest thread inside a case; elsewhere (other
+		// threads, helpers, between cases) a stderr line naming the test, and the process exits 1 after the run
+		void ReportFailure(std::string_view message) noexcept;
+		std::string GetCurrentTestName(); // The running case, the helper in a helper process, "" between cases
+		bool HasCurrentTestFailed();      // A failed check, FAIL, escaped exception or ReportFailure (TempDirectory)
+		consteval bool IsPendingWorkPackage(std::string_view workPackage); // OX_TEST_PENDING's "N.k" check
+	}
+	// LogCapture.h, for TestMain: T6's check of the entries since the last one (after each case) and the final check
+	// at exit (live captures, Error or Critical entries evicted before any check read them). Main thread.
+	namespace Detail {
+		void CheckUnexpectedLogErrors();
+		void FinishLogChecks();
+	}
+
+	// Scoped expectations over every logger and thread, made and destroyed on the doctest thread; unmet ones fail the
+	// case at scope exit. An Error or Critical entry that no capture expects fails the case when a capture's end finds
+	// it (each end checks the entries so far outside live captures), else the process after the case (exit 1; T6).
 	class LogCapture
 	{
 	public:
 		LogCapture();
 		~LogCapture();
+		// Exactly count entries at exactly level (not "at least"), from any logger, whose message contains
+		// substring, so a doubled log line fails
 		void Expect(LogLevel level, std::string_view substring, uint32_t count = 1);
 		std::vector<LogEntry> GetEntries(LogLevel minimumLevel = LogLevel::Trace) const;
 	};
@@ -613,12 +656,12 @@ exits 0; and `__lsan_default_suppressions()` in the test process returns exactly
 
 | CodeStyle | Options |
 |---|---|
-| Tabs, width 4; continuation by one tab | `UseTab: ForContinuationAndIndentation`, `TabWidth`, `IndentWidth`, `ContinuationIndentWidth`, `ConstructorInitializerIndentWidth`: 4 |
+| Tabs, width 4; continuation by one tab | `UseTab: ForContinuationAndIndentation`, `TabWidth`, `IndentWidth`, `ContinuationIndentWidth`, `ConstructorInitializerIndentWidth`: 4; `AlignAfterOpenBracket: false` (without it clang-format 23 aligns wrapped parameters to the open bracket with tabs plus spaces) |
 | Namespace contents indented; blank line after `{` and before `}`; brace on the same line | `NamespaceIndentation: All`, `WrapNamespaceBodyWithEmptyLines: Always`, `BraceWrapping.AfterNamespace: false`, `FixNamespaceComments: false` |
 | Allman for classes, structs, unions, enums, functions, control flow; lambdas open on the same line | `BreakBeforeBraces: Custom`; `BraceWrapping` `AfterClass AfterStruct AfterUnion AfterEnum AfterFunction AfterCaseLabel BeforeCatch BeforeElse: true`, `AfterControlStatement: Always`, `BeforeLambdaBody: false`, `Split*: false` |
 | Access specifiers at the brace column | `AccessModifierOffset: -4`, `IndentAccessModifiers: false`, `EmptyLineBeforeAccessModifier: Leave` |
 | Initializer list on the next line, indented | `BreakConstructorInitializers: BeforeColon`, `PackConstructorInitializers: NextLineOnly` |
-| One-line bodies only inside class definitions; single-statement body on the next line | `AllowShortFunctionsOnASingleLine: {Empty: true, Inline: true, Other: false}`, `AllowShort{Blocks,If,Loops}…: Never/false`, `InsertBraces: false` |
+| One-line bodies only inside class definitions (every member definition that fits); outside them an empty body is `{}` on its own line and a single-statement body goes on the next line | `AllowShortFunctionsOnASingleLine: {Empty: false, Inline: true, Other: false}`, `AllowShort{Blocks,If,Loops}…: Never/false`, `InsertBraces: false` |
 | Pointers and references bind to the type; `template<` | `PointerAlignment: Left`, `ReferenceAlignment: Pointer`, `DerivePointerAlignment: false`, `SpaceAfterTemplateKeyword: false`, `BreakTemplateDeclarations: Yes` |
 | Continuation lines start with the operator | `BreakBeforeBinaryOperators: NonAssignment`, `AlignOperands: DontAlign` |
 | `{ 1.0f, 1.0f }`; indented `case`; 120 columns; LF, final newline | `Cpp11BracedListStyle: Block`, `SpaceBeforeCpp11BracedList: false`, `IndentCaseLabels: true`, `ColumnLimit: 120`, `LineEnding: LF`, `InsertNewlineAtEOF: true`, `MaxEmptyLinesToKeep: 1`, `KeepEmptyLines` all false, `ReflowComments: Never` |
@@ -707,7 +750,7 @@ Diagnostics read `path:line: [L2] Scene includes Onyx/Renderer/RenderScene.h; al
 | F4 `TODO`, `FIXME`, `XXX`, `HACK` only as `TODO(<Area>): KI-<WP>-<n> <text>` with an existing `docs/KnownIssues/KI-<WP>-<n>.md` (Arch D67, CodeStyle §5) | Onyx-owned C/C++, GLSL, CMake, Python and Lua files (not `Examples/Trifall/`, Arch D114) |
 | F5 no generated file in the index: `api.json`, `onyx.d.lua`, `commands.json`, `*.spv`, `compile_commands.json`, `CMakeUserPresets.json`, `*.oxpak`, cooked `.ox{mesh,tex,env,model}`, `*.actual.png`, `*.diff.png`, `.onyx/`, `build/`, `Exports/` (D25) | `git ls-files` |
 | F6 PascalCase file and folder names (exceptions `oxpch.*`, `Main.cpp`, `CMakeLists.txt`, `Tests.cmake`) | `*/Source/`, `*/Shaders/`, `Tests/` |
-| F7 headers begin with `#pragma once`; `.cpp` files of PCH targets include `"oxpch.h"` first | Onyx-owned sources |
+| F7 headers begin with `#pragma once`; `.cpp` files of PCH targets include `"oxpch.h"` first. The PCH targets, each precompiling `oxpch.h` itself (`REUSE_FROM` needs identical flags), are `Onyx`, `OnyxTools`, `OnyxEditorLib`, `OnyxTestSupport` and every test executable; `OnyxEditor`, `OnyxPlayer` and `OnyxCooker` (few sources) and `OnyxShaderTools` and `OnyxShaderCompiler` (no Onyx dependency, so `oxpch.h` is not on their include path) use none, and `Vendor/Integration/DoctestImpl.cpp` is compiled into `OnyxTestSupport` with `SKIP_PRECOMPILE_HEADERS` | Onyx-owned sources |
 | F8 `DescribeType` field lint: each `.Field("X", &T::Y` has X equal to Y (Scene.md §3.1) | `Onyx/Source/Onyx/` |
 | F9 no `std::chrono::*_clock::now`, `time(`, `rand(`, `std::random_device` | `Tests/{Unit,Editor,GPU,Golden,System}/` |
 | F10 `NOLINT` and `NOLINTNEXTLINE` name their checks and give a reason | Onyx-owned sources |
@@ -757,8 +800,9 @@ The self-test seeds a missing hard-rule sentence (rules 2, 9 and 10 included), a
 not merged.
 
 ### 9.6 Vendor
-`Vendor: verify` (`Vendor.py verify`, Dependencies §7.2); `Vendor: verify detects a modified file` (copies one vendored
-tree to a TempDirectory, flips one byte, expects exit 1); `Vendor: smoke target runs` (`OnyxVendorSmoke`, source
+`Vendor: verify` (`Vendor.py verify`, Dependencies §7.2); `Vendor: verify detects a modified file` (copies
+`Vendor/Vendor.json` and one vendored tree into a TempDirectory, flips one byte and runs
+`Vendor.py --root <copy> verify <Name>`, expecting exit 1); `Vendor: smoke target runs` (`OnyxVendorSmoke`, source
 `Tests/Vendor/VendorSmoke.cpp`, includes every vendored public header with strict warnings and `-Werror` and asserts
 `static_assert(LUA_VERSION_RELEASE_NUM == 50409)` after `<sol/sol.hpp>`, Arch D99; built in `all`, run in every preset
 incl. ASan); `Vendor: a host lua/lua.h on CPATH or -isystem never reaches sol2` (a CMake script test, registered in GCC
@@ -784,18 +828,22 @@ python3 Scripts/RunTests.py --self-test
 ```
 - Steps: tool checks (§10.4, incl. the GLFW X11 headers on Linux, Dependencies §8); with `--gate`, the hooks-path
   precheck (`git config core.hooksPath` must be `.githooks`, else exit 4); `cmake --preset P` when unconfigured; build;
-  pre-checks over `ctest --show-only=json-v1` (duplicate or illegal names; `OX_TEST_PENDING` markers naming a merged WP
-  under `--gate wp`, any marker under `--gate phase`, T17; every test carries exactly the `ENVIRONMENT_MODIFICATION`
+  pre-checks over `ctest --show-only=json-v1` (duplicate or illegal names; `OX_TEST_PENDING` markers, which CTest never
+  lists and §2.4's `--no-skip` listing or source scan finds, naming a merged WP under `--gate wp`, any marker under
+  `--gate phase`, T17; every test carries exactly the `ENVIRONMENT_MODIFICATION`
   list and sanitizer option set that its generated `<Target>-<Label>-Properties.cmake` assigns, compared as values,
-  never as literal strings, T19, and keeps `XDG_CACHE_HOME`, `ONYX_SETTINGS_DIR` and, on a device-creating label,
-  `MESA_SHADER_CACHE_DIR` inside its preset's `TestOutput/`, §2.3); under `--gate phase` also `PreCommit.py audit`
-  (§10.3) and, before the sanitizer steps, the removal of `build/linux-clang-asan` and `build/linux-clang-tsan`, so they
-  configure and build from clean with every build-time tool run and test discovery (Arch D98); the empty-selection rule
-  (T27): `RunTests.py` counts the registered tests of each selected label over `ctest --show-only=json-v1`; a label with
-  none fails the step once its first-test WP (§2.1) is on `main` or under test, and a step whose labels all have none
-  before that is `Empty` (`Result: Passed`, no CTest run, `"JUnit": null`); `ctest --preset P --output-junit
+  never as literal strings, T19, and keeps `XDG_CACHE_HOME`, `ONYX_SETTINGS_DIR`, `TMPDIR` and, on a device-creating
+  label, `MESA_SHADER_CACHE_DIR` inside its preset's `TestOutput/`, §2.3); under `--gate phase` also `PreCommit.py
+  audit` (§10.3) and, before the sanitizer steps, the removal of `build/linux-clang-asan` and `build/linux-clang-tsan`,
+  so they configure and build from clean with every build-time tool run and test discovery (Arch D98); the
+  empty-selection rule (T27): `RunTests.py` counts the registered tests of each selected label over `ctest
+  --show-only=json-v1`; a label with none fails the step once its first-test WP (§2.1) is on `main` or under test, and
+  a step whose labels all have none before that is `Empty` (`Result: Passed`, no CTest run, `"JUnit": null`); `ctest
+  --preset P --output-junit
   <TestOutput>/<step dir>/JUnit.xml --output-on-failure --no-tests=error -L '^(<labels>)$'` (the step directory is
-  `Gate-<gate>-<n>` under a gate, else none), adding `-FA ^Coverage$` when `coverage` is not selected; JUnit →
+  `Gate-<gate>-<n>` under a gate, else none; the mirrored test presets carry no label filter, because ctest ANDs `-L`
+  options, and set `noTestsAction` `error`, while only the bootstrap workflows' `ci-*` test presets filter labels and
+  use `ignore`, Arch §3.4), adding `-FA ^Coverage$` when `coverage` is not selected; JUnit →
   `Summary.json` beside it; post-run checks: every `FeatureMatrix` entry passed in this gate (a CTest entry with a
   Passed result in at least one of its JUnit files and no other result in any, a `Golden` entry's result `Compared` and
   `Passed` from a case that passed in this gate, a `FeatureTest` entry `Passed` in every main-run record, the
@@ -871,7 +919,8 @@ URL, a repository that is not public, a 401, 403 or 404 response, a reached rate
 ### 10.2 `Summary.json` (per run, or per gate step in `TestOutput/Gate-<gate>-<n>/`) and `GateRecord`
 Every document a script writes (`Summary.json`, `CoverageReport`, `LayeringRules`, `ToolVersions`, `WorkPackage`,
 `PerfReport`, `Vendor.json`, `RuntimeManifest.json`) goes through the shared `Scripts/OnyxJSON.py`, which implements
-Arch §8.2's canonical layout (sorted keys, tabs, LF, one-line scalar arrays, multi-line objects; doubles via `repr`).
+Arch §8.2's canonical layout (sorted keys, tabs, LF, one-line scalar arrays, multi-line objects) and its number rule
+(Core.md §2.5: exact float32 values in their shortest float32 form, others in the shortest double form, `-0` as `0`).
 ```json
 {
 	"BuildID": "3f2a9c1", "DurationSeconds": 1412.6, "ExitCode": 0, "FormatVersion": 1, "Gate": "wp", "Result": "Passed",
@@ -1117,7 +1166,7 @@ processes; the other scripts are single-threaded.
 |---|---|
 | `TestMain: an unexpected error log fails the process` · `TestMain: helpers dispatch by name; an unknown helper exits 2` · `LogCapture: an expected error passes; an unmet expectation fails` · `TempDirectory: unique per case, removed after a pass, kept after a failure` (helper children for every failing half) · `FixtureFile: reads a committed fixture; a missing one is NotFound` (all WP 2.4, `T/Unit/Support/`: it merges last in Phase 2, after Core and Platform exist) | unit, 2 |
 | `Lint: format` · `Lint: tidy` · `Lint: layering` · `Lint: files` · `Lint: configure makes no downloads` · `Lint: NamingSamples` | lint, 2 |
-| `Lint: CheckLayering self-test` (a back-edge, a platform `#if` outside `Platform/` and `Tests/`, a third-party include in a public engine header, an asio include in an `OnyxEditor/Source/` header while `imgui.h` there passes, a private header used outside its module, a forbidden token, a Win32 macro name, a parameter named `near` or `far`, `std::filesystem` outside its paths, while `<sol/sol.hpp>` in `Tests/Vendor/VendorSmoke.cpp` passes and in any other test fails) · `Lint: CheckFiles self-test` (CRLF, missing newline, trailing space, BOM, `TODO` without a known-issue file, a generated file, a bare `NOLINT`, an Onyx frame in a suppression, a camelCase GLSL function, a mis-cased acronym (F14) while `nvrhi::CpuAccessMode` passes, `CMAKE_LINKER_TYPE` (F15), `FileSystemWin.cpp` (F16) while `Window.h` and `WindowEvents.h` pass, an absolute `Sources` path in a scenario (F17) while a `UIText` "R: Restart" and "~ Paused ~" pass, and under `Examples/Trifall/` a file without a final newline, a CRLF line in a `.lua` file and a bare `TODO` in it pass F1–F4, Arch D114) · `Lint: RunTests self-test` (gate composition equals Arch §16.6 incl. the two ASan option sets, label regex, JUnit → `Summary.json`, skip → failure under `--ci` (under `--gate release`, a stubbed `Package.py` step runs with `--no-install` after `build/Runtimes/Linux/` was removed; after its exit 3 every container case that skips is listed as `NotVerified` with that step's reason in the `GateRecord` and `Summary.json` and the gate passes, while its exit 1, or a container case that skips after its exit 0, fails the gate), a pending marker naming a merged WP, the hooks-path precheck, the `GateRecord` tree hash leaves the real index untouched, a discovered test whose `ENVIRONMENT_MODIFICATION` list or sanitizer options differ from its generated property file fails the pre-check, T19; T27: a label without tests passes before its first-test WP merged and fails its step after, also next to populated labels and in the worktree of that WP itself (the WP under test), a step of only such labels is `Empty` with `"JUnit": null`, and two steps of one preset keep separate JUnit files that the `GateRecord` lists; every test's environment keeps `XDG_CACHE_HOME`, `ONYX_SETTINGS_DIR` and, on device-creating labels, `MESA_SHADER_CACHE_DIR` inside `TestOutput/`, and a seeded test without them fails the pre-check; every gate first removes `bin/Runtimes/` from the build directory of each preset it runs, and `--gate phase` the two sanitizer build directories; a `FeatureMatrix` entry of each kind that failed fails the gate, a `Golden` entry whose result was written by a case that did not pass in the gate fails, and a `FeatureTest` entry decided only by an error-path record (`MainRun: false`) fails; a scenario `Environment` other than the one `OnyxEditor --version --json` prints fails `--gate phase`; `--check-requirements` reads only the JUnit files of the `phase` `GateRecord` of `HEAD`'s tree and, when Phase 10 is in the due set, of its `release` one (a Phase 11 gate after Phase 10 reads `Packaging.DistParity: *` from the `release` record and fails without one, Arch D116), takes as due the proofs of tagged phases plus the closing one (a Phase 11 gate before Phase 10 does not demand `(10)` proofs), accepts a glob with `*` mid-name, a proof present in one step's JUnit only (an ASan-only test), a record with an `Empty` step, an `AgentRun` proof without attempts that a `NotVerified` entry of the working tree's `ToolVersions.json` accepts (the D118 entry) and acceptances of a container case and of a failed CI job whose entries, headings and (for the job) `KI-N-<n>` file exist only in the working tree, and rejects an unlisted CTest proof, a glob matching a failed test, a test that passed in one step and failed in another, a golden result without `Compared` or written by a case that did not pass in the gate, a missing `Decision` heading, a CI summary that failed, an `AgentRun` whose last attempt did not pass, a `NotVerified` item of a record that no entry accepts, an entry whose `Decision` heading does not exist, an accepted CI job without its `KI-N-<n>` file and a container case accepted only by an entry whose heading `HEAD` already has (an earlier gate's acceptance); `--ci-job` runs only steps whose `From` WP has merged and passes a step's `Exclude` to CTest as `-E`; `--fetch-ci` against a stubbed `urllib` opener reads the runs and jobs without authentication, sends `ONYX_CI_TOKEN` only when it is set and never writes or logs it, and exits 4 with a message naming `ONYX_CI_TOKEN` on a 401, 403 or 404 response and on an exhausted rate limit (Arch D117), and with a stubbed clock it reads a queued or running run at most once every 5 minutes, reads the jobs only after the run completed, and exits 4 when no run of `HEAD` exists after 15 minutes or the run has not completed within 6 hours; `--check-origin` against the same stubbed opener passes a public GitHub repository in each accepted URL form and exits 4 for a private one, a non-GitHub URL, a 401, 403 or 404 response, an exhausted rate limit and a network failure, sending `ONYX_CI_TOKEN` only when it is set and never logging or writing it (Arch D117); running every script leaves `git status --porcelain` empty, so no `__pycache__` or other output reaches a tree hash) · `Lint: AgentDocs` and its self-test (§9.5a) · `Lint: PreCommit self-test` (bad subject, missing author trailer, one accepted and one rejected commit per `Work-Package:` form, format, tidy and layering violations, no `GateRecord` for the staged tree, no `approve` record for the patch, a review recorded while the change was an untracked file matches the commit, a conflict-free rebase keeps the review, a resolved conflict voids it, generated trailers with the tree hash and the patch-id, `audit` with the three bootstrap commits and with a fourth trailer-less commit, a commit with trailers copied from another commit and one whose tree differs from its `Tests:` tree hash, each also in a fresh clone without records, in a clone that has run `--gate phase` and then `--gate release`, and in a clone that committed its own WP after cloning, where valid trailers pass and only a present record that contradicts its commit fails; `NewWorkPackage.py create --target-cmake` accepted for 2.1 and refused for any other WP) · `Lint: DoctestProperties` (a three-entry `ENVIRONMENT_MODIFICATION` reaches a child process whole) | lint, 2 |
+| `Lint: CheckLayering self-test` (a back-edge, a platform `#if` outside `Platform/` and `Tests/`, a third-party include in a public engine header, an asio include in an `OnyxEditor/Source/` header while `imgui.h` there passes, a private header used outside its module, a forbidden token, a Win32 macro name, a parameter named `near` or `far`, `std::filesystem` outside its paths, while `<sol/sol.hpp>` in `Tests/Vendor/VendorSmoke.cpp` passes and in any other test fails) · `Lint: CheckFiles self-test` (CRLF, missing newline, trailing space, BOM, `TODO` without a known-issue file, a generated file, a bare `NOLINT`, an Onyx frame in a suppression, a camelCase GLSL function, a mis-cased acronym (F14) while `nvrhi::CpuAccessMode` passes, `CMAKE_LINKER_TYPE` (F15), `FileSystemWin.cpp` (F16) while `Window.h` and `WindowEvents.h` pass, an absolute `Sources` path in a scenario (F17) while a `UIText` "R: Restart" and "~ Paused ~" pass, and under `Examples/Trifall/` a file without a final newline, a CRLF line in a `.lua` file and a bare `TODO` in it pass F1–F4, Arch D114) · `Lint: RunTests self-test` (gate composition equals Arch §16.6 incl. the two ASan option sets, label regex, JUnit → `Summary.json`, skip → failure under `--ci` (under `--gate release`, a stubbed `Package.py` step runs with `--no-install` after `build/Runtimes/Linux/` was removed; after its exit 3 every container case that skips is listed as `NotVerified` with that step's reason in the `GateRecord` and `Summary.json` and the gate passes, while its exit 1, or a container case that skips after its exit 0, fails the gate), a pending marker naming a merged WP, the hooks-path precheck, the `GateRecord` tree hash leaves the real index untouched, a discovered test whose `ENVIRONMENT_MODIFICATION` list or sanitizer options differ from its generated property file fails the pre-check, T19; T27: a label without tests passes before its first-test WP merged and fails its step after, also next to populated labels and in the worktree of that WP itself (the WP under test), a step of only such labels is `Empty` with `"JUnit": null`, and two steps of one preset keep separate JUnit files that the `GateRecord` lists; every test's environment keeps `TMPDIR`, `XDG_CACHE_HOME`, `ONYX_SETTINGS_DIR` and, on device-creating labels, `MESA_SHADER_CACHE_DIR` inside `TestOutput/`, and a seeded test without them fails the pre-check; every gate first removes `bin/Runtimes/` from the build directory of each preset it runs, and `--gate phase` the two sanitizer build directories; a `FeatureMatrix` entry of each kind that failed fails the gate, a `Golden` entry whose result was written by a case that did not pass in the gate fails, and a `FeatureTest` entry decided only by an error-path record (`MainRun: false`) fails; a scenario `Environment` other than the one `OnyxEditor --version --json` prints fails `--gate phase`; `--check-requirements` reads only the JUnit files of the `phase` `GateRecord` of `HEAD`'s tree and, when Phase 10 is in the due set, of its `release` one (a Phase 11 gate after Phase 10 reads `Packaging.DistParity: *` from the `release` record and fails without one, Arch D116), takes as due the proofs of tagged phases plus the closing one (a Phase 11 gate before Phase 10 does not demand `(10)` proofs), accepts a glob with `*` mid-name, a proof present in one step's JUnit only (an ASan-only test), a record with an `Empty` step, an `AgentRun` proof without attempts that a `NotVerified` entry of the working tree's `ToolVersions.json` accepts (the D118 entry) and acceptances of a container case and of a failed CI job whose entries, headings and (for the job) `KI-N-<n>` file exist only in the working tree, and rejects an unlisted CTest proof, a glob matching a failed test, a test that passed in one step and failed in another, a golden result without `Compared` or written by a case that did not pass in the gate, a missing `Decision` heading, a CI summary that failed, an `AgentRun` whose last attempt did not pass, a `NotVerified` item of a record that no entry accepts, an entry whose `Decision` heading does not exist, an accepted CI job without its `KI-N-<n>` file and a container case accepted only by an entry whose heading `HEAD` already has (an earlier gate's acceptance); `--ci-job` runs only steps whose `From` WP has merged and passes a step's `Exclude` to CTest as `-E`; `--fetch-ci` against a stubbed `urllib` opener reads the runs and jobs without authentication, sends `ONYX_CI_TOKEN` only when it is set and never writes or logs it, and exits 4 with a message naming `ONYX_CI_TOKEN` on a 401, 403 or 404 response and on an exhausted rate limit (Arch D117), and with a stubbed clock it reads a queued or running run at most once every 5 minutes, reads the jobs only after the run completed, and exits 4 when no run of `HEAD` exists after 15 minutes or the run has not completed within 6 hours; `--check-origin` against the same stubbed opener passes a public GitHub repository in each accepted URL form and exits 4 for a private one, a non-GitHub URL, a 401, 403 or 404 response, an exhausted rate limit and a network failure, sending `ONYX_CI_TOKEN` only when it is set and never logging or writing it (Arch D117); running every script leaves `git status --porcelain` empty, so no `__pycache__` or other output reaches a tree hash) · `Lint: AgentDocs` and its self-test (§9.5a) · `Lint: PreCommit self-test` (bad subject, missing author trailer, one accepted and one rejected commit per `Work-Package:` form, format, tidy and layering violations, no `GateRecord` for the staged tree, no `approve` record for the patch, a review recorded while the change was an untracked file matches the commit, a conflict-free rebase keeps the review, a resolved conflict voids it, generated trailers with the tree hash and the patch-id, `audit` with the three bootstrap commits and with a fourth trailer-less commit, a commit with trailers copied from another commit and one whose tree differs from its `Tests:` tree hash, each also in a fresh clone without records, in a clone that has run `--gate phase` and then `--gate release`, and in a clone that committed its own WP after cloning, where valid trailers pass and only a present record that contradicts its commit fails; `NewWorkPackage.py create --target-cmake` accepted for 2.1 and refused for any other WP) · `Lint: DoctestProperties` (a three-entry `ENVIRONMENT_MODIFICATION` reaches a child process whole) | lint, 2 |
 | `Vendor: verify` · `Vendor: verify detects a modified file` · `Vendor: smoke target runs` · `Vendor: a host lua/lua.h on CPATH or -isystem never reaches sol2` (§9.6; GCC and Clang presets) | vendor, 2 |
 | `Sanitizers: ASan reports a seeded heap overflow` · `Sanitizers: UBSan reports a seeded signed overflow` · `Sanitizers: TSan reports a seeded data race` · `Sanitizers: compiled-in defaults apply without the environment` (§8.4: with an empty environment a helper child's seeded leak is reported, `OnyxSanitizerProbe`'s, a `HOST_TOOL`, is not, and the compiled-in LSan suppressions equal `Lsan.supp`); WP 2.4, `T/Unit/Sanitizers/` and `T/Tools/SanitizerProbe/` | unit (sanitizer presets), 2 |
 | `ProcessRunner: exit code, stderr file, timeout kill and environment` · `EditorProcess: a call round-trips; closing stdin exits 0` · `CoverageRecorder: dumps are canonical, named <Kind>.<pid>.json and never overwritten` · `TestMain: SkipProcess exits 77 after writing coverage dumps` | editor, 4 |

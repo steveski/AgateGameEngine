@@ -1,0 +1,117 @@
+{
+	"ApprovedHosts": ["codeload.github.com", "dl.polyhaven.org", "github.com", "objects.githubusercontent.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "www.lua.org"],
+	"Dependencies": [
+		{
+			"Commit": "2d0a9359a60c51affe2a9bebb1be1dca47868151",
+			"Distribution": "Test",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.txt",
+				"Spdx": "MIT"
+			},
+			"Name": "Doctest",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["doctest/doctest.h", "scripts/cmake/doctest.cmake", "scripts/cmake/doctestAddTests.cmake", "LICENSE.txt"],
+					"SHA256": "174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331",
+					"StripComponents": 1,
+					"URL": "https://github.com/doctest/doctest/archive/refs/tags/v2.5.3.tar.gz"
+				}
+			],
+			"TreeSHA256": "fd748c1f1d3bfa389fd29aaa33063db524d47b1a805ef4b25b9955537c502f64",
+			"Version": "2.5.3"
+		},
+		{
+			"Commit": "8d1fd52e5ab5590e2c81768ace50c72bae28f2ed",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "copying.txt",
+				"Spdx": "MIT"
+			},
+			"Name": "GLM",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": ["glm/CMakeLists.txt"],
+					"Keep": ["glm/**", "copying.txt"],
+					"SHA256": "6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001",
+					"StripComponents": 1,
+					"URL": "https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz"
+				}
+			],
+			"TreeSHA256": "ccce5ddfd61c781b7b3f3eda4a5d240bd964b09dd22337679af26a5f640b158d",
+			"Version": "1.0.3"
+		},
+		{
+			"Commit": "55f93686c01528224f448c19128836e7df245f72",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.MIT",
+				"Spdx": "MIT"
+			},
+			"Name": "NlohmannJson",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["single_include/nlohmann/json.hpp", "single_include/nlohmann/json_fwd.hpp", "nlohmann_json.natvis", "LICENSE.MIT"],
+					"SHA256": "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187",
+					"StripComponents": 1,
+					"URL": "https://github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "eb6a3af54d1b34ee8a5345a94ebb4a26f98e0df35aa26245d579c3361fa1b0d6",
+			"Version": "3.12.0"
+		},
+		{
+			"Commit": "79524ddd08a4ec981b7fea76afd08ee05f83755d",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"Files": ["LICENSE", "include/spdlog/fmt/bundled/fmt.license.rst"],
+				"Spdx": "MIT"
+			},
+			"Name": "Spdlog",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["CMakeLists.txt", "cmake/**", "include/**", "src/**", "LICENSE"],
+					"SHA256": "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744",
+					"StripComponents": 1,
+					"URL": "https://github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "6e8d2924738d6cbdb65b5874ce04d274fdf85f1c5d33325252cd6f6be6cb6486",
+			"Version": "1.17.0"
+		},
+		{
+			"Commit": "6b5799bae8a1fe3792691ef4b72ae26434c3e799",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "MIT OR Unlicense"
+			},
+			"Name": "Stb",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["stb_image.h", "stb_image_write.h", "stb_truetype.h", "stb_vorbis.c", "LICENSE"],
+					"SHA256": "87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9",
+					"StripComponents": 1,
+					"URL": "https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz"
+				}
+			],
+			"TreeSHA256": "fbfa0c1f98b4aa2c31b96f67151433e8c1519ccc83d3061f123ffa75bc06c49b",
+			"Version": "6b5799b"
+		}
+	],
+	"FormatVersion": 1,
+	"Type": "VendorManifest"
+}

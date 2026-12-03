@@ -1,0 +1,101 @@
+# Onyx formatting (docs/CodeStyle.md §2-§3), encoded as Design/Testing.md §9.1 specifies for clang-format 23.
+# Scripts/Format.py formats Onyx-owned C and C++ sources and Vendor/Integration/; Vendor/<Name>/ keeps upstream style.
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# Tabs, width 4; continuation by one tab (no alignment to an open bracket).
+UseTab: ForContinuationAndIndentation
+TabWidth: 4
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ConstructorInitializerIndentWidth: 4
+AlignAfterOpenBracket: false
+
+# Namespace contents indented; a blank line after "{" and before "}"; the brace on the namespace line.
+NamespaceIndentation: All
+WrapNamespaceBodyWithEmptyLines: Always
+FixNamespaceComments: false
+
+# Allman braces for classes, structs, unions, enums, functions and control flow; lambdas open on the same line.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: Always
+  AfterEnum: true
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: true
+  AfterUnion: true
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  SplitEmptyFunction: false
+  SplitEmptyNamespace: false
+  SplitEmptyRecord: false
+
+# Access specifiers at the column of the class braces.
+AccessModifierOffset: -4
+IndentAccessModifiers: false
+EmptyLineBeforeAccessModifier: Leave
+
+# Constructor initializer lists always on the next line, indented.
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: NextLineOnly
+
+# One-line bodies only inside class definitions, for every body that fits; outside them an empty body is "{}" on its
+# own line and a single-statement body goes on the next line.
+AllowShortFunctionsOnASingleLine:
+  Empty: false
+  Inline: true
+  Other: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortEnumsOnASingleLine: false
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+InsertBraces: false
+
+# Pointers and references bind to the type; "template<" without a space.
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+DerivePointerAlignment: false
+SpaceAfterTemplateKeyword: false
+BreakTemplateDeclarations: Yes
+
+# A wrapped expression's continuation line starts with the operator.
+BreakBeforeBinaryOperators: NonAssignment
+AlignOperands: DontAlign
+
+# Braced lists "{ 1.0f, 1.0f }"; indented case labels; 120 columns; LF and a final newline.
+Cpp11BracedListStyle: Block
+SpaceBeforeCpp11BracedList: false
+IndentCaseLabels: true
+ColumnLimit: 120
+LineEnding: LF
+InsertNewlineAtEOF: true
+MaxEmptyLinesToKeep: 1
+KeepEmptyLines:
+  AtEndOfFile: false
+  AtStartOfBlock: false
+  AtStartOfFile: false
+ReflowComments: Never
+
+# Include groups (CodeStyle §3): "oxpch.h", the file's own header, Onyx and test-root headers, third-party headers,
+# the standard library.
+IncludeBlocks: Regroup
+IncludeIsMainRegex: '$'
+IncludeCategories:
+  - Regex: '^"oxpch\.h"$'
+    Priority: -1
+  - Regex: '^"'
+    Priority: 3
+  - Regex: '^<[a-z_]+>$'
+    Priority: 5
+  - Regex: '^<.+/.+>$'
+    Priority: 4
+  - Regex: '^<.+\.h>$'
+    Priority: 4
+SortIncludes:
+  Enabled: true
+  IgnoreCase: false

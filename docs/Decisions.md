@@ -5,6 +5,171 @@ decision, consequences, affected documents. The affected documents are updated i
 history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
 edit this file (Roadmap §0).
 
+## 2026-12-03 — WP 2.0 skeleton (bootstrap commit)
+
+**Context.** WP 2.0 (Roadmap Phase 2) built the Phase 2 skeleton as the second bootstrap commit (Arch D74, §17.3): the
+root CMake, every preset, the `cmake/` modules with the target helpers and their placeholder sources (Arch D109), the
+target `CMakeLists.txt` files, `Vendor.py` and `OnyxJSON.py`, the vendored Spdlog, NlohmannJson, GLM, Doctest and Stb
+with `Vendor/CMakeLists.txt`, the Core, Platform and test-support headers with their contract comments, the Platform
+stubs, `Tests/Support/TestMain.cpp`, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json` and the skills
+`onyx-work-package`, `onyx-review` and `onyx-phase-gate`. The deviations below were found while building it, each
+verified on the dev box (openSUSE Tumbleweed; CMake 4.4.3, Ninja 1.13, Clang 23.1 with lld, GCC 16.2, clang-format and
+clang-tidy 23, Python 3.13; ccache, podman, `llvm-ar` and `llvm-ranlib` are not installed). D-a to D-d are the
+orchestrator's decisions on what they raised. The rows below also hold the fixes of the bootstrap review's first round
+(build and tooling, C++ contracts, process and documents), each with its evidence. No pin changed and no Arch decision
+was added; D109's stub rule, D110's ccache and temporary-file locations and D115's `License.Files` are refined.
+
+### Build system and repository
+
+| Item | Decision and evidence | Affected documents |
+|---|---|---|
+| `.gitignore` | Also ignores `/CLAUDE.local.md`, beyond Roadmap 2.0's list: `CLAUDE.md` (Arch §17.1) says a personal `CLAUDE.local.md` is never committed, and an untracked one would otherwise enter `GateRecord` tree hashes and review patch-ids through `git add -A` on the temporary index (Arch §17.3, D47) | Roadmap 2.0; Arch §2 |
+| `.gitattributes` | After `/Vendor/** -text`, `text eol=lf` for the Onyx-owned `/Vendor/CMakeLists.txt`, `/Vendor/Vendor.json` and `/Vendor/Integration/**`, so only the vendored trees keep their upstream bytes | Arch §2; Roadmap 2.0 |
+| `.clang-format` | `AlignAfterOpenBracket: false`: without it clang-format 23 aligns wrapped parameters to the open bracket with tabs plus spaces, against CodeStyle §2's one-tab continuation | Testing.md §9.1 |
+| One-line bodies | `AllowShortFunctionsOnASingleLine` takes `Empty: false`: with `Empty: true` clang-format 23 rewrote an empty body outside a class definition to `void F() {}` (ten functions of the Platform stubs had that form), against CodeStyle §2; now it is `{}` on the next line. Inside a class definition `Inline: true` merges every member definition that fits, which clang-format cannot limit to trivial accessors, and Hazel writes such members too (`virtual std::string ToString() const { return GetName(); }` in `Events/Event.h`), so CodeStyle §2 allows one line there for any member whose definition fits, instead of naming only trivial accessors and empty bodies (the one CodeStyle rule that changed meaning, and it became less strict) | CodeStyle §2, §8; Testing.md §9.1 |
+| Main-thread stack | 8 MiB through `/STACK:8388608` with MSVC and `LINKER:-stack_size,0x800000` on macOS; nothing on Linux, whose main-thread stack is `RLIMIT_STACK` (8 MiB by default) and which no ELF linker option sets. This is what Arch §3.1's "matching Linux and macOS" meant, now stated | Arch §3.1 |
+| Configure checks | Stricter than Arch §3.2 spelled out: `OX_SANITIZE` must be exactly "", `Address;Undefined` or `Thread`, needs Clang or Apple Clang and is refused with `OX_DIST`; `OX_BUILD_FUZZERS` needs Clang and `Address;Undefined`; `OX_DIST` needs Release and refuses `OX_BUILD_EDITOR`, `OX_BUILD_TESTS` or `OX_ENABLE_PROFILING` set ON; `CMAKE_BUILD_TYPE` must be Debug, Release or RelWithDebInfo; multi-configuration generators are refused; `OX_BUILD_ID` must follow D40's grammar; `OX_USE_LLD` and `OX_GLFW_WAYLAND` must be `AUTO`, `ON` or `OFF` | Arch §3.2 |
+| Dist LTO archivers | Configure requires `CMAKE_<LANG>_COMPILER_AR` and `CMAKE_<LANG>_COMPILER_RANLIB`, only for GCC and non-MSVC Clang; MSVC (clang-cl included) and Apple Clang are exempt. Evidence: with only the archiver supplied, the IPO archive rule failed (`CMAKE_C_COMPILER_RANLIB-NOTFOUND: command not found`); CMake looks up a compiler-specific archiver only for compilers that need one (`gcc-ar`, `llvm-ar`), and Apple's `ar` and `ranlib` read LTO objects through libLTO | Research/AssetsAndBuild.md §5.4; Arch §3.2; Dependencies §8 |
+| Dist IPO check | The check links its test project with lld exactly when the build does: `-fuse-ld=lld` is appended to `CMAKE_<LANG>_FLAGS` inside a `block()`, because `check_ipo_supported` ignores `add_link_options` (probed) | Research/AssetsAndBuild.md §5.4 |
+| ccache locations | With `OX_USE_CCACHE` the launcher also sets `CCACHE_TEMPDIR=<repo>/.cache/ccache/tmp` (ccache's `temporary_dir` otherwise defaults to `$XDG_RUNTIME_DIR/ccache-tmp`, `/run/user/1000/ccache-tmp` on the dev box, and `CCACHE_CONFIGPATH` does not stop environment variables, ccache manual) and runs `cmake -E env --unset=` for `CCACHE_REMOTE_STORAGE`, `CCACHE_SECONDARY_STORAGE`, `CCACHE_LOGFILE`, `CCACHE_STATSLOG` and `CCACHE_DEBUGDIR`; configure fails when one of them is set or `Ccache.conf` names a location, and checks `ccache -k temporary_dir` like `cache_dir`. ccache is not installed on the dev box, so configure and a build ran with a stand-in `ccache` script that answers `-k` from its environment, records every `CCACHE_*` variable it sees and runs the compiler: all 36 compiles of the build saw only `CCACHE_DIR`, `CCACHE_TEMPDIR` and `CCACHE_CONFIGPATH` although the five variables were exported for it, and configure refused an exported `CCACHE_LOGFILE`, an overriding `CCACHE_SLOPPINESS` and a `log_file` line in `Ccache.conf` | Arch §3.2, D110; Dependencies §8 |
+| `TMPDIR` | The base configure preset sets `TMPDIR` to `${sourceDir}/build`, which the build and test presets inherit, so GCC's intermediate assembly and LTO partitions never reach `/tmp` whatever the caller exported. Not `build/${presetName}`: CMake 4.4.3 expands an inherited `${presetName}` with the inheriting preset's name (measured: the test preset of a workflow got `build/<test preset>`, which does not exist, and GCC and Python then use `/tmp`). CTest gives every test `TMPDIR=<TestOutput>/Tmp` (created at configure time) and `PYTHONDONTWRITEBYTECODE=1`, so script tests write neither `/tmp` nor `Scripts/__pycache__/` (Arch §16.1) | Arch §3.4, D110; Testing.md §2.3, §10.1; Dependencies §8 |
+| Version | `project(Onyx VERSION 0.1.0)`; the documents gave only example versions | Arch §3.2 |
+| `ci-linux-asan` labels | The workflow's test preset runs the labels `^(unit\|editor\|gpu\|scenario\|feature)$`, the phase gate's ASan set (Arch §16.6, Testing.md §8.4); no document named them | Arch §3.4 |
+| Test presets without tests | The three `ci-*` test presets use `noTestsAction` `ignore`, so a label without tests passes the bootstrap workflows while the empty-label rule stays `RunTests.py`'s (D106); the mirrored test presets use `error` and carry no label filter, because ctest ANDs `-L` options and `RunTests.py` passes its own. Measured in 2.0: `ctest --preset linux-clang-debug` exits 8 ("No tests were found!!!"), `ctest --preset ci-linux-clang` exits 0 | Arch §3.4; Testing.md §10.1 |
+| Vendor targets | The Onyx-written vendor targets `OnyxStbRuntime`, `OnyxStbImage`, `OnyxSanitizerDefaults` and `OnyxSanitizerDefaultsHostTool` are `EXCLUDE_FROM_ALL`, like the upstream ones | Arch §3.5 |
+| Precompiled header | `oxpch.h` is precompiled per target for `Onyx`, `OnyxTools`, `OnyxEditorLib`, `OnyxTestSupport` and every test executable (`REUSE_FROM` needs identical flags); `OnyxEditor`, `OnyxPlayer` and `OnyxCooker` get none (few sources), nor do `OnyxShaderTools` and `OnyxShaderCompiler` (no Onyx dependency, so `oxpch.h` is not on their include path). CodeStyle §3 and `AGENTS.md`'s style digest therefore ask for `#include "oxpch.h"` first only in the targets that precompile it | Testing.md §9.5 (F7); CodeStyle §3, §8; `AGENTS.md` |
+| Internal link edges | They exist from 2.0, so the skeleton builds with its include roots and precompiled headers: `OnyxTools` → `Onyx`; `OnyxEditorLib` → `Onyx`, `OnyxTools`; `OnyxEditor` → `OnyxEditorLib`; `OnyxPlayer` → `Onyx`; `OnyxCooker` → `OnyxTools`; `OnyxShaderCompiler` → `OnyxShaderTools`; `OnyxTestSupport` → `Onyx`, `OnyxTools`, `OnyxEditorLib`, `OnyxStbImage`, `doctest::doctest` (PUBLIC). The third-party edges are Arch §3.1's edges to 2.0's own pins, as Roadmap §0 and the 2.1 row say: `Onyx` → glm, nlohmann_json, spdlog (PUBLIC) and `OnyxStbRuntime` (PRIVATE); `OnyxTools` → `OnyxStbImage`, `OnyxStbRuntime` (both PRIVATE); `OnyxTestSupport` → `OnyxStbImage`, doctest | Roadmap §0 (CMake integration), 2.0, 2.1 |
+| CMake helpers documented | Arch §2 lists `cmake/OnyxFailingTest.cmake`, Arch §3.1 the target helpers with their signatures, and Testing.md §2.2 the test helpers, `ox_apply_test_label` and `ox_get_test_environment` (for a `Tests.cmake` that calls `add_test` itself, whose test then carries the environment `RunTests.py` checks) included, and `ox_add_test_executable`'s `COMPILE_DEFINITIONS` | Arch §2, §3.1; Testing.md §2.2 |
+| `Acronyms.inc` | Generated at configure time with `string(JSON)`, `Scripts/Acronyms.json` being a `CMAKE_CONFIGURE_DEPENDS` entry, exactly as Core.md §2.6 says; no document changes | — |
+
+### Frozen interfaces and test support
+
+| Item | Decision and evidence | Affected documents |
+|---|---|---|
+| Aggregate initializers | Every class-type member of a public aggregate has an explicit default member initializer (`std::string Message = {};`). Evidence: with `-Wextra -Werror`, GCC 16.2.1 and Clang 23.1.2 reject `Error{ ErrorCode::NotFound, "x" }` and designated initializers that omit fields (`-Wmissing-field-initializers`, `-Wmissing-designated-field-initializers`) and accept them with `= {}`; recorded project-wide by D-d | CodeStyle §4, §8; Arch §7; Core.md §2.3, §2.5, §2.6, §3.4; Scene.md §3.4 |
+| Default constructors | `Buffer` and `Random` get a default constructor that is not explicit beside the explicit sized or seeded one (`Buffer() noexcept = default` and `explicit Buffer(size_t size)`; `Random()`, the state of `Random(0)`, and `explicit Random(uint64_t seed)`), as LWG 2193 did for the standard containers. An explicit constructor with a default argument is an explicit default constructor: with it `Buffer Pixels = {};` in an aggregate such as RHI.md §6's `TextureReadback`, `return {};` and a designated initializer that omits the member failed with Clang 23 ("chosen constructor is explicit in copy-initialization") and GCC 16 | Core.md §2.4, §2.7 |
+| `OX_BIT` | `(1u << static_cast<unsigned int>(x))`: clang-tidy's `bugprone-signed-bitwise` failed on every `OX_BIT(0..4)` under `WarningsAsErrors` | Core.md §2.1 |
+| `OX_INTERNAL_ASSERT` | One void conditional expression instead of an `if` statement. It keeps the contract (valid in constexpr functions, the failure branch evaluated only when taken; failing during constant evaluation is a compile error, measured with GCC and Clang) and avoids MSVC C4127 for constant conditions (that rationale is unverified: MSVC is not on the dev box). The compiled-out forms are `static_cast<void>(sizeof(!(condition)))` and `static_cast<void>(condition)`: CodeStyle §4 bans C-style casts, and neither `-Wold-style-cast` nor `cppcoreguidelines-pro-type-cstyle-cast` reports a cast to `void` | Core.md §2.1 |
+| Core refinements | Additions where the design is silent: `JSONObjectReader::Require(key)`; `JSONParseOptions::MaxBytes` is `uint64_t` and `SourceName` defaults to `"input"`; `ComputeCoverageUniverseHash()` and `GetCoverageDumpMigrations()` in `CoverageDump.h`; `UUIDGenerator` lives in `Core/Random.h` (from `UUID.h`, including `Random.h` would be an include cycle); `GetBytesPerPixel(ImageFormat)` and `Image::MaxDimension`; the constants `LogRing::MaxMessageBytes` and `MaxReadLimit`, `Log::FileRolloverBytes`, `LogRateLimiter::MaxKeys` and `SummaryIntervalFrames`; `FieldBuilder::Range` accepts an infinite bound; `TypeInfo::GetConstraints`, `CreateInstance`, `CloneInstance` and `CopyInstance` (`ReflectedInstance`); `EventCategory` is an `enum class` with constexpr `\|` and `&`; `Profiler::EndFrame` asserts that no scope is open; `DebugLine`, `DebugBox` and `DebugSphere` carry a double `RemainingDuration`; `AssetHandle::FirstBuiltin` (0x01) and `LastBuiltin` (0xff); `Buffer::Copy(std::string_view)`; `ListOperations::GetConstElement`; `MigrateDocument` asserts that `Steps` has `CurrentVersion - OldestVersion` entries; the header `Core/Reflection/Declarations.h` (the `DescribeType` and `GetEnumNames` declarations a reflected type's header includes) beside `AggregateMembers.h`; `Result` keeps no converting constructor, so a value that needs a user-defined conversion into `T` is converted first (`Scope<VFSFile>(CreateScope<DirectoryFile>())`) and arithmetic conversions stay at the call site, where `-Wconversion` reports them; `BuildInfo.EngineVersion`'s example is the project version `0.1.0` | Core.md §1, §2.2–§2.7 |
+| Platform additions | `Process.h` adds `uint32_t GetCurrentProcessID()` and `Result<void> WriteEnvironmentVariable(name, std::optional<std::string_view>)`, and `Paths.h` adds `Paths::SettingsDirectoryVariable = "ONYX_SETTINGS_DIR"`: TestMain must set `ONYX_SETTINGS_DIR` to `TestOutput/Settings/<pid>` (Testing.md §2.3), `TempDirectory` names need the pid, and the setter's name avoids D62's banned `SetEnvironmentVariable` | Core.md §3.3 |
+| Platform members | The OS-owning classes `File`, `AtomicFileWriter`, `DynamicLibrary`, `Process` and `VirtualFileSystem` hold `struct Implementation; Scope<Implementation>`. Evidence: clang 23 with `-Wall -Wextra -Werror` rejects stub classes with raw handle members ("private field 'm_Handle' is not used") | Core.md §3 |
+| Platform contracts | Chosen where the design is silent or abridged: `FileType {File, Directory, Symlink, Other}` and `FileInfo`; `DirectoryEntry.ModificationTime` is int64 nanoseconds since 1970-01-01 UTC instead of "OS ticks", so Assets.md §6's 2 s racy-clean rule is computable everywhere; `ReadFile`'s `maxSize` failure is `ParseError`; `Copy` is one atomic regular-file copy; `RemoveAll` succeeds on nothing, `Remove` returns `NotFound`; `ProjectPathSet::FindEquivalent`; `Termination::Install`, `SecureRandom::Fill` and `GenerateRandomState` return `Result`; `DynamicLibrary::GetSymbol` returns `void*`; `SetAtomicWriteFaultHook(bool (*)(AtomicWriteStep))` exists only without `OX_DIST`; `VFSFile` is abstract; `PakFile` carries the format constants; `Process::GetPid()` and `IsOutputTruncated()`; an empty `ProcessSpecification.WorkingDirectory` runs the child in this process's working directory (Core.md said only "absolute"); `Paths::GetUserConfigDirectory` fails with `InvalidArgument` for a relative `ONYX_SETTINGS_DIR` and `NotFound` for a missing OS directory. `File`, `AtomicFileWriter`, `DynamicLibrary`, `Process` and `PakFile` keep their default constructor private, so their factories make them as `Scope<T>(new T())` or `Ref<PakFile>(new PakFile())` (`std::make_unique` and `std::make_shared` cannot reach it), which CodeStyle §4 now states | Core.md §3.1–§3.3; CodeStyle §4, §8 |
+| Stub values | A stub function that cannot return `Unsupported` returns a neutral value (`false`, `nullopt`, `nullptr`, 0, an empty string), the pure `/` path helpers included (empty strings until WP 2.4), and `Process::Pump` returns `true` | Core.md §3; Arch D109 |
+| Unexpected errors (T6) | An unexpected Error or Critical entry inside a live `LogCapture` fails the case through `FAIL_CHECK` on the doctest thread, found when a capture ends (each end checks the entries logged so far outside the live captures); one that no capture's end checked fails the process after the case (exit 1, naming the case). Evidence: in doctest 2.5.3's `Context::run`, `finalizeTestCaseData()` runs before `test_case_end`, so no listener hook can fail a case after its body; under CTest each case is its own process, so the result is the same | Testing.md T6, §3 |
+| Helper exit code | A helper that fails the test (`Detail::ReportFailure`, a failed doctest assertion, an unexpected Error or Critical entry, an escaped exception) exits 1 whatever it returned, as T6 says. The first draft kept a non-zero return value, so a parent test that checks a child's exit code could pass although the child broke T6 | Testing.md §3 |
+| Test-support API | Testing.md §3 lists what the frozen headers declare for test-support code: `SkipExitCode`, `HelperUsageExitCode`, `HelperOption`, `Detail::ReportFailure`, `GetCurrentTestName`, `HasCurrentTestFailed` and `IsPendingWorkPackage` (`Testing.h`), `Detail::CheckUnexpectedLogErrors` and `FinishLogChecks` (`LogCapture.h`); `SkipProcess`'s contract names the coverage dumps that a producer executable writes first (from WP 4.1) | Testing.md §3 |
+| TestMain's one tolerance | TestMain tolerates exactly one stub result, `Unsupported` from `WriteEnvironmentVariable` (WPs 2.0–2.3): cases then keep CTest's `ONYX_SETTINGS_DIR`, while `Paths::GetUserConfigDirectory` is `Unsupported` too; WP 2.4, which receives `TestMain.cpp` by transfer (D-a), removes the tolerance when it implements the function | Testing.md §2.3; Roadmap 2.4 |
+| Helper names | `OX_TEST_HELPER` registers helpers under their C++ identifiers, PascalCase under the naming lint: Core.md §9's modes `exit`, `echo`, `atomic-write` … are `Exit`, `Echo`, `AtomicWrite` …, as Testing.md §2.2's `HELPER Float32Sweep` already was | Core.md §9; Testing.md §3 |
+| `LogCapture::Expect` | `Expect(level, substring, count)` means exactly `count` entries at exactly that level from any logger, so double logging is caught | Testing.md §3 |
+| `RegisterHelper` | Declared `bool RegisterHelper(std::string_view, HelperFunction) noexcept`, as clang-tidy's `bugprone-throwing-static-initialization` requires for registration in static initializers | Testing.md §3 |
+| `OX_TEST_PENDING` | `OX_TEST_PENDING("N.k")` expands to `::doctest::skip(...)`: the pinned `doctestAddTests.cmake` runs `<exe> --list-test-cases` without `--no-skip`, so the case is compiled but never registered (it is listed only with `--no-skip`), and CMake filters nothing itself. `RunTests.py` (WP 2.3) finds pending cases by listing with `--no-skip` or by scanning the sources for the marker | Testing.md §2.4, §3, §10.1 |
+
+### Vendor tool
+
+| Item | Decision and evidence | Affected documents |
+|---|---|---|
+| Scalar arrays | The canonical writer never wraps a scalar array, so `Vendor.json`'s `ApprovedHosts` is one 193-character line: Arch §8.2 makes Python write the C++ `JSONWriter`'s bytes, and Dependencies §7.1's wrapped example is a sketch | Dependencies §7.1 |
+| `OnyxJSON` numbers | Numbers follow Core.md §2.5's C++ writer rule, not plain `repr()`: exact float32 values get their shortest float32 form, 611.0 is written as 611, -0 as 0, and `0x15AE43FD` gets 9 digits. Evidence: 0 mismatches against fmt 12.1.0 on 7,204,186 float32 and 600,183 double values | Core.md §2.5; Testing.md §10.2 |
+| Failure conditions | `sync` and `verify` fail on more conditions than Dependencies §7.2 listed: an `Exclude` pattern that excludes nothing; a GitHub archive whose pax commit differs from `Commit`; a non-canonical `Vendor.json`, or a `VERSION` that differs from what `sync` would write; a kept `VERSION` file, a kept `LICENSE` that the `License` neither is nor lists in `Files`, names that differ only in case, or a name that a Windows checkout cannot hold (Microsoft's naming rules: `< > : " \| ? *` or a control character, a trailing period or space, a device name such as `CON` or `aux.c`); `verify` also recomputes every `LICENSE` offline from the `License` form and the kept files, so a `License` edited without `sync` fails (measured: Spdlog's D-b edit failed `verify` until `Vendor.py sync Spdlog`) | Dependencies §7.2 |
+| `License.Files` naming the kept `LICENSE` | A `Files` list may name the kept upstream `LICENSE`: `Vendor.py` reads its text before the joined `LICENSE` replaces it (under the header line `----- LICENSE -----`), and `verify` checks the other parts and the frame around the replaced text. This applies D-b | Dependencies §7.1, §7.2; Arch D115 |
+| `--root` and `verify [Name…]` | A global `--root DIR` option and named entries for `verify`, for Testing.md §9.6's tamper test on a copy; under `--root` the messages name that copy's `Vendor/` | Dependencies §7.2; Testing.md §9.6 |
+| `git ls-remote` | `update --ref` resolves a tag with the system and user git configuration and the `GIT_CONFIG*` variables removed (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` the null device), so a `url.<base>.insteadOf` or proxy setting there cannot send the request to a host that `ApprovedHosts` did not check | Dependencies §7.2 |
+| Self-tests | `Vendor.py --self-test` has 30 cases: besides every manifest form it covers every refusal of `sync` (a case-only collision, a kept `VERSION`, a kept `LICENSE` outside the `License`, the Windows name rules), an HTTP 404, a body shorter than its `Content-Length`, a damaged cache file that is downloaded again, and `verify` on a non-canonical manifest, an edited `VERSION`, a missing `LICENSE` and a `License` edited without `sync`. Its scratch directory, like `OnyxJSON.py`'s, lies under `$TMPDIR` when that names a directory inside the repository (CTest sets `TestOutput/Tmp`), else under `build/Tmp/`, so the lint CTests of WP 2.3 write only below `TestOutput/` (Arch §16.1) | Dependencies §7.2; Testing.md §2.3 |
+
+### Orchestrator decisions
+
+| ID | Decision | Affected documents |
+|---|---|---|
+| D-a | `Tests/Support/{TestMain,LogCapture,TempDirectory,FixtureFile}.cpp` transfer to WP 2.4, which writes their tests (`T/Unit/Support/**`) and implements the Platform functions they call; their headers (`Testing.h`, `LogCapture.h`, `TempDirectory.h`, `FixtureFile.h`) stay frozen as WP 2.0 froze them | Roadmap 2.0, 2.4 |
+| D-b | Spdlog's `License` takes the `Files` form `["LICENSE", "include/spdlog/fmt/bundled/fmt.license.rst"]` (`Spdx` stays `MIT`), so an export's `LICENSES/` also carries the bundled fmt's license (Spdlog is a Player dependency). Applied in this commit: the first draft deferred it, because `Vendor.py sync Spdlog` refused a `Files` list naming the kept `LICENSE`, and the bootstrap review found that nobody would apply it once `Vendor.py` left WP 2.0. `Vendor.py` now accepts that form (Vendor tool table), and `Vendor.py sync Spdlog` rewrote `Vendor/Spdlog/LICENSE` from the cached archive (`TreeSHA256` `6e8d2924738d6cbdb65b5874ce04d274fdf85f1c5d33325252cd6f6be6cb6486`; only `LICENSE` and `VERSION` changed) | `Vendor/Vendor.json`; Dependencies §2, §7.1; Arch D115 |
+| D-c | The `linux-clang-dist` preset needs `llvm-ar` and `llvm-ranlib` (LLVM's binutils, which Clang LTO archives need); they are not installed on the dev box, so that preset stops at configure there with a clear message. The gates never use it (the release gate builds `linux-gcc-dist`). The first draft wrote no known-issue file; the bootstrap review found that `docs/KnownIssues/README.md` requires one for an unverified item that a change deliberately leaves open, so `KI-2.0-1` records it | Dependencies §8; Research/AssetsAndBuild.md §5.4; `docs/KnownIssues/KI-2.0-1.md` |
+| D-d | CodeStyle §4 gains one rule: every class-type member of a public aggregate (a struct with public fields that callers initialize, such as `Error`, specifications and components) has an explicit default member initializer (`std::string Message = {};`), because `-Wextra -Werror` (GCC 16, Clang 23) rejects aggregate and designated initializers that omit such fields; CodeStyle §8 records it, and no existing rule changed meaning | CodeStyle §4, §8 |
+| D-e | The bootstrap review relaxed CodeStyle §2's one-line-body rule to what Hazel's sources write and clang-format can enforce: inside a class definition any member whose definition fits on one line may take one line (Hazel's `Event::ToString` is such a member), and outside a class definition every body spans lines, an empty one as `{}` (`.clang-format` `Empty: false`). The orchestrator confirms it: CodeStyle follows the Hazel guide and, where the guide is silent, Hazel's sources (CodeStyle's provenance note), and a rule the formatter cannot enforce would leave committed code to each reviewer's taste | CodeStyle §2, §8; `.clang-format` |
+
+**Frozen headers.** WP 2.0's frozen set (Roadmap §0): the explicit list, one path per line, that the orchestrator passes
+to `NewWorkPackage.py --frozen-list` for every later WP.
+
+```
+Onyx/Source/Onyx/Core/Base.h
+Onyx/Source/Onyx/Core/PlatformHooks.h
+Onyx/Source/Onyx/Core/Log.h
+Onyx/Source/Onyx/Core/UUID.h
+Onyx/Source/Onyx/Core/Hash.h
+Onyx/Source/Onyx/Core/Random.h
+Onyx/Source/Onyx/Core/JSON.h
+Onyx/Source/Onyx/Core/JSONReader.h
+Onyx/Source/Onyx/Core/JSONWriter.h
+Onyx/Source/Onyx/Core/Migrations.h
+Onyx/Source/Onyx/Core/Timestep.h
+Onyx/Source/Onyx/Core/Profiler.h
+Onyx/Source/Onyx/Core/Buffer.h
+Onyx/Source/Onyx/Core/Image.h
+Onyx/Source/Onyx/Core/DebugDrawList.h
+Onyx/Source/Onyx/Core/ColorSpace.h
+Onyx/Source/Onyx/Core/KeyCodes.h
+Onyx/Source/Onyx/Core/RenderTypes.h
+Onyx/Source/Onyx/Core/CoverageDump.h
+Onyx/Source/Onyx/Core/BuildInfo.h
+Onyx/Source/Onyx/Platform/FileSystem.h
+Onyx/Source/Onyx/Platform/Paths.h
+Onyx/Source/Onyx/Platform/VirtualFileSystem.h
+Onyx/Source/Onyx/Platform/PakFile.h
+Onyx/Source/Onyx/Platform/SecureRandom.h
+Onyx/Source/Onyx/Platform/DynamicLibrary.h
+Onyx/Source/Onyx/Platform/Process.h
+Onyx/Source/Onyx/Platform/Console.h
+Onyx/Source/Onyx/Platform/Termination.h
+Onyx/Source/Onyx/Platform/ErrorDialog.h
+Tests/Support/Testing.h
+Tests/Support/LogCapture.h
+Tests/Support/TempDirectory.h
+Tests/Support/FixtureFile.h
+```
+
+**Transfers.** To WP 2.2, with their declarations fixed (Arch D109): `Onyx/Source/Onyx/Core/Assert.h`, `Result.h`,
+`Reflection.h`, `Reflection/Declarations.h`, `Reflection/AggregateMembers.h` and `Events/Event.h`. To WP 2.4: the ten
+Platform stubs in `Onyx/Source/Onyx/Platform/`,
+`{FileSystem,Paths,VirtualFileSystem,PakFile,SecureRandom,DynamicLibrary,Process,Console,Termination,ErrorDialog}.cpp`,
+the hook stubs `Onyx/Source/Onyx/Platform/Linux/PlatformHooksLinux.cpp`, `Windows/PlatformHooksWindows.cpp` and
+`MacOS/PlatformHooksMacOS.cpp`, and by D-a `Tests/Support/{TestMain,LogCapture,TempDirectory,FixtureFile}.cpp`. To
+WP 2.1: every target `CMakeLists.txt` (the root `CMakeLists.txt` excluded), `Vendor/Vendor.json` and
+`Vendor/CMakeLists.txt`. The Roadmap's standing transfers hold as well (`.clang-tidy` to 2.3, `Tests/Sanitizers/*` to
+12.2, `docs/KnownIssues/README.md` and WP 2.0's `KI-2.0-1.md` to 12.6, and `AGENTS.md`, `CLAUDE.md` and
+`.claude/skills/**` except `onyx-make-game` to 12.4). `Onyx/Source/oxpch.{h,cpp}` stay WP 2.0's: a change needs an
+orchestrator amendment.
+
+**Consequences.** The documents describe the skeleton as built, and the frozen headers above bind every later WP
+(Roadmap §0); a change to one is an orchestrator amendment. WP 2.4 inherits the four test-support sources with their
+contracts, implements the Platform contracts that Core.md §3 now records and drops TestMain's tolerance of the
+`WriteEnvironmentVariable` stub. WP 2.3 finds `OX_TEST_PENDING` markers by a `--no-skip` listing or the F13 source scan
+and applies F7 to the precompiled-header targets listed above. `linux-clang-dist` configures only where LLVM's
+binutils are installed, which no gate needs; `KI-2.0-1` keeps it visible as unverified. Spdlog's `LICENSE` carries the
+bundled fmt's license (D-b). WP 2.4 makes its private-constructor classes in their factories with `Scope<T>(new T())`
+(CodeStyle §4). Follow-ups that the bootstrap review assigned to later WPs: WP 2.3's `Tidy.py` passes an
+`--exclude-header-filter` anchored at the repository root (the committed `.clang-tidy` regex matches absolute paths, so
+a checkout under a directory named `Vendor` or `build` would lose header diagnostics), and its `RunTests.py` pre-check
+expects `TMPDIR` and `PYTHONDONTWRITEBYTECODE` on every test; WP 2.4's `TestMain.cpp` turns off the Windows crash,
+abort and CRT-report dialogs in helper processes and outside test bodies, proven by its Windows CI cases. The Phase 2
+gate's Windows CI log may show the librarian warning LNK4221 for the placeholder libraries and `oxpch.cpp`, which no
+setting turns into an error. `KI-2.0-2` records that `OX_USE_CCACHE=ON` was verified only against a stand-in ccache,
+because ccache is not installed on the dev box. No pin changed.
+
+**Affected documents.** Arch D109, D110, D115, §2, §3.1, §3.2, §3.4, §3.5, §7, §17.6; Roadmap §0 (CMake
+integration) and the Phase 2 rows 2.0, 2.1 and 2.4; Dependencies §2, §7.1, §7.2, §8; CodeStyle §2, §3, §4, §8; Core.md
+§1, §2.1–§2.7, §3 (§3.1–§3.4), §9; Testing.md T6, §2.2, §2.3, §2.4, §3, §9.1, §9.5, §9.6, §10.1, §10.2; Scene.md §3.4;
+Research/AssetsAndBuild.md §5.4; Export.md §6.3; `AGENTS.md`; `docs/KnownIssues/KI-2.0-1.md`, `KI-2.0-2.md`.
+
+**Bootstrap review.** Verdict: approve by fresh-context reviewer (Arch D74, §17.3). Three fresh-context reviewers
+(build and tooling, C++ contracts, process and documents) reported 10 blocking findings (nine distinct issues) and 26
+non-blocking ones. A fixer resolved every blocking finding and the clearly right non-blocking ones, and recorded the
+rest with reasons. A fresh-context verdict reviewer checked each fix, reran the bootstrap tests (`cmake --workflow
+--preset ci-linux-clang` and `ci-linux-gcc` from clean build directories, `Vendor.py verify` and `--self-test`,
+`OnyxJSON.py --self-test`, clang-format over every Onyx-owned C and C++ file) and approved in round 1 with no blocking
+issue left. The orchestrator then applied the verdict reviewer's non-blocking notes: D-e, the follow-ups and
+`KI-2.0-2` above, `Export.md` §6.3 for D-b, `TMPDIR` in Testing.md §18's `RunTests.py` self-test row, the corrected
+precompiled-header sentence of CodeStyle §8, this entry's context sentence and the `secondary_storage` comment in
+`Scripts/Ccache.conf`.
+
 ## 2026-12-02 — Phase 1 gate
 
 **Context.** The Phase 1 gate (Roadmap Phase 1, Arch D74) asked the user to approve the design, to answer U1–U7 and to

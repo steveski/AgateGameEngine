@@ -18,3 +18,10 @@
 *.mp3 binary
 *.flac binary
 *.spv binary
+
+# Vendored trees keep their upstream bytes, CRLF files included, so Vendor.py's TreeSHA256 holds in every checkout
+# (docs/Research/AssetsAndBuild.md V1). The Onyx-owned files under Vendor/ stay normalized text.
+/Vendor/** -text
+/Vendor/CMakeLists.txt text eol=lf
+/Vendor/Vendor.json text eol=lf
+/Vendor/Integration/** text eol=lf

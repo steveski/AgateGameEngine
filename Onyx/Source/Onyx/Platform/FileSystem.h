@@ -1,0 +1,248 @@
+#pragma once
+
+#include "Onyx/Core/Base.h"
+#include "Onyx/Core/Buffer.h"
+#include "Onyx/Core/Result.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Files and project paths (Core.md §3.1, Arch §8.1). Paths are UTF-8 strings with '/' on every OS ("C:\x" input becomes
+// "C:/x"). Only FileSystem.cpp builds std::filesystem::path (through std::u8string, always with the std::error_code
+// overloads), so nothing here throws; Windows converts absolute paths to the "\\?\" extended-length form before every
+// OS call (Core.md §6). Errors name the path, and IOError carries the OS message. Every function and every reading
+// member is thread-safe unless its comment says otherwise. Never setlocale (Assets A1).
+//
+// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then every function that returns a Result
+// returns Unsupported, Exists and Contains return false, FindEquivalent returns nullopt and the path helpers return
+// empty strings.
+namespace Onyx {
+
+	// Permissions of a file Onyx creates
+	enum class FilePermissions : uint8_t
+	{
+		Default = 0, // Mode 0644; the inherited ACL on Windows
+		OwnerOnly,   // Mode 0600; an owner-only DACL on Windows (.onyx/EditorSession.json, Arch §12.2)
+		Executable   // Mode 0755 (exported players, Export.md); on Windows the same as Default
+	};
+
+	// What a path names. Symbolic links (and, on Windows, junctions and other name-surrogate reparse points) are
+	// reported as Symlink and never followed.
+	enum class FileType : uint8_t
+	{
+		File = 0,
+		Directory,
+		Symlink,
+		Other // Devices, sockets, pipes
+	};
+
+	// The metadata of one path, read without following a final symbolic link
+	struct FileInfo
+	{
+		FileType Type = FileType::File;
+		uint64_t Size = 0;            // Bytes of a file; 0 for the other types
+		int64_t ModificationTime = 0; // Last write, in nanoseconds since 1970-01-01 UTC at the file system's resolution
+	};
+
+	// One entry of FileSystem::ListDirectory
+	struct DirectoryEntry
+	{
+		std::string Path = {}; // Relative to the listed directory, '/'-separated ("Textures/Wall.png")
+		FileType Type = FileType::File;
+		uint64_t Size = 0;            // As FileInfo::Size
+		int64_t ModificationTime = 0; // As FileInfo::ModificationTime; compare values of one file system only
+	};
+
+	namespace FileSystem {
+
+		// The whole file at path. A file larger than maxSize fails with ParseError, naming both sizes, before anything
+		// is allocated.
+		Result<Buffer> ReadFile(std::string_view path, uint64_t maxSize = UINT64_MAX);
+
+		// Replaces the file at path with data atomically (Core.md §3.1): a temporary file ".<name>.<pid>-<counter>.tmp"
+		// beside it (dot-prefixed, so scanners skip it) is created with permissions, written, flushed and renamed over
+		// path, and the rename is made durable (fsync of the directory; MoveFileExW with MOVEFILE_WRITE_THROUGH).
+		// Readers and crashes see the old or the new bytes, never a mix; on failure the temporary file is removed and
+		// the old file is untouched. The parent directory must exist. Bytes are written as given (Onyx writes LF).
+		// Windows retries the rename 20 times 50 ms apart on sharing, access and lock violations (indexers, antivirus),
+		// then fails with IOError.
+		Result<void> WriteFileAtomic(std::string_view path, std::span<const std::byte> data,
+			FilePermissions permissions = FilePermissions::Default);
+
+		// The entries of the directory at path, sorted by Path bytes. recursive also lists the contents of
+		// subdirectories, never through a symbolic link, which is listed as Symlink.
+		Result<std::vector<DirectoryEntry>> ListDirectory(std::string_view path, bool recursive);
+
+		// The metadata of path itself; a symbolic link is reported, not followed. NotFound when nothing is there.
+		Result<FileInfo> GetInfo(std::string_view path);
+		// True when anything is at path, a dangling symbolic link included; nothing is followed
+		bool Exists(std::string_view path);
+		// Creates the directory at path and its missing parents. An existing directory succeeds; an existing entry of
+		// another type fails with IOError.
+		Result<void> CreateDirectories(std::string_view path);
+		// Removes the file, symbolic link (never its target) or empty directory at path; NotFound when nothing is there
+		Result<void> Remove(std::string_view path);
+		// Removes path and, for a directory, everything below it, never following a symbolic link (the link is removed,
+		// its target is kept). Nothing at path succeeds. Windows retries each removal 20 times 50 ms apart on sharing,
+		// access and lock violations, then fails with IOError.
+		Result<void> RemoveAll(std::string_view path);
+		// Renames from to to on one volume: a file replaces a file at to atomically; a directory needs to to be absent.
+		// Windows retries 20 times 50 ms apart on sharing, access and lock violations (a running game holding files,
+		// Export.md §2.1), then fails with IOError.
+		Result<void> Move(std::string_view from, std::string_view to);
+		// Copies the regular file from to to, atomically as WriteFileAtomic does and with permissions (the source's
+		// mode is not copied); the parent directory of to must exist. A directory, symbolic link (never followed) or
+		// other entry at from fails with IOError.
+		Result<void> Copy(
+			std::string_view from, std::string_view to, FilePermissions permissions = FilePermissions::Default);
+		// The absolute, lexically normalized form of path, resolved against the working directory ("C:\x" becomes
+		// "C:/x"); nothing has to exist. For command-line arguments only: data lookups never depend on the working
+		// directory (Assets §6.1).
+		Result<std::string> MakeAbsolute(std::string_view path);
+
+	}
+
+	// Pure string helpers on '/'-separated paths: they never touch the file system, and the views they return point
+	// into their argument.
+
+	// "Assets" + "Player.lua" is "Assets/Player.lua"; an empty side yields the other side; a '/' that ends base is kept
+	// single ("/" + "x" is "/x")
+	std::string JoinPath(std::string_view base, std::string_view path);
+	// The part before the last '/' ("Assets/Models/Ship.glb" gives "Assets/Models", "Ship.glb" gives ""); the root of
+	// an absolute path keeps its '/' ("/x" gives "/", "C:/x" gives "C:/")
+	std::string_view GetParentPath(std::string_view path);
+	// The part after the last '/' ("Assets/Ship.glb" gives "Ship.glb")
+	std::string_view GetFileName(std::string_view path);
+	// The file name from its last '.' on ("Ship.glb" gives ".glb", "Scene.oxscene.meta" gives ".meta"); "" when the
+	// name has no '.' or starts with its only one (".gitignore")
+	std::string_view GetExtension(std::string_view path);
+	// The file name without GetExtension ("Assets/Ship.glb" gives "Ship", ".gitignore" stays ".gitignore")
+	std::string_view GetStem(std::string_view path);
+
+	// Writes one file atomically in steps (Core.md §3.1): Create opens a temporary file beside path as WriteFileAtomic
+	// does, Write appends to it, and Commit flushes it, renames it over path and makes the rename durable. Destroyed
+	// without a successful Commit it removes the temporary file, so path keeps its old bytes. One owning thread.
+	class AtomicFileWriter
+	{
+	public:
+		// Creates the temporary file; the parent directory of path must exist
+		static Result<Scope<AtomicFileWriter>> Create(
+			std::string_view path, FilePermissions permissions = FilePermissions::Default);
+		// Removes the temporary file unless Commit succeeded
+		~AtomicFileWriter();
+
+		AtomicFileWriter(const AtomicFileWriter&) = delete;
+		AtomicFileWriter& operator=(const AtomicFileWriter&) = delete;
+
+		// Appends data to the temporary file. After any failure, Write and Commit return that first error; destroying
+		// the writer then removes the temporary file.
+		Result<void> Write(std::span<const std::byte> data);
+		// Flushes, replaces path (with WriteFileAtomic's Windows retries) and makes the rename durable; called at most
+		// once (asserted)
+		Result<void> Commit();
+
+		// The target path
+		const std::string& GetPath() const { return m_Path; }
+	private:
+		struct Implementation; // The temporary file and the write state, defined by the implementation
+
+		AtomicFileWriter();
+	private:
+		std::string m_Path;
+		Scope<Implementation> m_Implementation;
+	};
+
+	// A file opened for reading. ReadAt is thread-safe (positional reads: pread, ReadFile with OVERLAPPED offsets), so
+	// one File serves several threads (pak reads, miniaudio streams through the VFS, Arch §6). The size is the one at
+	// open; writing the file meanwhile is not supported.
+	class File
+	{
+	public:
+		// NotFound when nothing is at path; IOError for a directory or when the OS refuses
+		static Result<Scope<File>> OpenRead(std::string_view path);
+		// Closes the file
+		~File();
+
+		File(const File&) = delete;
+		File& operator=(const File&) = delete;
+
+		// Reads min(destination.size(), GetSize() - offset) bytes at offset into destination and returns their count:
+		// fewer than requested only at the end of the file, 0 at or beyond it. Short OS reads are repeated.
+		Result<size_t> ReadAt(uint64_t offset, std::span<std::byte> destination) const;
+
+		// The size in bytes at open
+		uint64_t GetSize() const { return m_Size; }
+		// The path as opened
+		const std::string& GetPath() const { return m_Path; }
+	private:
+		struct Implementation; // The OS file handle, defined by the implementation
+
+		File();
+	private:
+		std::string m_Path;
+		uint64_t m_Size = 0;
+		Scope<Implementation> m_Implementation;
+	};
+
+	// A set of project paths that refuses case collisions (Core.md C11): two paths collide when they are equal after
+	// folding upper case to lower case in ASCII, Latin-1 Supplement, Greek (U+0391-U+03A9) and Cyrillic
+	// (U+0400-U+042F), as NTFS and APFS compare names by default, so a project made on Linux opens on Windows and
+	// macOS. A value type; thread-compatible.
+	class ProjectPathSet
+	{
+	public:
+		// Adds path, which must pass ValidateProjectPath (its error is returned). A path already in the set, or one
+		// that folds equal to a path in it, fails with Conflict naming both ("Assets/A.lua" and "assets/a.LUA").
+		Result<void> Insert(std::string_view path);
+		// True when path itself, byte for byte, is in the set
+		bool Contains(std::string_view path) const;
+		// The path of the set that path folds equal to (path itself when it is in the set), else nullopt; the view
+		// stays valid while the set is unchanged
+		std::optional<std::string_view> FindEquivalent(std::string_view path) const;
+	private:
+		std::map<std::string, std::string, std::less<>> m_Paths; // Folded path → path as inserted
+	};
+
+	// Checks one project path (Core.md §3.1): relative, with no leading '/', drive ("C:") or "//" and no "." or ".."
+	// segment (PathOutsideProject); non-empty, at most 1,024 bytes, segments of at most 255 bytes, '/' as the only
+	// separator, no empty segment or trailing '/', well-formed UTF-8 without U+0000-U+001F, U+007F or < > : " | ? *, no
+	// segment ending in '.' or ' ', no device name (CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9 in any case and with any
+	// extension) (InvalidArgument). The errors name the path and the rule.
+	Result<void> ValidateProjectPath(std::string_view path);
+	// ValidateProjectPath, plus Conflict when path folds equal to a different path of paths (Core.md C11)
+	Result<void> ValidateProjectPath(std::string_view path, const ProjectPathSet& paths);
+
+#ifndef OX_DIST
+	namespace Detail {
+
+		// The steps of every atomic write (WriteFileAtomic, AtomicFileWriter, Copy), in order. SyncDirectory makes the
+		// rename durable; on Windows, whose Replace writes through, it does nothing.
+		enum class AtomicWriteStep : uint8_t
+		{
+			Create = 0,
+			Write,
+			Flush,
+			Replace,
+			SyncDirectory
+		};
+
+		// Test-only fault injection (Core.md §3.1, §9; absent in Dist): runs before each step of every atomic write on
+		// every OS. Returning true fails that step with IOError, which removes the temporary file; a helper child may
+		// call std::_Exit inside it to interrupt the write as a crash would.
+		using AtomicWriteFaultHook = bool (*)(AtomicWriteStep step);
+
+		// Installs hook (nullptr removes it) for every later atomic write of the process. Set it while no other thread
+		// writes files.
+		void SetAtomicWriteFaultHook(AtomicWriteFaultHook hook);
+
+	}
+#endif
+
+}

@@ -1,0 +1,5 @@
+# LeakSanitizer suppressions (Arch D98, Design/Testing.md §8.4). Compiled into every executable of a sanitizer
+# preset through __lsan_default_suppressions, so no option set names a suppressions file. Each "leak:" entry names a
+# third-party function, source or library whose frames LeakSanitizer can attribute and follows a
+# "# <reason>; <known-issue ID>" line that cites its docs/KnownIssues/ file (CheckFiles F11). Mesa, LLVM, the Vulkan
+# loader and the validation layer are not suppressed: device-creating labels run with detect_leaks=0 (Arch D61).

@@ -8,16 +8,28 @@
 # Local caches (dependency research clones, design scratch, tool caches)
 /.cache/
 
+# Python bytecode (Scripts/__pycache__/ and any other)
+__pycache__/
+*.pyc
+
+# Project scratch data of every Onyx project (Arch §8.1)
+.onyx/
+
+# Game projects that agents create from this repository (Arch §2, §12.2)
+/Games/
+
 # IDE / tooling
 /.vs/
 /.vscode/
 /.idea/
 *.user
 /compile_commands.json
+/CMakeUserPresets.json
 
-# Claude Code local state
+# Claude Code local state (a personal CLAUDE.local.md is never committed, CLAUDE.md)
 /.claude/settings.local.json
 /.claude/worktrees/
+/CLAUDE.local.md
 
 # OS junk
 .DS_Store

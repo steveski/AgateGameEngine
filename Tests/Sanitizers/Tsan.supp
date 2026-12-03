@@ -1,0 +1,4 @@
+# ThreadSanitizer suppressions (Arch D98, Design/Testing.md §8.4). Compiled into every executable of a sanitizer
+# preset through __tsan_default_suppressions, so no option set names a suppressions file. Each entry ("race:",
+# "deadlock:", "signal:", ...) names third-party code only, such as reports inside miniaudio's threads, and follows a
+# "# <reason>; <known-issue ID>" line that cites its docs/KnownIssues/ file (CheckFiles F11).

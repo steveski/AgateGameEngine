@@ -1,0 +1,6 @@
+Name: Spdlog
+Version: 1.17.0
+Commit: 79524ddd08a4ec981b7fea76afd08ee05f83755d
+Source: https://github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz
+SHA256: d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744
+TreeSHA256: 6e8d2924738d6cbdb65b5874ce04d274fdf85f1c5d33325252cd6f6be6cb6486

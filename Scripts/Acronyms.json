@@ -1,0 +1,5 @@
+{
+	"Acronyms": ["AABB", "AO", "API", "CLI", "CPU", "CRC", "CSM", "DFG", "DPI", "ELF", "EV", "FNV", "GPU", "GTAO", "GUI", "HDR", "IBL", "ID", "IO", "JSON", "LUT", "MCP", "MSAA", "OS", "PBR", "PCF", "PNG", "RHI", "RNG", "RPC", "SDF", "SDK", "SHA", "SRGB", "TCP", "UI", "URL", "UTF", "UUID", "VFS"],
+	"FormatVersion": 1,
+	"Type": "Acronyms"
+}

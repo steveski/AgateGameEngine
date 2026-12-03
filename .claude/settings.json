@@ -1,0 +1,6 @@
+{
+	"enabledMcpjsonServers": ["onyx"],
+	"permissions": {
+		"allow": ["mcp__onyx__*"]
+	}
+}

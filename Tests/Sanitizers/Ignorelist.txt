@@ -1,0 +1,13 @@
+# Preset-wide sanitizer ignorelist (Arch D98, Design/Testing.md §8.4): passed with -fsanitize-ignorelist to every
+# compile of the sanitizer presets, vendor code included. It exempts third-party UBSan and ASan instrumentation at
+# compile time, because runtime UBSan suppressions work only for recoverable checks and every check is fatal here
+# (-fno-sanitize-recover=all). One file serves the asan and tsan presets, so every entry sits under its sanitizer's
+# section (an entry outside a section would apply to every sanitizer), names third-party code only, uses "src:"
+# patterns that start with "*/" (src:*/Vendor/<Name>/*, since CMake passes absolute source paths) and follows a
+# "# <reason>; <known-issue ID>" line that cites its docs/KnownIssues/ file (CheckFiles F11).
+
+[address]
+
+[undefined]
+
+[thread]

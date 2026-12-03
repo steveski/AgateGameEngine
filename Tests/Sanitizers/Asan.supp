@@ -1,0 +1,5 @@
+# AddressSanitizer suppressions (Arch D98, Design/Testing.md §8.4). Compiled into every executable of a sanitizer
+# preset through __asan_default_suppressions, so no option set names a suppressions file. Only interceptor and
+# allocator reports belong here (interceptor_via_fun, interceptor_via_lib, interceptor_name, odr_violation,
+# alloc_dealloc_mismatch), because no compile-time ignorelist entry can exempt them. Each entry names third-party
+# code only and follows a "# <reason>; <known-issue ID>" line that cites its docs/KnownIssues/ file (CheckFiles F11).

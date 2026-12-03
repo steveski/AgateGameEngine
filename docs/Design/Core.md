@@ -38,7 +38,8 @@ nlohmann, glm and stb_image_write (Arch §4), with no OS call. **Platform** make
 CSPRNG, libraries, processes, console and signals, error dialog, window, input). Headers:
 `Core/{Base,Assert,PlatformHooks,Log,Result,UUID,Hash,Random,JSON,JSONReader,JSONWriter,Migrations}.h`,
 `Core/{Reflection,Timestep,Profiler,Buffer,Image,DebugDrawList,ColorSpace,KeyCodes,RenderTypes,CoverageDump,BuildInfo}.h`,
-`Core/Events/Event.h` (2.0, 2.2; hooks: 2.4);
+`Core/Reflection/{AggregateMembers,Declarations}.h` (the member-count probe of §2.6; the `DescribeType` and
+`GetEnumNames` declarations a reflected type's own header includes), `Core/Events/Event.h` (2.0, 2.2; hooks: 2.4);
 `Platform/{FileSystem,Paths,VirtualFileSystem,PakFile,SecureRandom,DynamicLibrary,Process,Console,Termination,ErrorDialog}.h`
 (2.0, 2.4), `OnyxTools/…/Pak/PakWriter.h` (2.4); `Core/Events/{WindowEvents,KeyEvents,MouseEvents}.h`,
 `Platform/{Window,InputState}.h` (5.0, 5.1). **Non-goals (v1):** a job system (Arch D3), custom allocators, async I/O
@@ -55,7 +56,7 @@ reflection, plugins, and Lua or RPC access to processes, libraries, environment 
 #if defined(OX_DEBUG) + defined(OX_RELEASE) + defined(OX_DIST) != 1
 	#error "Exactly one of OX_DEBUG, OX_RELEASE and OX_DIST must be defined"
 #endif
-#define OX_BIT(x) (1u << (x))
+#define OX_BIT(x) (1u << static_cast<unsigned int>(x)) // OX_BIT(3) passes clang-tidy's bugprone-signed-bitwise
 #define OX_CONCAT(a, b) OX_CONCAT_IMPL(a, b) // OX_CONCAT_IMPL is a##b, so arguments expand first
 #define OX_BIND_EVENT_FN(fn) \
 	[this](auto&&... args) -> decltype(auto) { return this->fn(std::forward<decltype(args)>(args)...); }
@@ -68,17 +69,19 @@ reflection, plugins, and Lua or RPC access to processes, libraries, environment 
 	} while (false)
 template<typename T>
 using Scope = std::unique_ptr<T>; // CreateScope<T>(args...) wraps std::make_unique; Ref/CreateRef wrap shared_ptr
-// Core/Assert.h. if (!(condition)) Detail::ReportAssertFailure(AssertInfo {Source (Core, App), Condition, File, Line,
-// Message}); the optional message is a compile-time-checked fmt string plus arguments. SetAssertHandler(handler)
-// returns the previous handler and runs before other threads start; the handler runs on the failing thread.
+// Core/Assert.h. OX_INTERNAL_ASSERT is one void expression,
+// static_cast<void>((condition) ? 0 : (Detail::ReportAssertFailure(AssertInfo {Source (Core, App), Condition, File,
+// Line, Message}), 0)); the optional message is a compile-time-checked fmt string plus arguments.
+// SetAssertHandler(handler) returns the previous handler and runs before other threads start; the handler runs on the
+// failing thread.
 #ifdef OX_ENABLE_ASSERTS
 	#define OX_CORE_ASSERT(condition, ...) OX_INTERNAL_ASSERT(::Onyx::AssertSource::Core, condition, __VA_ARGS__)
 	#define OX_ASSERT(condition, ...) OX_INTERNAL_ASSERT(::Onyx::AssertSource::App, condition, __VA_ARGS__)
 	#define OX_CORE_VERIFY(condition, ...) OX_CORE_ASSERT(condition, __VA_ARGS__)
 #else
-	#define OX_CORE_ASSERT(condition, ...) ((void)sizeof(!(condition))) // Unevaluated: no code, no unused warnings
-	#define OX_ASSERT(condition, ...) ((void)sizeof(!(condition)))
-	#define OX_CORE_VERIFY(condition, ...) ((void)(condition))        // Evaluated, unchecked
+	#define OX_CORE_ASSERT(condition, ...) static_cast<void>(sizeof(!(condition))) // Unevaluated: no code, no
+	#define OX_ASSERT(condition, ...) static_cast<void>(sizeof(!(condition)))      // unused warnings
+	#define OX_CORE_VERIFY(condition, ...) static_cast<void>(condition)            // Evaluated, unchecked
 #endif
 // Core/PlatformHooks.h (Onyx::Detail), defined in Platform/{Linux,Windows,MacOS}/PlatformHooks*.cpp: the only
 // Core → Platform edge, at link time (Arch D29). WP 2.0 ships stubs (false, nothing, Unsupported) that WP 2.4
@@ -91,11 +94,15 @@ void BreakIntoDebugger();
 Result<FileHandle> OpenFileForAppend(std::string_view path, uint64_t rolloverBytes);
 ```
 
-`OX_INTERNAL_ASSERT` expands to a statement that is valid inside `constexpr` functions (the failure branch calls a
-non-constexpr function only when taken), because EnTT runs `ENTT_ASSERT_CONSTEXPR`, mapped to `OX_CORE_ASSERT`, in
-constexpr code (Scene.md §2). Asserts guard programmer errors only (CodeStyle §4); on in Debug, Release, RelWithDebInfo,
-out in Dist (Arch §3.4). The default handler logs `Assertion '<condition>' failed at <file>:<line>: <message>` at
-Critical, flushes, breaks if a debugger is attached (resuming continues), else `std::abort()`s.
+`OX_INTERNAL_ASSERT` expands to one void conditional expression, used as a statement, that is valid inside `constexpr`
+functions (the failure branch calls a non-constexpr function only when taken, so an assertion that fails during constant
+evaluation is a compile error, measured with GCC 16 and Clang 23), because EnTT runs `ENTT_ASSERT_CONSTEXPR`, mapped to
+`OX_CORE_ASSERT`, in constexpr code (Scene.md §2). Unlike an `if` statement it puts no constant in a condition, so
+`OX_CORE_ASSERT(false, …)` raises no MSVC C4127 under `/W4` (MSVC is not on the dev box; the `windows` and
+`windows-min` CI builds check it). Asserts guard programmer errors only (CodeStyle §4); on in Debug, Release,
+RelWithDebInfo, out in Dist (Arch §3.4). The default handler logs
+`Assertion '<condition>' failed at <file>:<line>: <message>` at Critical, flushes, breaks if a debugger is attached
+(resuming continues), else `std::abort()`s.
 `Tests/Support/TestMain.cpp` installs a handler that throws `Onyx::Testing::AssertionFailure` on the doctest thread
 (failing the case or meeting `CHECK_THROWS_AS`).
 
@@ -113,6 +120,8 @@ class LogRing final : public spdlog::sinks::sink
 {
 public:
 	static constexpr uint32_t Capacity = 10000;
+	static constexpr uint32_t MaxMessageBytes = 4096; // LogEntry.Message is cut to it at a UTF-8 boundary
+	static constexpr uint32_t MaxReadLimit = 500;     // Upper bound of Read's limit
 	// LogReadResult {Entries (Seq order), NextCursor, Dropped}; logger nullopt = all; limit is clamped to 1–500
 	LogReadResult Read(uint64_t since, LogLevel minimumLevel, std::optional<LoggerKind> logger, uint32_t limit) const;
 	uint64_t GetNextSeq() const;    // Cursor that skips everything logged so far (State.LogCursor, Arch §12.1)
@@ -121,6 +130,7 @@ public:
 class Log // Process-wide and thread-safe; usable before Init (stderr and ring at Info)
 {
 public:
+	static constexpr uint64_t FileRolloverBytes = 16ull * 1024 * 1024; // SetFile's rolloverBytes (16 MiB, below)
 	static void Init(const LogSpecification& specification); // {MinimumLevel, StderrLevel (--log-level)}
 	static void Shutdown();                                    // Flushes, closes the file; loggers live until exit
 	static Result<void> SetFile(std::string_view path);        // Append; "" closes; Detail::OpenFileForAppend
@@ -129,14 +139,15 @@ public:
 	static spdlog::logger& GetCoreLogger();                    // Also GetAppLogger, GetScriptLogger, GetRing, Flush
 };
 // LogRateLimiter (main thread): ShouldLog(context, message) is true for a key's (Entity, Callback, Message) first
-// occurrence, ≤ 1,024 keys; FlushSummaries(logger) logs "… repeated N more times" at teardown and every 600 frames.
+// occurrence, ≤ MaxKeys = 1,024 keys; FlushSummaries(logger) logs "… repeated N more times" at teardown and every
+// SummaryIntervalFrames = 600 frames (both static constexpr members).
 #define OX_CORE_ERROR(...) ::Onyx::Log::GetCoreLogger().error(__VA_ARGS__) // _TRACE _INFO _WARN _CRITICAL alike;
 #define OX_ERROR(...) ::Onyx::Log::GetAppLogger().error(__VA_ARGS__)       // OX_* use the App logger
 ```
 
 - **Sinks.** Colored stderr (stdout is reserved for protocols, Arch §12.2); `LogRing`; the file slot (PID in the
-  pattern, every message flushed; `Log::SetFile` opens it through `Detail::OpenFileForAppend(path, 16 MiB)`, so a file
-  of 16 MiB or more becomes `<name>.old` at open), opened by the process owner at the
+  pattern, every message flushed; `Log::SetFile` opens it through `Detail::OpenFileForAppend(path, FileRolloverBytes)`,
+  so a file of 16 MiB or more becomes `<name>.old` at open), opened by the process owner at the
   Arch §7 location (D38: `<project>/.onyx/Logs/<ExeStem>.log`, or `<OS config dir>/<GameName>/Logs/<ExeStem>.log` for
   interactive pak runs, none for headless players) or `--log-file`. Format strings are compile-time checked; data goes
   in as `"{}"`.
@@ -157,17 +168,18 @@ std::string_view GetErrorCodeName(ErrorCode code); // "NotFound" = error.data.Ki
 struct Error
 {
 	ErrorCode Code = ErrorCode::Internal;
-	std::string Message;          // One sentence naming the offending file, field or entity
-	std::string Pointer;          // Optional RFC 6901 JSON Pointer into the input that caused it
-	std::string Hint;             // Optional: how to fix it
+	std::string Message = {};     // One sentence naming the offending file, field or entity
+	std::string Pointer = {};     // Optional RFC 6901 JSON Pointer into the input that caused it
+	std::string Hint = {};        // Optional: how to fix it (every member has an initializer, CodeStyle §4)
 	std::string ToString() const; // "NotFound: <Message> (at <Pointer>). Hint: <Hint>"
 };
 template<typename T>
 class [[nodiscard]] Result // Value-or-error for data and environment failures; accessors assert the state
 {
 public:
-	Result(T value);     // static_assert: T is not Error
-	Result(Error error);
+	Result(T value);     // static_assert: T is not Error. No converting constructor: a value that needs a
+	Result(Error error); // user-defined conversion into T is converted first (return Scope<VFSFile>(CreateScope<
+	                     // DirectoryFile>());), and arithmetic conversions stay at the call site for -Wconversion
 	bool IsOk() const;
 	T& GetValue() &;     // Also const&; GetValue() && moves out, never a dangling reference to a temporary
 	const Error& GetError() const; // Storage: std::variant<T, Error> m_Storage
@@ -204,6 +216,7 @@ private:
 class AssetHandle
 {
 public:
+	static constexpr uint64_t FirstBuiltin = 0x01, LastBuiltin = 0xff; // IsBuiltin() range
 	static constexpr uint64_t FirstGenerated = 0x10000;
 	constexpr AssetHandle() = default;
 	constexpr explicit AssetHandle(uint64_t value) : m_Value(value) {}
@@ -218,7 +231,8 @@ private:
 class Random
 {
 public:
-	explicit Random(uint64_t seed = 0);                // State = four SplitMix64 outputs
+	Random();                                          // As Random(0); not explicit, so a member takes = {}
+	explicit Random(uint64_t seed);                    // State = four SplitMix64 outputs
 	static Random FromState(const RandomState& state); // RandomState {Words: std::array<uint64_t, 4>}, never all zero
 	uint64_t NextUInt64();
 	double Value();                                    // [0, 1) = (x >> 11) * 2^-53, as Lua's math.random()
@@ -233,35 +247,40 @@ Result<std::variant<int64_t, double>> LuaMathRandom(Random& random, std::span<co
 
 | Declarations (abridged) | Contract |
 |---|---|
-| `UUIDGenerator(const RandomState&)`, `UUID Next()`, `GetState`/`SetState`; `static InitializeEditTime(state)`, `static UUIDGenerator& GetEditTime()` | Never null, never below `0x10000` (built-in handle range, Arch §9.1): redraws. The edit-time instance (editor, importers, tools) is seeded once per process from `SecureRandom::GenerateRandomState()` (tests: fixed state, Arch §16.1); `GetEditTime` asserts initialization. Main thread |
+| `UUIDGenerator` (declared in `Core/Random.h`, which includes `UUID.h`; in `UUID.h` it would make an include cycle): `UUIDGenerator(const RandomState&)`, `UUID Next()`, `GetState`/`SetState`; `static InitializeEditTime(state)`, `static UUIDGenerator& GetEditTime()` | Never null, never below `0x10000` (built-in handle range, Arch §9.1): redraws. The edit-time instance (editor, importers, tools) is seeded once per process from `SecureRandom::GenerateRandomState()` (tests: fixed state, Arch §16.1); `GetEditTime` asserts initialization. Main thread |
 | `FNV1a64`: `Update(bytes)`, `Update(std::string_view)`, `UpdateString(text)`, `UpdateUInt32/64(value)`, `GetHash()`; `CRC32`: `Update`, `GetValue`; `SHA256`: `Update`, `Finalize()` → 32 bytes; `ToHex`, `ToHex64`, `ParseHex64` | FNV-1a 64 (`StateHash`, `CommandsHash`, sub-asset handles): basis `0xcbf29ce484222325`, prime `0x100000001b3`, integers little-endian on every host, `UpdateString` prefixes a u64 length so tuples are unambiguous. CRC-32 IEEE (reflected `0xEDB88320`, init and final XOR `0xFFFFFFFF`, slicing-by-8) for paks; SHA-256 (FIPS 180-4) for cook keys and manifests; lowercase hex |
 
 ### 2.5 JSON (Arch §8.2, Auto §8 #1–#2, Dependencies §5)
 
 ```cpp
 using JSON = nlohmann::json; // JSON.h: only public nlohmann include; std::map objects; AppendJSONPointer (RFC 6901)
-// JSONParseOptions {SourceName (file path or "params"), MaxBytes = 64 MiB (RPC lines: 16 MiB), MaxDepth = 64}.
-// Never throws; every failure is ParseError "<SourceName>:<line>:<column>: <reason>", with a Pointer when known.
+// JSONParseOptions {SourceName = "input" (file path or "params"), MaxBytes = 64 MiB (uint64_t; RPC lines: 16 MiB),
+// MaxDepth = 64}. Never throws; every failure is ParseError "<SourceName>:<line>:<column>: <reason>", with a Pointer
+// when known.
 Result<JSON> ParseJSON(std::string_view text, const JSONParseOptions& options = {});
 // Core/Migrations.h (Arch D37). Upgrades a document from version N to N + 1; pure: no I/O, globals or clocks.
 using MigrationStep = Result<JSON> (*)(JSON document);
 struct DocumentMigrations
 {
-	std::string_view Type;                // Root "Type" (Arch §8.2)
+	std::string_view Type = {};                // Root "Type" (Arch §8.2)
 	uint32_t CurrentVersion = 1;
-	uint32_t OldestVersion = 1;           // Steps[i] upgrades OldestVersion + i
-	std::span<const MigrationStep> Steps; // Empty for every v1 document type
+	uint32_t OldestVersion = 1;                // Steps[i] upgrades OldestVersion + i
+	std::span<const MigrationStep> Steps = {}; // Empty for every v1 document type
 };
 // Checks Type (else ParseError) and FormatVersion (missing or below OldestVersion: ParseError; above CurrentVersion:
 // VersionTooNew), applies the steps in order, logs "Migrated <sourceName> from vN to vN+1" and writes FormatVersion.
-// A failing step's error is returned unchanged. Every document reader calls it first.
+// A failing step's error is returned unchanged. Every document reader calls it first. Asserts that Steps has
+// CurrentVersion - OldestVersion entries (a wrong table is a programmer error).
 Result<JSON> MigrateDocument(JSON document, const DocumentMigrations& migrations, std::string_view sourceName);
 // Smallest OSA distance ≤ 2 on ASCII-lowercased text; ties go to the earlier candidate
 std::optional<std::string_view> FindClosestName(std::string_view name, std::span<const std::string_view> candidates);
-// Python tools write the same canonical layout through Scripts/OnyxJSON.py; their numbers are doubles printed with
-// repr(), which matches fmt's shortest double form (fixed for exponents −4…15).
+// Python tools write the same canonical bytes through Scripts/OnyxJSON.py, numbers included: a float that is exactly a
+// float32 takes fmt's shortest float32 form, any other the shortest double form (fixed for exponents −4…15), -0 is 0
+// and 0x15AE43FD keeps 9 digits, so 611.0 is written 611, not repr()'s 611.0 (no mismatch against fmt 12.1.0 over
+// 7,204,186 float32 and 600,183 double values).
 // JSONObjectReader(object, pointer, ownerName, code), for document envelopes: Read(key, value[, min, max]) for bool,
-// int64_t, float, std::string, UUID; ReadColor; Take(key); Finish() → first unread key with pointer and suggestion.
+// int64_t, float, std::string, UUID; ReadColor; Require(key) (absent: "<ownerName> needs '<key>'", for identity keys
+// such as ID); Take(key); Finish() → first unread key with pointer and suggestion.
 // Canonical text (rules below): the same JSON gives the same bytes. NaN, Inf or ill-formed UTF-8 → InvalidArgument
 // with the value's Pointer. WriteJSONCompact: same rules on one line, no whitespace, no final LF (NDJSON, hashes).
 Result<std::string> WriteJSON(const JSON& value);
@@ -342,29 +361,33 @@ exactly float32 values (such as `(double)0.1f` in script `Fields`) take the floa
 ```cpp
 struct FieldInfo // Generic code reaches the member through Offset + Kind (+ ValueSize: Int, UInt, Enum widths)
 {
-	std::string Name, Documentation;        // PascalCase key = Lua property = C++ member; one-sentence doc
+	std::string Name = {}, Documentation = {}; // PascalCase key = Lua property = C++ member; one-sentence doc
 	FieldKind Kind = FieldKind::Float;
 	FieldKind OptionalKind = FieldKind::Float; // Kind of the wrapped value when Kind is Optional
-	std::string Units;                      // "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px" or empty
-	std::optional<double> Minimum, Maximum; // Inclusive and per component; MinimumExclusive for "> 0" (Arch §10.3)
-	bool MinimumExclusive = false, Required = false; // Required: a missing key is an error (command params)
-	std::optional<uint32_t> MinimumLength, MaximumLength; // Code points; per element for StringList
-	std::optional<uint32_t> MinimumCount, MaximumCount;   // List elements
-	bool Unique = false;                    // List elements are distinct
-	std::vector<std::string> EnumNames, Synonyms;    // Index = enumerator value; did-you-mean only, never accepted
-	std::string AssetType;                  // AssetRef(List): "Mesh", "Material", …; empty = any (checked by Asset)
+	std::string Units = {};                    // "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px" or empty
+	std::optional<double> Minimum = {}, Maximum = {}; // Inclusive, per component; MinimumExclusive: "> 0" (Arch §10.3)
+	bool MinimumExclusive = false, Required = false;  // Required: a missing key is an error (command params)
+	std::optional<uint32_t> MinimumLength = {}, MaximumLength = {}; // Code points; per element for StringList
+	std::optional<uint32_t> MinimumCount = {}, MaximumCount = {};   // List elements
+	bool Unique = false;                       // List elements are distinct
+	std::vector<std::string> EnumNames = {};   // Index = enumerator value
+	std::vector<std::string> Synonyms = {};    // Did-you-mean only, never accepted
+	std::string AssetType = {};                // AssetRef(List): "Mesh", "Material", …; empty = any (checked by Asset)
 	const TypeInfo* StructType = nullptr;   // Struct(List)
 	size_t Offset = 0, ValueSize = 0;
 	// Generated by TypeBuilder::Field<M> from the member type, so generic code never assumes a library's layout:
-	// List (every *List kind): GetSize(member), Resize(member, count), GetElement(member, index) → element address.
+	// List (every *List kind): GetSize(member), Resize(member, count), GetElement(member, index) → element address,
+	// GetConstElement(member, index) → const element address (asserts index < size).
 	// Optional: HasValue(member), GetValue(member) → value address or null, Emplace(member) → address of a
 	// default-constructed value, Reset(member). Null for kinds without that shape.
 	const ListOperations* List = nullptr;
 	const OptionalOperations* Optional = nullptr;
 };
 // TypeInfo: one reflected aggregate (component, asset, settings, command params or result), built once, then immutable
-// (thread-safe reads): GetName, GetDocumentation, GetFields (declaration = inspector order), FindField,
-// GetDefaultInstance, GetAggregateMemberCount (= GetFields().size()), type-erased create, destroy and copy.
+// (thread-safe reads): GetName, GetDocumentation, GetFields (declaration = inspector order), FindField, GetConstraints
+// (ConstraintInfo {Rule, Fields, IsValid}), GetDefaultInstance, GetAggregateMemberCount (= GetFields().size()) and the
+// type-erased CreateInstance() and CloneInstance(source) (→ ReflectedInstance, a std::unique_ptr<void> whose deleter
+// destroys the instance) and CopyInstance(source, destination).
 template<typename T>
 class TypeBuilder
 {
@@ -377,9 +400,10 @@ public:
 	TypeBuilder& Constraint(std::string_view rule, std::initializer_list<std::string_view> fields,
 		bool (*isValid)(const T&));
 };
-// FieldBuilder (each returns *this): Units(text), Range(min, max), MinimumExclusive(), Length(min, max) (code points;
-// per element for StringList), Count(min, max), Unique(), Color(), AssetType(name), Synonyms({…}), Required(). Kind,
-// enum names and struct types come from the member type; a modifier that does not fit the kind asserts.
+// FieldBuilder (each returns *this): Units(text), Range(min, max) (an infinite bound leaves that side open),
+// MinimumExclusive(), Length(min, max) (code points; per element for StringList), Count(min, max), Unique(), Color(),
+// AssetType(name), Synonyms({…}), Required(). Kind, enum names and struct types come from the member type; a modifier
+// that does not fit the kind asserts.
 template<typename T>
 void DescribeType(TypeBuilder<T>& type); // Specialization declared next to T, defined in its .cpp (Arch §10.1)
 template<typename E>
@@ -416,19 +440,31 @@ std::string MakeDisplayName(std::string_view name, std::string_view units); // "
 
 | Type | Declarations (abridged) | Contract |
 |---|---|---|
-| `Profiler` | `Init()`, `BeginScope(const char*)`, `EndScope()`, `EndFrame(frame)`, `Summarize(frames)`, `GetFrames(count)`; `OX_PROFILE_SCOPE(name)` = `ProfileScope OX_CONCAT(oxProfileScope, __LINE__)(name)`, `OX_PROFILE_FUNCTION()` = scope named `OX_FUNCTION_SIGNATURE` (`__FUNCSIG__` or `__PRETTY_FUNCTION__`) | Profiles the thread that called `Init` (main); other threads' scopes are ignored. Per-frame scope tree, identical siblings aggregated, ≤ 1,024 nodes per frame (excess counted), last 300 frames; `Summarize` gives mean and max ms per scope path (`editor.get_stats`). Steady clock, never feeding simulation, `StateHash` or assertions (Arch §14). Macros are empty without `OX_ENABLE_PROFILING` |
-| `Event`, `EventDispatcher`, `Timestep` (Hazel) | `virtual GetEventType()`, `GetName()`, `GetCategoryFlags()` (Application, Input, Keyboard, Mouse, MouseButton), `ToString()`; `bool Handled`; `OX_EVENT_CLASS_TYPE`/`_CATEGORY`; `EventDispatcher(event).Dispatch<T>(handler)`; `Timestep(float seconds)`, `GetSeconds()`, `GetMilliseconds()`, implicit `float` | Synchronous on the main thread; a handler `bool OnXxx(XxxEvent& e)` (bound with `OX_BIND_EVENT_FN`) runs on a type match and its result ORs into `Handled`. Deterministic code passes exact timesteps, never clock reads |
+| `Profiler` | `Init()`, `BeginScope(const char*)`, `EndScope()`, `EndFrame(frame)` (asserts that no scope is open), `Summarize(frames)`, `GetFrames(count)`; `OX_PROFILE_SCOPE(name)` = `ProfileScope OX_CONCAT(oxProfileScope, __LINE__)(name)`, `OX_PROFILE_FUNCTION()` = scope named `OX_FUNCTION_SIGNATURE` (`__FUNCSIG__` or `__PRETTY_FUNCTION__`) | Profiles the thread that called `Init` (main); other threads' scopes are ignored. Per-frame scope tree, identical siblings aggregated, ≤ 1,024 nodes per frame (excess counted), last 300 frames; `Summarize` gives mean and max ms per scope path (`editor.get_stats`). Steady clock, never feeding simulation, `StateHash` or assertions (Arch §14). Macros are empty without `OX_ENABLE_PROFILING` |
+| `Event`, `EventDispatcher`, `Timestep` (Hazel) | `virtual GetEventType()`, `GetName()`, `GetCategoryFlags()` (`EventCategory`, an `enum class` of `OX_BIT` flags Application, Input, Keyboard, Mouse, MouseButton with constexpr `\|` and `&`; `IsInCategory(category)`), `ToString()`; `bool Handled`; `OX_EVENT_CLASS_TYPE`/`_CATEGORY`; `EventDispatcher(event).Dispatch<T>(handler)`; `Timestep(float seconds)`, `GetSeconds()`, `GetMilliseconds()`, implicit `float` | Synchronous on the main thread; a handler `bool OnXxx(XxxEvent& e)` (bound with `OX_BIND_EVENT_FN`) runs on a type match and its result ORs into `Handled`. Deterministic code passes exact timesteps, never clock reads |
 | 5.0 events | `WindowClose`, `WindowFocus(bool)`, `WindowResize` (window coordinates), `FramebufferResize` (pixels, swapchain extent), `WindowContentScale(x, y)`, `FileDrop` (UTF-8 absolute paths), `KeyPressed(KeyCode, IsRepeat)`, `KeyReleased`, `KeyTyped` (code point), `MouseButtonPressed/Released(MouseButton)`, `MouseMoved` (framebuffer pixels), `MouseScrolled` (wheel steps) | Each `<Name>Event` lives in `Core/Events/{Window,Key,Mouse}Events.h` |
-| `Buffer` | `explicit Buffer(size_t size = 0)` (uninitialized), `static Copy(span)`, `GetBytes()`, `GetSize()`, `GetText()`; members `std::unique_ptr<std::byte[]> m_Data`, `size_t m_Size` | Owning and move-only (Hazel's is a non-owning POD; raw pointers never own, CodeStyle §4); data aligned to ≥ 16; a moved-from buffer is empty |
-| `Image` | `Image(width, height, ImageFormat {RGBA8, RGBA16F, RGBA32F})`, `GetWidth/Height/Format/RowPitch/Pixels()`, `Result<Buffer> EncodePNG() const` | Top row first, tightly packed, ≤ 16384², zero-filled, move-only. PNG: RGBA8 only (asserted), `stbi_write_png_to_func` with stb defaults and no process-global setters (Auto §8 #8); identical pixels give identical bytes |
-| `DebugDrawList` | `AddLine(from, to, color, duration = 0, xRay = false)`, `AddBox(center, halfExtents, rotation, …)`, `AddSphere(center, radius, …)`, `Advance(seconds)`, `GetLines/Boxes/Spheres()`, `GetDroppedCount()`, `Clear()` | World space, metres, sRGB colors (D15), read by the renderer's `DebugRenderer`; `Advance(s)` subtracts `s` from every remaining duration (accumulated in double) and removes primitives at ≤ 0, so duration 0 = one rendered frame; the runtime calls it at step 1 of the next frame with the previous scaled delta, after that frame rendered (Arch D57), and never `Clear()` during play; NaN input or more than 65,536 primitives are dropped and counted. Main thread |
+| `Buffer` | `Buffer()` (empty; not explicit, so a `Buffer` member of an aggregate takes `= {}`, CodeStyle §4), `explicit Buffer(size_t size)` (uninitialized), `static Copy(span)`, `static Copy(std::string_view text)`, `GetBytes()`, `GetSize()`, `GetText()`; members `std::unique_ptr<std::byte[]> m_Data`, `size_t m_Size` | Owning and move-only (Hazel's is a non-owning POD; raw pointers never own, CodeStyle §4); data aligned to ≥ 16; a moved-from buffer is empty |
+| `Image` | `Image(width, height, ImageFormat {RGBA8, RGBA16F, RGBA32F})`, `GetBytesPerPixel(format)` (4, 8 or 16), `MaxDimension` (16384), `GetWidth/Height/Format/RowPitch/Pixels()`, `Result<Buffer> EncodePNG() const` | Top row first, tightly packed, ≤ 16384², zero-filled, move-only. PNG: RGBA8 only (asserted), `stbi_write_png_to_func` with stb defaults and no process-global setters (Auto §8 #8); identical pixels give identical bytes |
+| `DebugDrawList` | `AddLine(from, to, color, duration = 0, xRay = false)`, `AddBox(center, halfExtents, rotation, …)`, `AddSphere(center, radius, …)`, `Advance(seconds)`, `GetLines/Boxes/Spheres()` (spans of the aggregates `DebugLine`, `DebugBox` and `DebugSphere`, each with a double `RemainingDuration`), `GetDroppedCount()`, `Clear()` | World space, metres, sRGB colors (D15), read by the renderer's `DebugRenderer`; `Advance(s)` subtracts `s` from every remaining duration (accumulated in double) and removes primitives at ≤ 0, so duration 0 = one rendered frame; the runtime calls it at step 1 of the next frame with the previous scaled delta, after that frame rendered (Arch D57), and never `Clear()` during play; NaN input or more than 65,536 primitives are dropped and counted. Main thread |
 | `KeyCodes.h` (Arch D30) | `KeyCode`, `MouseButton` (listed in §3.4) and `GetEnumNames` specializations | Pure data: the names are the JSON, Lua and docs names (`Key.Left`); the GLFW mapping lives in `Platform/Window.cpp` |
 | `RenderTypes.h` (Arch D30) | `CameraProjection {Perspective, Orthographic}`, `ExposureMode {Manual, Automatic}`, `Tonemapper {None, PBRNeutral, AgX}`, `TextAlignment {Left, Center, Right}`, `QualityPreset {Low, Medium, High, Test}`, each with `GetEnumNames` | Shared by Scene components, `ProjectSettings`, `UserSettings` and the Renderer, which cannot include each other; members named like the type use the qualified type (CodeStyle §1) |
 | `ColorSpace.h` | `float SRGBToLinear(float)`, `float LinearToSRGB(float)`, `glm::vec3`/`glm::vec4` overloads (alpha untouched) | The exact piecewise sRGB EOTF/OETF (IEC 61966-2-1) in float; one implementation for the Renderer, glTF import and tests (D15) |
-| `CoverageDump.h` | `CoverageDump {Kind (Commands, LuaBindings, ComponentFields, Components; Arch D53), Producer, Project, TestCase, BuildID, Pid, Entries (sorted id → count, zeros included), Asserted (sorted id → count of entries inside passing cases with checks, Arch D78; empty for Commands), UniverseHash}`, reflected (Type `CoverageDump`); `Entries` and `Asserted` are `JSONObject` members (objects of ID → non-negative integer, which `FromDocument` callers check), so no map `FieldKind` exists; `ToDocument`/`FromDocument` (§2.5) add and strip the `FormatVersion`/`Type` envelope and are its only serialization | The coverage-gate record (Arch §16.5, D101, Testing.md §6.2), produced by Script, `OnyxEditorLib` and `OnyxPlayer` and carried in-band (`script.get_api_coverage`, `PlayerReport.Coverage`); Core writes no file: `Tests/Support`'s `CoverageRecorder` writes and reads dump files through Platform's `FileSystem` (C1) |
+| `CoverageDump.h` | `CoverageDump {Kind (Commands, LuaBindings, ComponentFields, Components; Arch D53), Producer, Project, TestCase, BuildID, Pid, Entries (sorted id → count, zeros included), Asserted (sorted id → count of entries inside passing cases with checks, Arch D78; empty for Commands), UniverseHash}`, reflected (Type `CoverageDump`); `Entries` and `Asserted` are `JSONObject` members (objects of ID → non-negative integer, which `FromDocument` callers check), so no map `FieldKind` exists; `ToDocument`/`FromDocument` (§2.5) add and strip the `FormatVersion`/`Type` envelope and are its only serialization, with `GetCoverageDumpMigrations()` (Type `CoverageDump`, version 1, no steps); `ComputeCoverageUniverseHash(entries)` gives `UniverseHash` (FNV-1a 64 over the IDs in key order joined by `\n`, 16 lowercase hex digits) | The coverage-gate record (Arch §16.5, D101, Testing.md §6.2), produced by Script, `OnyxEditorLib` and `OnyxPlayer` and carried in-band (`script.get_api_coverage`, `PlayerReport.Coverage`); Core writes no file: `Tests/Support`'s `CoverageRecorder` writes and reads dump files through Platform's `FileSystem` (C1) |
 | `BuildInfo.h` | `BuildInfo {EngineVersion, BuildID, Configuration (Debug, Release, RelWithDebInfo, Dist), Platform (Linux, Windows, macOS), Architecture (x86-64, arm64), Compiler (ID and major version: `GCC 16`, `Clang 23`, `AppleClang 16`, `MSVC 1938`)}`, `const BuildInfo& GetBuildInfo()` | Values compiled from `<build>/Generated/BuildInfo.inc` (Arch D40) and the compiler's predefined macros; `--version`, `editor.get_status`, reports, manifests and the scenario `Environment` directive (Arch D94, Automation.md §13) |
 
 ## 3. Platform
+
+Classes that own OS state (`File`, `AtomicFileWriter`, `DynamicLibrary`, `Process`, `VirtualFileSystem`) hold it as
+`struct Implementation; Scope<Implementation> m_Implementation;`, defined in their `.cpp`, so no OS handle type reaches
+a public header and WP 2.0's stubs carry no raw handle member, which clang 23 rejects under `-Wall -Wextra -Werror`
+(`-Wunused-private-field`). `File`, `AtomicFileWriter`, `DynamicLibrary`, `Process` and `PakFile` keep their default
+constructor private, so only their static factory (`OpenRead`, `Create`, `Open`, `Start`, `Open`) creates one; the
+factory makes it as `Scope<T>(new T())` or `Ref<PakFile>(new PakFile())`, because `std::make_unique` and
+`std::make_shared` cannot reach a private constructor (CodeStyle §4). Until WP 2.4 replaces the stubs (Arch D109),
+every function that returns a `Result` returns `Unsupported` and the others return neutral values: `false` (`Exists`,
+`Contains`, `IsProcessAlive`), `nullopt`, `nullptr`, 0 (`GetCurrentProcessID`), empty strings (the pure `/` path
+helpers, `GetMathLibraryVersion`), `true` from `Process::Pump`, and `void` functions do nothing; each header states
+its stub values.
 
 ### 3.1 Files and project paths (Arch §8.1)
 
@@ -445,27 +481,35 @@ Paths are UTF-8 strings with `/` on every OS (`C:\x` input becomes `C:/x`). Only
 ```cpp
 // Thread-safe free functions that never throw; errors name the path, and IOError carries the OS message
 namespace FileSystem {
-	Result<Buffer> ReadFile(std::string_view path, uint64_t maxSize = UINT64_MAX); // Size checked before allocating
+	// A file larger than maxSize fails with ParseError, naming both sizes, before anything is allocated
+	Result<Buffer> ReadFile(std::string_view path, uint64_t maxSize = UINT64_MAX);
 	// FilePermissions {Default, OwnerOnly}: OwnerOnly = mode 0600 / owner-only DACL (.onyx/EditorSession.json, Arch §12.2)
 	Result<void> WriteFileAtomic(std::string_view path, std::span<const std::byte> data,
 		FilePermissions permissions = FilePermissions::Default);
-	// DirectoryEntry {Path (relative), Type (File, Directory, Symlink, Other), Size, ModificationTime (OS ticks)}
+	// DirectoryEntry {Path (relative), Type (FileType: File, Directory, Symlink, Other), Size, ModificationTime
+	// (int64_t nanoseconds since 1970-01-01 UTC at the file system's resolution, so Assets.md §6's 2 s racy-clean rule
+	// holds on every OS)}; GetInfo(path) returns FileInfo {Type, Size, ModificationTime}
 	Result<std::vector<DirectoryEntry>> ListDirectory(std::string_view path, bool recursive); // Sorted by Path bytes
-	// Also GetInfo and Exists (never follow symlinks), CreateDirectories, Remove, RemoveAll (never follows symlinks),
-	// Move, Copy, MakeAbsolute (CLI arguments only; data lookup never relies on the CWD)
+	// Also GetInfo and Exists (never follow symlinks), CreateDirectories, Remove (NotFound when nothing is there),
+	// RemoveAll (never follows symlinks; nothing at the path succeeds), Move, Copy (one regular file, atomically as
+	// WriteFileAtomic, with the given permissions), MakeAbsolute (CLI arguments only; data lookup never uses the CWD)
 }
 // FilePermissions {Default (0644), OwnerOnly (0600 / owner-only DACL), Executable (0755; no-op on Windows)}.
 // Move and RemoveAll retry Windows sharing, access and lock violations like atomic writes (20 × 50 ms), then IOError.
 class AtomicFileWriter; // Create(path, permissions), Write(span), Commit(); destroyed without Commit → temp removed
 class File;             // OpenRead(path) → Result<Scope<File>>; ReadAt(offset, span) is thread-safe (pread, OVERLAPPED)
 class ProjectPathSet;   // Case-folded index; Insert(path) fails with Conflict naming both paths; Contains is exact
+// ProjectPathSet::FindEquivalent(path): the set's path that path folds equal to (itself when present), else nullopt
 Result<void> ValidateProjectPath(std::string_view path); // Overload (path, const ProjectPathSet&) adds collisions
 // Pure '/' string helpers: JoinPath, GetParentPath, GetFileName, GetExtension, GetStem
 ```
 
 **Atomic writes** create `.<name>.<pid>-<counter>.tmp` beside the target (dot-prefixed, so scanners skip it), flush,
 rename and make the rename durable; a failure removes the temp file and leaves the old file untouched. Bytes are written
-as given (LF). A test-only fault hook (`Detail::SetAtomicWriteFaultHook`, not in Dist) fails or `_Exit`s at each step.
+as given (LF). A test-only fault hook, `Detail::SetAtomicWriteFaultHook(bool (*)(AtomicWriteStep))`, declared only
+without `OX_DIST`, runs before each step (`Create`, `Write`, `Flush`, `Replace`, `SyncDirectory`) of every atomic write
+(`WriteFileAtomic`, `AtomicFileWriter`, `Copy`): returning true fails the step with `IOError`, and a helper child may
+`_Exit` inside it.
 
 | Step | Linux, macOS | Windows |
 |---|---|---|
@@ -491,9 +535,13 @@ public:
 	Result<std::vector<VFSEntry>> List(std::string_view directory, bool recursive) const; // {Path, IsDirectory, Size}
 	// GetModificationTime(path): directory mounts only (hot-reload polling), Unsupported elsewhere
 };
+// VFSFile is abstract (virtual ReadAt(offset, span) and GetSize()); OpenFile and PakFile::OpenStream return its
+// implementations
 class PakFile // Immutable after Open, which validates header and TOC; positional reads are thread-safe
 {
 public:
+	// static constexpr format constants (table below): Magic, FormatVersion (1), HeaderSize (64), TocEntrySize (32),
+	// DataAlignment (16)
 	static Result<Ref<PakFile>> Open(std::string_view path);
 	std::span<const PakEntry> GetEntries() const;        // PakEntry {Path, Offset, Size, CRC32}, sorted by Path bytes
 	const PakEntry* Find(std::string_view path) const;   // Binary search, exact bytes
@@ -524,19 +572,21 @@ paths, case collisions, and overlapping or out-of-range entries (checked arithme
 | Declarations (abridged) | Contract |
 |---|---|
 | `Paths::GetExecutablePath()`, `GetExecutableDirectory()` → `Result<std::string>`; `ReadEnvironmentVariable(name)` → `std::optional<std::string>` (`Process.h`) | Absolute, symlinks resolved, never from the CWD (Assets §6.1); environment values are UTF-8 on every OS. Never named `GetEnvironmentVariable`: `<windows.h>` defines that name as a macro (A/W), which is active in every Windows Platform TU and in every RHI TU that includes `vulkan.h` (NVRHI's PUBLIC `VK_USE_PLATFORM_WIN32_KHR`), so the declaration would be renamed (Arch D62, lint L9) |
-| `Paths::GetUserConfigDirectory(applicationName)`, `Paths::DisableUserConfig()` | `<base>/<applicationName>`, with `<base>` = `ONYX_SETTINGS_DIR` (absolute) if set, else the OS config directory (§6); `applicationName` is `Onyx` for the editor and tools and the sanitized game name for OnyxPlayer (Arch D38); not created. After `DisableUserConfig` (headless modes, Arch §8.1) it returns `Unsupported` |
-| `SecureRandom::Fill(span)`, `SecureRandom::GenerateRandomState()` | OS CSPRNG, thread-safe, never a PRNG fallback; states are redrawn if all zero |
-| `DynamicLibrary::Open(nameOrPath, LibrarySearch {ExactPath, System})`, `GetSymbol(name)`, destructor | `System` = System32 only on Windows (RHI §7); `GetSymbol` returns nullptr when absent; the destructor unloads |
+| `WriteEnvironmentVariable(name, std::optional<std::string_view> value)` → `Result<void>`; `uint32_t GetCurrentProcessID()` (both `Process.h`) | Sets `name` (non-empty, without `=`; asserted) to `value` in this process's environment, or removes it for `nullopt`, so children started later inherit it; main thread, before other threads start (the environment is process-wide and unsynchronized). TestMain gives each doctest process its own `ONYX_SETTINGS_DIR`, `TestOutput/Settings/<pid>`, through it (Testing.md §2.3). Never named `SetEnvironmentVariable`, a Win32 A/W macro (Arch D62). The process ID fills `CoverageDump` and session-file `Pid` fields and per-process `TestOutput` names (`Settings/<pid>`, `TempDirectory`) |
+| `Paths::GetUserConfigDirectory(applicationName)`, `Paths::DisableUserConfig()`, `Paths::SettingsDirectoryVariable` (`"ONYX_SETTINGS_DIR"`) | `<base>/<applicationName>`, with `<base>` = `ONYX_SETTINGS_DIR` (absolute) if set, else the OS config directory (§6); `applicationName` is `Onyx` for the editor and tools and the sanitized game name for OnyxPlayer (Arch D38); not created. A relative `ONYX_SETTINGS_DIR` fails with `InvalidArgument` and a missing OS config directory with `NotFound`; after `DisableUserConfig` (headless modes, Arch §8.1) it returns `Unsupported` |
+| `SecureRandom::Fill(span)` → `Result<void>`, `SecureRandom::GenerateRandomState()` → `Result<RandomState>` | OS CSPRNG, thread-safe, never a PRNG fallback (a failure is `IOError`); states are redrawn if all zero |
+| `DynamicLibrary::Open(nameOrPath, LibrarySearch {ExactPath, System})`, `void* GetSymbol(name)`, destructor | `System` = System32 only on Windows (RHI §7); `GetSymbol` returns nullptr when absent, and callers cast the address to the symbol's type; the destructor unloads |
 | `bool IsProcessAlive(uint32_t pid)` (`Process.h`) | `kill(pid, 0)` (`EPERM` = alive); Windows `OpenProcess` + `STILL_ACTIVE`. Session-file liveness (Automation.md §10.3) |
 | `std::string GetMathLibraryVersion()` (`Process.h`) | The C math library the process runs on, the last part of a recorded hash's environment (Arch D94): Linux `glibc <gnu_get_libc_version()>` (a non-glibc libc reports its name and `unknown`), macOS `macOS <kern.osproductversion>` (libSystem ships with the OS), Windows `UCRT <Windows SDK version>` (with `/MT[d]`, Arch D20, the math functions come from the static UCRT, `libucrt.lib`, of the Windows SDK the build used, not from the compiler; CMake records the SDK version of the developer environment at configure time) |
 | `Console::DetachIfSoleOwner()`, `Console::AttachToParent()` (`Console.h`) | Windows: `FreeConsole` when the process is its console's only one (the GUI editor launched from Explorer, Auto §5). `AttachToParent` first checks stdin, stdout and stderr: a stream is absent when `GetStdHandle` returns null or `INVALID_HANDLE_VALUE` or `GetFileType` returns `FILE_TYPE_UNKNOWN`. Only if one is absent does it call `AttachConsole(ATTACH_PARENT_PROCESS)` and reopen exactly the absent streams on `CONIN$`/`CONOUT$`; a redirected handle (a pipe from the exporter's `--version --json` probe or `player.run`, a file) is never touched, so a `WIN32_EXECUTABLE` player prints `--version`, `--help` and usage to a parent console and still to pipes. No-ops elsewhere |
-| `Termination::Install(std::vector<std::string> filesToRemove, int exitCode)` (`Termination.h`) | SIGINT, SIGTERM and SIGHUP (POSIX) or console control events (Windows) remove the given files (async-signal-safe `unlink`, precomputed paths) and exit with `exitCode` at once; no other shutdown work (Claude Code escalates after 100 + 400 ms, Auto §2.2). The editor passes its session file |
+| `Termination::Install(std::vector<std::string> filesToRemove, int exitCode)` → `Result<void>` (`Termination.h`) | SIGINT, SIGTERM and SIGHUP (POSIX) or console control events (Windows) remove the given files (async-signal-safe `unlink`, precomputed paths) and exit with `exitCode` at once; no other shutdown work (Claude Code escalates after 100 + 400 ms, Auto §2.2). The editor passes its session file. `IOError` when the handlers cannot be installed; a later call replaces the files and the code |
 | `ShowErrorDialog(std::string_view title, std::string_view message)` (`ErrorDialog.h`) | Modal native message box for startup failures before a device exists (Arch §15): `MessageBoxW` on Windows, `CFUserNotificationDisplayAlert` on macOS, nothing on Linux (stderr and the log carry it); main thread; returns when dismissed |
 
 ```cpp
 // ProcessSpecification {Executable (absolute, no PATH search), Arguments (verbatim; CommandLineToArgvW quoting on
-// Windows), WorkingDirectory (absolute), Environment ({Name, Value or unset} over the parent's), MaxOutputBytes
-// (64 MiB per stream)}; ProcessExit {Kind (Exited, Signaled, TimedOut, Killed), Code}. Only the 3 pipes are inherited.
+// Windows), WorkingDirectory (absolute; empty runs the child in this process's working directory), Environment
+// ({Name, Value or unset} over the parent's), MaxOutputBytes (64 MiB per stream)}; ProcessExit {Kind (Exited, Signaled,
+// TimedOut, Killed), Code}. Only the 3 pipes are inherited.
 class Process
 {
 public:
@@ -546,6 +596,8 @@ public:
 	bool Pump(uint32_t timeoutMs);                            // Moves output into buffers; true once exited
 	std::optional<std::string> TakeStdoutLine();              // NDJSON clients; also TakeStdout, TakeStderr, Kill
 	std::optional<ProcessExit> GetExit() const;               // A child's exit code is data, never an Error
+	uint32_t GetPid() const;                                  // The child's process ID
+	bool IsOutputTruncated() const;                           // A stream exceeded MaxOutputBytes
 };
 // ProcessResult {Exit, Stdout, Stderr, OutputTruncated}; timeoutMs 0 = none
 Result<ProcessResult> RunProcess(const ProcessSpecification& specification, uint32_t timeoutMs);
@@ -594,9 +646,9 @@ struct InputEvent
 	KeyCode Key = KeyCode::Unknown;             // Keyboard: required
 	MouseButton Button = MouseButton::Left;     // Mouse Press, Release and Tap
 	uint32_t HoldFrames = 1;                    // Tap only: 1–1,000,000
-	std::optional<glm::vec2> Position;          // Mouse, game-viewport pixels, top-left origin: required for Move,
+	std::optional<glm::vec2> Position = {};     // Mouse, game-viewport pixels, top-left origin: required for Move,
 	                                            // optional with a button action (applied first)
-	std::optional<glm::vec2> Scroll;            // Scroll: wheel steps (x, y); required for Scroll
+	std::optional<glm::vec2> Scroll = {};       // Scroll: wheel steps (x, y); required for Scroll
 };
 // One consumer's keyboard and mouse (runtime scene, editor viewport); no global Input. Main thread. Queries also:
 // WasKeyPressed, WasKeyReleased, the MouseButton trio, GetMouseDelta, GetScrollDelta; Reset drops everything. It keeps
@@ -701,10 +753,10 @@ when `glfwGetPlatform()` is Wayland. A failed `glfwInit` makes `Window::Create` 
 ## 9. Tests
 
 Files mirror sources (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases `"<Type>: <behaviour>"`,
-Arch §16.1); fixtures in `Tests/Data/{Core,Platform}/`; helper children run `OnyxUnitTests --onyx-helper <mode>`
-(`exit`, `echo`, `spam`, `sleep`, `env`, `crash`, `atomic-write`, `signal`; registered with `OX_TEST_HELPER` and
-dispatched by `TestMain`, which WP 2.0 ships with the throwing assert handler, Testing.md §3). Label `unit` unless
-noted.
+Arch §16.1); fixtures in `Tests/Data/{Core,Platform}/`; helper children run `OnyxUnitTests --onyx-helper <Name>`
+(`Exit`, `Echo`, `Spam`, `Sleep`, `Env`, `Crash`, `AtomicWrite`, `Signal`: `OX_TEST_HELPER` registers each under its C++
+identifier, PascalCase by the naming lint, and `TestMain`, which WP 2.0 ships with the throwing assert handler,
+dispatches it; Testing.md §3). Label `unit` unless noted.
 
 | WP | Cases |
 |---|---|
@@ -715,7 +767,7 @@ noted.
 | 2.2 Reflection | `Reflection: {"Postion": …} fails with pointer /Postion and suggests Translation through the synonym Position`; `Reflection: a synonym suggests its field and is never accepted`; `Reflection: AssetHandle members are AssetRef and UUID members EntityRef`; `Reflection: optional fields read null and absent as nullopt`; `Reflection: Length counts code points; MinimumExclusive, Count and Unique fail with pointers`; `Reflection: a Constraint names its fields`; `Reflection: every test type is complete`; `Reflection: missing keys keep defaults; type, range, enum and Required errors carry pointers`; `Reflection: colors accept arrays and #RRGGBB[AA]`; `Reflection: GenerateJSONSchema equals Tests/Data/Core/Schemas/*.json`; `Reflection: ToJSON output passes ValidateJSON`; `Reflection: name rules assert`; `Reflection: a mis-cased acronym from Acronyms.json (UuidSeed, GpuError) asserts and the listed casing passes` |
 | 2.4 Files | `FileSystem: ValidateProjectPath accepts and rejects the §3.1 cases with their codes`; `FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and Château vs CHÂTEAU`; `FileSystem: an interrupted atomic write leaves the old file intact` (child `_Exit` at each step; an in-process failure also removes the temp file); `FileSystem: listings are sorted and symlinks never followed`; `FileSystem: non-ASCII paths round-trip`; `FileSystem: OwnerOnly creates mode 0600` |
 | 2.4 VFS, pak | `PakWriter: two writes of the same input are byte-identical` (`Tests/Unit/Tools/Pak/`); `PakFile: bad magic, header CRC, TOC CRC, entry CRC, truncation and overlaps each fail`; `VirtualFileSystem: directory, pak and memory mounts of Tests/Data/Platform/VFSTree give identical Exists, ReadFile, List and errors`; `VirtualFileSystem: lookups are exact-case`; `VirtualFileSystem: 4 threads read concurrently` |
-| 2.4 OS services | `Process: ReadEnvironmentVariable returns UTF-8 values and nullopt for an unset name` (helper child `env`); `Console: AttachToParent reopens only absent streams and leaves a redirected stdout writing to its pipe` (Windows CI; elsewhere it is a no-op test); `FileSystem: a 300-character absolute path is created, read, moved and removed` (Windows CI proves the `\\?\` form without `LongPathsEnabled`); `Log: SetFile appends and reopens` (UTF-8 through the platform hook; here because 2.4 merges after 2.2, Roadmap Phase 2); `Log: SetFile renames a log file of 16 MiB or more to .old` (a 16 MiB file and one byte less, an older `.old` replaced); `Process: IsProcessAlive is true for a child until it is reaped`; `Termination: SIGTERM removes the listed file and exits with the given code` (helper child; Windows: console control event); `FileSystem: Executable creates mode 0755`; `Process: exit codes 0, 1, 2, 3, 4 and 77 are reported`; `Process: a crashing child is Signaled`; `Process: a timeout kills the child`; `Process: 16 MiB on stdout and stderr do not deadlock`; `Process: environment changes reach the child`; `Process: only the three pipes are inherited`; `SecureRandom: two 1 MiB draws differ and are not all zero`; `Paths: the executable path is absolute and exists`; `Process: GetMathLibraryVersion names glibc and its version on Linux`; `Paths: ONYX_SETTINGS_DIR wins; disabled user config is Unsupported`; `DynamicLibrary: a missing library fails with the OS message` |
+| 2.4 OS services | `Process: ReadEnvironmentVariable returns UTF-8 values and nullopt for an unset name` (helper child `Env`); `Console: AttachToParent reopens only absent streams and leaves a redirected stdout writing to its pipe` (Windows CI; elsewhere it is a no-op test); `FileSystem: a 300-character absolute path is created, read, moved and removed` (Windows CI proves the `\\?\` form without `LongPathsEnabled`); `Log: SetFile appends and reopens` (UTF-8 through the platform hook; here because 2.4 merges after 2.2, Roadmap Phase 2); `Log: SetFile renames a log file of 16 MiB or more to .old` (a 16 MiB file and one byte less, an older `.old` replaced); `Process: IsProcessAlive is true for a child until it is reaped`; `Termination: SIGTERM removes the listed file and exits with the given code` (helper child; Windows: console control event); `FileSystem: Executable creates mode 0755`; `Process: exit codes 0, 1, 2, 3, 4 and 77 are reported`; `Process: a crashing child is Signaled`; `Process: a timeout kills the child`; `Process: 16 MiB on stdout and stderr do not deadlock`; `Process: environment changes reach the child`; `Process: only the three pipes are inherited`; `SecureRandom: two 1 MiB draws differ and are not all zero`; `Paths: the executable path is absolute and exists`; `Process: GetMathLibraryVersion names glibc and its version on Linux`; `Paths: ONYX_SETTINGS_DIR wins; disabled user config is Unsupported`; `DynamicLibrary: a missing library fails with the OS message` |
 | 5.1 Input | `InputState: ApplyInjected Press then Release gives one Pressed and one Released edge`; `InputEvent: forbidden value combinations (HoldFrames 3 on Press, Move with a null Position, Key Left on Mouse) fail with pointers`; `InputEvent: every valid event round-trips through the canonical writer and the strict reader` (all fields written, defaults included); `InputState: press and release in one frame give both edges`; `InputState: OS and injected levels combine; focus loss releases OS keys`; `InputState: SetViewport maps framebuffer positions to logical pixels (pixel ratio 2, letterbox offset); delta and scroll reset at EndFrame`; `KeyCodes: every enumerator maps to a unique GLFW key` (Tap semantics and frame scheduling are Runtime's `InputPlayback` tests, Runtime.md §15) |
 | 5.1 Window (`unit`, GLFW Null, no Vulkan) | `Window: the Null platform reports window size, framebuffer size, content scale and pixel ratio`; `Window: a resize on Null emits WindowResize and FramebufferResize`; `Window: Auto selects X11 when DISPLAY is set, also with XDG_SESSION_TYPE=wayland and WAYLAND_DISPLAY set` (platform resolution as a pure function of the environment); `Window: ONYX_WINDOW_PLATFORM=Null selects GLFW Null and an unknown value fails naming the accepted ones`; `Window: GLFW_FEATURE_UNAVAILABLE and GLFW_FEATURE_UNIMPLEMENTED log one warning per message and no error; other GLFW errors log errors`; the RHI's surface and 150-frame swapchain tests with two live resizes run on this `Window` in WP 5.2, which merges after 5.1 (Phase 5 acceptance) |
 

@@ -1,0 +1,63 @@
+# Editor defaults for Onyx-owned files (docs/CodeStyle.md §2): UTF-8, LF, a final newline, no trailing whitespace,
+# tabs of width 4. .clang-format enforces the C and C++ layout; Scripts/CheckFiles.py checks every tracked text file.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 4
+tab_width = 4
+
+# Python scripts: PEP 8 indentation.
+[*.py]
+indent_style = space
+indent_size = 4
+
+# Markdown and YAML nest with spaces.
+[*.{md,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# Windows command scripts keep CRLF (.gitattributes).
+[*.{bat,cmd,ps1}]
+end_of_line = crlf
+
+# Third-party trees keep their upstream bytes (Arch §2); only the Onyx-owned glue next to them follows the rules above.
+[Vendor/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset
+tab_width = unset
+
+[Vendor/CMakeLists.txt]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 4
+tab_width = 4
+
+[Vendor/Vendor.json]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 4
+tab_width = 4
+
+[Vendor/Integration/**]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 4
+tab_width = 4

@@ -73,8 +73,9 @@ SDF SDK SHA SRGB TCP UI URL UTF UUID VFS`
   The same specifier may repeat to group sections (for example methods, then data).
 - **Constructor initializer lists** always go on the next line, indented: `: m_Specification(specification)`, even
   when short (clang-format cannot limit one-line lists to empty bodies). The body brace goes on its own line.
-- **One-line bodies** are allowed only for trivial accessors and empty bodies inside class definitions:
-  `Window& GetWindow() { return *m_Window; }`.
+- **One-line bodies** only inside class definitions, for a member whose definition fits on one line, as Hazel writes
+  accessors, short forwarding members and empty bodies: `Window& GetWindow() { return *m_Window; }`. Outside a class
+  definition every body spans lines; an empty one is `{}` on the line after the declaration.
 - **Single-statement `if`/`for`/`while`** may drop the braces. The statement then goes on the next line, never on the
   same line.
 - **Pointers and references** bind to the type: `Layer* layer`, `const std::string& name`, `char** argv`.
@@ -116,7 +117,8 @@ namespace Onyx {
 - Each header begins with `#pragma once`. Include guards are not used.
 - Engine includes use the full path from the module source root, in quotes: `#include "Onyx/Core/Base.h"`.
 - In a `.cpp`, includes go in this order, with a blank line between groups:
-  1. `#include "oxpch.h"`
+  1. `#include "oxpch.h"`, in the targets that precompile it (`Onyx`, `OnyxTools`, `OnyxEditorLib`, `OnyxTestSupport`
+     and the test executables; Design/Testing.md §9.5 F7); the other targets' sources start with group 2
   2. the file's own header
   3. other Onyx headers
   4. third-party headers, in angle brackets
@@ -134,10 +136,18 @@ namespace Onyx {
 - C++20. Use only features that GCC 13, Clang 17, MSVC 19.38 and Apple Clang 16 all support; the banned-feature list
   is in `docs/Architecture.md` §1.
 - Ownership: `Scope<T>` is `std::unique_ptr<T>` (made with `CreateScope<T>(...)`), and `Ref<T>` is `std::shared_ptr<T>`
-  (made with `CreateRef<T>(...)`). Raw pointers and references never own anything.
+  (made with `CreateRef<T>(...)`). Raw pointers and references never own anything. **(Onyx)** A class whose
+  constructor is private, so that only its static factory creates it (`File::OpenRead`, `Process::Start`,
+  `PakFile::Open`), is made inside that factory as `Scope<T>(new T(...))` or `Ref<T>(new T(...))`, because
+  `std::make_unique` and `std::make_shared` cannot reach a private constructor.
 - Use `nullptr`, `enum class`, and C++ casts (`static_cast` and so on). Never use C-style casts.
 - Use `auto` only where the type is obvious or unwieldy, such as iterators, lambdas or `CreateRef<T>` results.
 - Prefer default member initializers to assignments in constructors: `bool m_Running = true;`.
+- **(Onyx)** Every class-type member of a public aggregate (a struct with public fields that callers initialize, such as
+  `Error`, specifications and components) has an explicit default member initializer, `= {}` when the default is the
+  empty value: `std::string Message = {};`. With `-Wextra` and warnings as errors, GCC 16 and Clang 23 reject aggregate
+  and designated initializers that omit a member without one (`-Wmissing-field-initializers`,
+  `-Wmissing-designated-field-initializers`), such as `Error{ ErrorCode::NotFound, "x" }`.
 - Write defaulted special members explicitly (`= default`). Give polymorphic bases a virtual destructor.
 - Assertions: `OX_CORE_ASSERT(cond, "Message")` in the engine and `OX_ASSERT` in client code. Both are compiled out of
   Dist builds. `OX_CORE_VERIFY` always evaluates its condition. Asserts catch programmer errors only. Handle
@@ -175,6 +185,21 @@ module boundaries, so third-party naming doesn't leak into public engine headers
 fine everywhere).
 
 ## 8. Changes
+
+- **2026-12-03, WP 2.0:** §4 gains the rule that every class-type member of a public aggregate has an explicit default
+  member initializer (`std::string Message = {};`), because GCC 16 and Clang 23 with `-Wextra` and warnings as errors
+  reject aggregate and designated initializers that omit such a member (`docs/Decisions.md`, "2026-12-03 — WP 2.0
+  skeleton (bootstrap commit)", D-d). Design/Core.md, Design/Scene.md §3.4 and `docs/Architecture.md` §7 show the
+  initializers; other design sketches state contracts and may omit them, as they may write compact enums (WP 1.5 entry
+  below), while committed code always carries them. The bootstrap review added, in the same entry: §2's one-line
+  bodies follow what Hazel's sources write and clang-format can enforce, so inside a class definition any member whose
+  definition fits on one line takes one (the rule named only trivial accessors and empty bodies, which clang-format
+  cannot tell from other short members, and Hazel's `Event::ToString` is such a member), while every body outside a
+  class definition spans lines, an empty one as `{}` (`.clang-format` `Empty: false`); §3 exempts the targets that do
+  not precompile `oxpch.h` (`OnyxEditor`, `OnyxPlayer` and `OnyxCooker`, which have few sources, and
+  `OnyxShaderTools` and `OnyxShaderCompiler`, which have no Onyx dependency; Design/Testing.md §9.5 F7); §4 says how a
+  factory makes a class whose constructor is private. The one-line rule became less strict; no other rule changed
+  meaning. The orchestrator confirmed the one-line rule (same entry, D-e).
 
 - **2026-12-02, Phase 1 gate:** the macOS compiler floor is Apple Clang 16 (Xcode 16.0; U7, `docs/Architecture.md`
   D104), so §4 names Apple Clang 16. No naming or formatting rule changed.

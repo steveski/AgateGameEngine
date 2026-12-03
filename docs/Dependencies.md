@@ -58,7 +58,7 @@ Archive hashes were measured during research.
 | `EnTT` | `v3.16.0` → `b4e58bdd364a` | `github.com/skypjack/entt/archive/refs/tags/v3.16.0.tar.gz` | `7d7b4037b737992342049ffab14f22fa10243e01664f8c3a0657aa247ac52f71` | MIT | ECS | Player (headers) |
 | `ImGui` | `v1.93.1-docking` → `144727fad6de` | `github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz` | `055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961` | MIT (fonts: §3) | Editor UI with docking | Editor (fonts: Player) |
 | `ImGuizmo` | `5b473bc30438dc128520b90b688745bca85c4a91` | `github.com/CedricGuillemet/ImGuizmo/archive/<sha>.tar.gz` | `a266af89749e7098a5c54c93da2ef03631963bf1f6bd5cb4433e39f5dd0fd17c` | MIT | Translate/rotate/scale gizmos | Editor |
-| `Spdlog` | `v1.17.0` → `79524ddd08a4` | `github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz` | `d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744` | MIT (bundled fmt 12.1.0: MIT with binary-redistribution exception) | Logging; fmt is Onyx's formatter (`std::format` is banned) | Player |
+| `Spdlog` | `v1.17.0` → `79524ddd08a4` | `github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz` | `d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744` | MIT (bundled fmt 12.1.0: MIT with binary-redistribution exception; `License.Files` joins spdlog's `LICENSE` and fmt's `fmt.license.rst`, §7.1) | Logging; fmt is Onyx's formatter (`std::format` is banned) | Player |
 | `NlohmannJson` | `v3.12.0` → `55f93686c015` | `github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz` | `4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187` | MIT | JSON data model | Player (headers) |
 | `Doctest` | `v2.5.3` → `2d0a9359a60c` | `github.com/doctest/doctest/archive/refs/tags/v2.5.3.tar.gz` | `174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331` | MIT | Unit-test framework | Test |
 | `Cgltf` | `v1.15` → `360db1a95480` | `github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.tar.gz` | `84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a` | MIT | glTF 2.0 import; `cgltf_write.h` builds synthetic test files | Editor, Test |
@@ -147,7 +147,8 @@ reviewed like engine code. `Vendor.py verify` ignores `Vendor/Integration/`, `Ve
 ### 7.1 `Vendor/Vendor.json`
 
 Written by `Vendor.py` in Arch §8.2's canonical layout through `Scripts/OnyxJSON.py` (`VendorManifest` is an ordinary
-Onyx document: sorted keys, tabs, multi-line objects, one-line scalar arrays):
+Onyx document: sorted keys, tabs, multi-line objects, one-line scalar arrays). The canonical writer never wraps a scalar
+array, so the real `ApprovedHosts` is one 193-character line; the sketch below wraps it only to fit this page:
 
 ```json
 {
@@ -202,10 +203,13 @@ writes verbatim as `LICENSE`) or `Files` (an ordered list of kept files, for ent
 files), which `Vendor.py` joins into one `LICENSE`, each file preceded by the header line `----- <path in
 Vendor/<Name>/> -----` and followed by one blank line. `Files` serves `FontLicenses` (`Apache-2.0.txt`, `OFL.txt`;
 `Apache-2.0 AND OFL-1.1`), `VulkanHeaders` (`LICENSE.md`, which only links to the texts, then `LICENSES/Apache-2.0.txt`
-and `LICENSES/MIT.txt`) and `NVRHI` (`LICENSE.txt`, `ThirdPartyLicenses.txt`), so the `LICENSES/` of an export carries
-every text (Design/Export.md §6.3). PolyHaven's `Text` is: "The HDRIs studio_small_09 and
-kloofendal_48d_partly_cloudy_puresky are from Poly Haven (https://polyhaven.com/hdris), released under CC0 1.0 Universal
-(https://creativecommons.org/publicdomain/zero/1.0/): no rights reserved." plus the two download URLs. Each
+and `LICENSES/MIT.txt`), `NVRHI` (`LICENSE.txt`, `ThirdPartyLicenses.txt`) and `Spdlog` (`LICENSE`, then the bundled
+fmt's `include/spdlog/fmt/bundled/fmt.license.rst`), so the `LICENSES/` of an export carries every text
+(Design/Export.md §6.3). A `Files` list may name a kept upstream `LICENSE` (Spdlog's): `Vendor.py` reads its text
+before the joined `LICENSE` replaces it, so that text appears under the header line `----- LICENSE -----`.
+PolyHaven's `Text` is: "The HDRIs studio_small_09 and kloofendal_48d_partly_cloudy_puresky are from Poly Haven
+(https://polyhaven.com/hdris), released under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/): no
+rights reserved." plus the two download URLs. Each
 `Vendor/<Name>/` also gets `LICENSE` and `VERSION` (Name, Version, Commit, each source's URL or archive member and its
 SHA256, TreeSHA256) written by the script.
 
@@ -217,22 +221,42 @@ SHA256, TreeSHA256) written by the script.
 - **`sync [Name…]`:** for each source, use the cached file or download it (generic User-Agent; a host or redirect target
   outside `ApprovedHosts` is refused, a hard failure that names the host and the URL), verify
   `SHA256` (a mismatch is a hard failure), extract only `Keep` minus `Exclude` into staging (fail if any `Keep` pattern
-  matches nothing: the upstream layout changed), write `LICENSE` and `VERSION`, compute `TreeSHA256` over the directory,
-  and swap into `Vendor/<Name>/` atomically. Only members selected by `Keep` minus `Exclude` are validated and
-  extracted: unselected members, symlinks included, are skipped unread (the pinned `MoltenVK-macos.tar` holds four
-  unselected symlinks, such as `MoltenVK/MoltenVK/dylib -> dynamic/dylib`); a selected member that is a symlink,
-  hardlink or device, or whose path is absolute or contains `..`, fails the sync. Extraction uses `tarfile`
-  `filter="data"` (present in every Python 3.12; `Vendor.py --self-test` covers an archive with an unselected symlink
-  and one with a selected symlink). The self-test (WP 2.0, which owns the script while 2.1 vendors) also covers every
-  manifest form that §2–§3 use: each `Kind`, a `.tar` `Binary` (MoltenVK), multi-source `File` entries, an `Archive`
-  member (its own hash and its `As` name), `License` as a file, an `Extract` range, an inline `Text` and several `Files`
-  (their order and header lines), `Platforms`, `update --source` in a multi-source entry, and a refused host.
-- **`verify`** (offline; the CTest `vendor` test): recompute every `TreeSHA256` (SHA-256 over sorted
-  `path\0sha256(bytes)\n` lines, excluding `VERSION`), check that every `LICENSE` exists and that no unlisted file is
-  present.
+  matches nothing or any `Exclude` pattern excludes no kept file: the upstream layout changed), write `LICENSE` and
+  `VERSION`, compute `TreeSHA256` over the directory, and swap into `Vendor/<Name>/` atomically. It also fails on a
+  GitHub archive whose recorded commit (its pax header's `comment`) differs from the entry's `Commit`, a kept file named
+  `VERSION` (the script writes it), a kept `LICENSE` unless the license is that very file (`"File": "LICENSE"`) or a
+  `Files` list names it, two files whose names differ only in letter case (they collide on Windows and macOS), and a
+  name that a Windows checkout cannot hold (Microsoft's naming rules: `< > : " | ? *` or a control character, a
+  segment ending with a period or a space, a device name `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` or `LPT1`–`LPT9` in
+  any case and with any extension, such as `aux.c`). Only members selected by `Keep`
+  minus `Exclude` are validated and extracted: unselected members, symlinks included, are skipped unread (the pinned
+  `MoltenVK-macos.tar` holds four unselected symlinks, such as `MoltenVK/MoltenVK/dylib -> dynamic/dylib`); a selected
+  member that is a symlink, hardlink or device, or whose path is absolute or contains `..`, fails the sync. Extraction
+  uses `tarfile` `filter="data"` (present in every Python 3.12; `Vendor.py --self-test` covers an archive with an
+  unselected symlink and one with a selected symlink). The self-test (WP 2.0, which owns the script while 2.1 vendors)
+  also covers every manifest form that §2–§3 use: each `Kind`, a `.tar` `Binary` (MoltenVK), multi-source `File`
+  entries, an `Archive` member (its own hash and its `As` name), `License` as a file, an `Extract` range, an inline
+  `Text` and several `Files` (their order and header lines, and a list that names the kept `LICENSE`), `Platforms`,
+  `update --source` in a multi-source entry, and a refused host; and every refusal above: a case-only collision, a kept
+  `VERSION`, a kept `LICENSE` that the `License` neither is nor lists, a Windows device name and the other Windows
+  name rules, a failed download (an HTTP 404, a body shorter than its `Content-Length`) and a damaged cache file that
+  is downloaded again, plus `verify` on a non-canonical manifest, an edited `VERSION`, a missing `LICENSE` and a
+  `License` edited without a new `sync`. Its scratch directory lies under `$TMPDIR` when that names a directory inside
+  the repository (CTest sets `<build>/TestOutput/Tmp`, Design/Testing.md §2.3), else under `build/Tmp/`.
+- **`verify [Name…]`** (offline; the CTest `vendor` test): fail unless `Vendor.json` is in the canonical layout;
+  recompute the `TreeSHA256` of every entry, or of the named ones (SHA-256 over sorted `path\0sha256(bytes)\n` lines,
+  excluding `VERSION`), check that every `LICENSE` is what `sync` writes from the entry's `License` and the kept files
+  (for a `Files` list that names the kept `LICENSE`, every other part and the frame around the replaced text), so a
+  `License` edited without a new `sync` fails, that every `VERSION` equals what `sync` would write and that no unlisted
+  file is present.
+- **`--root DIR`** (before `sync`, `verify` or `update`; not with `--self-test`): work on `DIR/Vendor/` instead of the
+  repository's own, so the tamper test verifies a modified copy of one tree (Design/Testing.md §9.6); messages then
+  name that copy's `Vendor/` (relative to the working directory, else absolute).
 - **`update <Name> [--source <n>] [--ref <tag|sha>]`:** works on the entry's source `<n>` (1-based in `Sources` order;
-  required when the entry has more than one source): `--ref` resolves a git ref (`git ls-remote`) for a source whose URL
-  is a GitHub archive or raw-file URL, then `update` downloads and prints the new source and tree hashes for review. A
+  required when the entry has more than one source): `--ref` resolves a git ref (`git ls-remote`, run without the
+  system and user git configuration and the `GIT_CONFIG*` variables, so no `url.<base>.insteadOf` or proxy setting
+  sends it to a host that `ApprovedHosts` did not check) for a source whose URL is a GitHub archive or raw-file URL,
+  then `update` downloads and prints the new source and tree hashes for review. A
   source without a git ref (PolyHaven's `dl.polyhaven.org` files, an `Archive` member) takes no `--ref`: once its URL or
   its archive's pin is edited, `update` prints its hashes the same way. `update FontLicenses --source 2 --ref <commit>`
   records the Cousine `OFL.txt` hash in Phase 2. It never edits `Vendor.json` by itself.
@@ -254,6 +278,7 @@ SHA256, TreeSHA256) written by the script.
 |---|---|---|
 | CMake / Ninja | ≥ 3.28 / ≥ 1.11 | Dev box: CMake 4.4.3, Ninja 1.13; Ubuntu 24.04 ships CMake 3.28.3 |
 | Compilers | GCC ≥ 13, Clang ≥ 17, MSVC 2022 17.8+ (19.38), Apple Clang 16+ (Xcode 16.0+; U7) | Dev box: GCC 16.2, Clang 23.1. CI proves the minimums hosted runners offer (Arch D104): `linux-gcc13` (GCC 13, CMake 3.28), `linux-clang` (Clang 17), `windows-min` (the MSVC 14.38 toolset through `vcvarsall -vcvars_ver=14.38`) and `macos` (`macos-15` with Xcode 16.0, whose Apple Clang 16 is the floor the user approved at the Phase 1 gate, U7: GitHub retired the macOS 14 images on 2026-11-02); lint rule F15 rejects CMake features newer than 3.28 (Arch §1). **IDE:** Visual Studio uses its bundled CMake, and 17.8 bundles 3.27 (its release notes, cached in `.cache/research/ci-runners/`), so opening the presets needs a VS 2022 whose bundled CMake is ≥ 3.28 or a standalone CMake ≥ 3.28 set as `cmakeExecutable` in the uncommitted `CMakeUserPresets.json`; command-line builds need only the compiler floor. Linkers: GNU ld for GCC presets, lld for Clang presets when found (`OX_USE_LLD=AUTO`, Arch D83) |
+| LTO archive tools (Dist presets) | The compiler's own archiver and ranlib, which CMake finds next to the compiler: `gcc-ar` and `gcc-ranlib` for GCC, `llvm-ar` and `llvm-ranlib` of the compiler's LLVM version for Clang (LLVM's binutils); MSVC, clang-cl and Apple Clang need none | Static libraries of LTO objects need them, so with `OX_DIST` configure stops with a message naming them when either is missing (Arch §3.2, Assets §5.4). Dev box: `gcc-ar-16` and `gcc-ranlib-16` come with GCC 16.2; `llvm-ar` and `llvm-ranlib` are not installed, so `linux-clang-dist` stops at configure there. No gate uses that preset (the release gate builds `linux-gcc-dist`, Arch §16.6); it stays unverified, which `docs/KnownIssues/KI-2.0-1.md` records |
 | clang-format, clang-tidy | Major version pinned in `Scripts/ToolVersions.json` (23, the dev-box version); other majors are refused | CI installs the same major |
 | Python | ≥ 3.12, stdlib only | Scripts only; builds never need Python. Ubuntu 24.04 ships 3.12.3; 3.12 is the first release whose every version has `tarfile` extraction filters (3.10 has them only from 3.10.12, 3.11 from 3.11.4), so `Vendor.py`'s `filter="data"` never raises `TypeError` |
 | Linux build headers | `libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev` (or `xorg-dev`); with `OX_GLFW_WAYLAND=ON` also `libwayland-dev libxkbcommon-dev pkg-config` | GLFW's X11 backend is always on for Linux and its configure stops with `FATAL_ERROR` without the RandR, Xinerama, Xkb, Xcursor, XInput and X Shape headers (`glfw/src/CMakeLists.txt:175-213`); `imgui_impl_glfw` includes `<X11/Xatom.h>`. Every Linux CI job installs them and `RunTests.py`'s environment check reports a missing one (exit 4) |
@@ -261,6 +286,6 @@ SHA256, TreeSHA256) written by the script.
 | Linux release runtimes | Rootless podman, every container byte under `.cache/containers/` (Arch D45, U3); `docker.io/library/ubuntu:24.04@sha256:<digest>` and Ubuntu packages from `snapshot.ubuntu.com` at a pinned timestamp, both recorded by WP 10.3 in `Scripts/ToolVersions.json` and reported by it for the orchestrator's entries here and in `Decisions.md` in the `10.gate` commit (Roadmap 10.3) | `Scripts/Package.py` (docker is refused: its daemon stores images in `/var/lib/docker`); GCC 13 inside the container also proves the minimum compiler. Dev box: podman is not installed yet (docker is); the user installs rootless podman before the Phase 10 gate, where the real container build first runs (WP 10.3's tests use a fake `podman`), and the report of the gate before Phase 10 reminds the user. A release gate at which the container path cannot run (podman unavailable, or the pinned image or snapshot unobtainable) still checks the native `linux-gcc-dist` runtime, records each container case as `NotVerified` with its reason in its `GateRecord` and passes when every other case passes; `--check-requirements` fails until the user has accepted those items, and Linux exports say `Distributable: false` meanwhile (Arch D46) |
 | macOS developers | Optional Vulkan SDK or Homebrew loader + layers | Validation in development only; exported games load the bundled MoltenVK. CI's `macos` job installs the LunarG Vulkan SDK at `Tools.VulkanSDKMacOS.Version` (`Scripts/ToolVersions.json`, WP 12.3) |
 | Agent runs | None: the user declined U5 at the Phase 1 gate, so no agent run executes and no API key or other per-token credential is provided (Arch D118). If the user grants U5 at a later gate (the grant removes Arch D118's `NotVerified` entry from `Scripts/ToolVersions.json` and records there the per-run cost caps the user sets with it), a run needs that grant, Claude Code ≥ 2.1.286 (`Tools.ClaudeCode.Minimum`) and the U5 credential (`ANTHROPIC_API_KEY` or `ONYX_AGENT_API_KEY_HELPER`); unless all three hold, `AgentRun.py` exits before anything runs, whatever credential the environment holds (Arch §12.2) | Not a dependency of any build or test label: only `Scripts/AgentRun.py` uses them (its self-tests run on fakes and need none), and the phase gates run it only after such a grant (Arch D68, D118). Everything it writes stays in the repository: the run directories `build/<preset>/AgentRuns/<Run>/<Attempt>/` (with the isolated `Config/`, `Tmp/` and `Cache/`, the local clone `Checkout/` of the `repository` workflow run, a repository of its own, and the detached worktree `Replay/` of the replay check, registered under the repository's own git directory), the records `Tests/AgentRuns/<Run>/Attempts/Attempt<n>/` and the replay `Tests/Scenarios/AgentRuns/<Run>.jsonl`; `setup` writes the untracked `.claude/settings.local.json` and installs runtimes into `build/<preset>/bin/Runtimes/` (Arch §12.2, §15). Workflow runs exclude every instruction file above their session root through `claudeMdExcludes` (Arch D110) |
-| Default locations outside the repository | Redirected or disabled (Arch D110) | ccache: `OX_USE_CCACHE` is OFF by default and, when ON, runs ccache only (sccache is not supported) with `<repo>/.cache/ccache` and `<repo>/Scripts/Ccache.conf` as absolute paths, never `~/.cache/ccache` or `~/.config/ccache`, which configure checks; the Mesa shader cache (`~/.cache/mesa_shader_cache*`) and any other `~/.cache/` user: `XDG_CACHE_HOME` (every CTest label) and `MESA_SHADER_CACHE_DIR` (every device-creating label) inside `TestOutput/` for CTest (Design/Testing.md §2.3), inside `<Dir>/Cache/` for every child process of an agent run and inside `$TMP/Cache/` for documented demos (Roadmap §0); the Vulkan loader's user manifest directories (`$XDG_CONFIG_HOME/vulkan/` and `$XDG_DATA_HOME/vulkan/`, defaulting to `~/.config/` and `~/.local/share/`, read and never written; the cached `LoaderLayerInterface.md`): `VK_LOADER_LAYERS_DISABLE=~implicit~` for every device-creating CTest label, agent runs and demos, so no user-installed implicit layer joins those processes; Claude Code's `~/.claude` and `/tmp`: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_TMPDIR` and `TMPDIR` in agent runs; podman: `.cache/containers/` (D45); editor and player user settings: `ONYX_SETTINGS_DIR` for every CTest label (scripts that start a windowed player included) and GUI demos (headless runs read and write none, Arch §8.1); Python bytecode: `Scripts/__pycache__/`, gitignored |
+| Default locations outside the repository | Redirected or disabled (Arch D110) | ccache: `OX_USE_CCACHE` is OFF by default and, when ON, runs ccache only (sccache is not supported) with `<repo>/.cache/ccache`, its `temporary_dir` `<repo>/.cache/ccache/tmp` and `<repo>/Scripts/Ccache.conf` as absolute paths, never `~/.cache/ccache`, `~/.config/ccache` or `$XDG_RUNTIME_DIR/ccache-tmp`, and with `CCACHE_REMOTE_STORAGE`, `CCACHE_SECONDARY_STORAGE`, `CCACHE_LOGFILE`, `CCACHE_STATSLOG` and `CCACHE_DEBUGDIR` unset, which configure checks; `/tmp`: every preset sets `TMPDIR` to `<repo>/build`, so GCC's intermediate assembly and LTO partitions stay inside the repository whatever the caller exported, and CTest sets `TMPDIR=<TestOutput>/Tmp` for every test (Design/Testing.md §2.3); the Mesa shader cache (`~/.cache/mesa_shader_cache*`) and any other `~/.cache/` user: `XDG_CACHE_HOME` (every CTest label) and `MESA_SHADER_CACHE_DIR` (every device-creating label) inside `TestOutput/` for CTest (Design/Testing.md §2.3), inside `<Dir>/Cache/` for every child process of an agent run and inside `$TMP/Cache/` for documented demos (Roadmap §0); the Vulkan loader's user manifest directories (`$XDG_CONFIG_HOME/vulkan/` and `$XDG_DATA_HOME/vulkan/`, defaulting to `~/.config/` and `~/.local/share/`, read and never written; the cached `LoaderLayerInterface.md`): `VK_LOADER_LAYERS_DISABLE=~implicit~` for every device-creating CTest label, agent runs and demos, so no user-installed implicit layer joins those processes; Claude Code's `~/.claude` and `/tmp`: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_TMPDIR` and `TMPDIR` in agent runs; podman: `.cache/containers/` (D45); editor and player user settings: `ONYX_SETTINGS_DIR` for every CTest label (scripts that start a windowed player included) and GUI demos (headless runs read and write none, Arch §8.1); Python bytecode: `Scripts/__pycache__/`, gitignored, from manual runs only (CTest sets `PYTHONDONTWRITEBYTECODE`) |
 | CI and its results (U4) | Nothing to install or pay for: `origin` is the user's public GitHub repository, and `ci.yml` uses only standard GitHub-hosted runners, free for public repositories, never larger or self-hosted runners or paid services (Arch D117). `ONYX_CI_TOKEN` (a GitHub token that can read the repository's Actions runs, in the environment only) is optional | Before each push the `pre-push` hook (`RunTests.py --check-origin`) checks through the GitHub REST API that `origin` is still public, else the push is refused and the orchestrator asks the user; the orchestrator pushes `main` with the user's own git credentials (Arch D117). `RunTests.py --fetch-ci` reads the workflow runs and jobs of the gate-tested `HEAD`, which the orchestrator pushes before the `N.gate` commit (Arch D116), through the GitHub REST API (stdlib `urllib`) without authentication into `build/linux-clang-debug/TestOutput/CI/<job>.json` (Type `CiJobResult`, Arch D108); it sends `ONYX_CI_TOKEN` only when that is set, never logs or writes it, and stops with a message that names `ONYX_CI_TOKEN` on a 401, 403 or 404 response or when the rate limit (60 unauthenticated requests per hour) is reached |
 | Wayland smoke (CI) | `weston` from the pinned Ubuntu snapshot in the `release-linux` container | Headless compositor for Arch D80's Wayland check (WP 12.3) |
