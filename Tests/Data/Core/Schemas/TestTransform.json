@@ -1,0 +1,43 @@
+{
+	"additionalProperties": false,
+	"description": "Position, orientation and size of a test object.",
+	"properties": {
+		"Rotation": {
+			"default": [0, 0, 0],
+			"description": "Euler angles. Units: deg.",
+			"items": {
+				"maximum": 3.4028235e+38,
+				"minimum": -3.4028235e+38,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		},
+		"Scale": {
+			"default": [1, 1, 1],
+			"description": "Size factors per axis.",
+			"items": {
+				"maximum": 3.4028235e+38,
+				"minimum": -3.4028235e+38,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		},
+		"Translation": {
+			"default": [0, 0, 0],
+			"description": "Position relative to the parent. Units: m.",
+			"items": {
+				"maximum": 3.4028235e+38,
+				"minimum": -3.4028235e+38,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		}
+	},
+	"type": "object"
+}

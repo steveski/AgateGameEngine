@@ -1,0 +1,21 @@
+{
+	"Asserted": {
+		"Physics.Raycast": 3,
+		"Vec3.__mul#2": 1
+	},
+	"BuildID": "3f2a9c1",
+	"Entries": {
+		"Callback.OnUpdate": 2999,
+		"Physics.Raycast": 4,
+		"Vec3.Zero@Get": 0,
+		"Vec3.__mul#2": 1
+	},
+	"FormatVersion": 1,
+	"Kind": "LuaBindings",
+	"Pid": 48211,
+	"Producer": "OnyxPlayer",
+	"Project": "FeatureTest",
+	"TestCase": "FeatureTest: OnyxPlayer --project run passes",
+	"Type": "CoverageDump",
+	"UniverseHash": "565d8e3ed23b0869"
+}

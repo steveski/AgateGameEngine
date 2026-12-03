@@ -6,7 +6,7 @@
 #include <string>
 
 // Hazel-style events (Core.md §2.7): synchronous, on the main thread. The concrete events (WindowEvents.h, KeyEvents.h,
-// MouseEvents.h) arrive with WP 5.0; WP 2.2 completes this header (Arch D109).
+// MouseEvents.h) arrive with WP 5.0.
 namespace Onyx {
 
 	// One value per concrete event class (each <Name>Event of Core.md §2.7)

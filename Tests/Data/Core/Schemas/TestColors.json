@@ -1,0 +1,43 @@
+{
+	"additionalProperties": false,
+	"description": "Colors in sRGB.",
+	"properties": {
+		"Color": {
+			"default": [1, 1, 1],
+			"description": "Base color. Also a \"#RRGGBB\" string in any hex case.",
+			"items": {
+				"maximum": 1,
+				"minimum": 0,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		},
+		"Emission": {
+			"default": [0.25, 0.25, 0.25],
+			"description": "Glow color. Also a \"#RRGGBB\" string in any hex case.",
+			"items": {
+				"maximum": 1,
+				"minimum": 0.25,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		},
+		"Tint": {
+			"default": [1, 1, 1, 1],
+			"description": "Tint with linear alpha. Also a \"#RRGGBB\" (alpha 1) or \"#RRGGBBAA\" string in any hex case.",
+			"items": {
+				"maximum": 1,
+				"minimum": 0,
+				"type": "number"
+			},
+			"maxItems": 4,
+			"minItems": 4,
+			"type": "array"
+		}
+	},
+	"type": "object"
+}

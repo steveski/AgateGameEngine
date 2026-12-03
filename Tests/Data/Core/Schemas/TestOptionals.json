@@ -1,0 +1,73 @@
+{
+	"additionalProperties": false,
+	"description": "Values that may be absent.",
+	"properties": {
+		"Count": {
+			"default": null,
+			"description": "New count.",
+			"maximum": 10,
+			"minimum": 0,
+			"type": ["integer", "null"]
+		},
+		"Direction": {
+			"default": null,
+			"description": "New direction.",
+			"items": {
+				"maximum": 3.4028235e+38,
+				"minimum": -3.4028235e+38,
+				"type": "number"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": ["array", "null"]
+		},
+		"Icon": {
+			"default": null,
+			"description": "New icon. A 16-digit lowercase hex asset handle, an asset path or null. Asset type: Texture.",
+			"type": ["string", "null"]
+		},
+		"Label": {
+			"default": null,
+			"description": "New label.",
+			"maxLength": 8,
+			"minLength": 1,
+			"type": ["string", "null"]
+		},
+		"Owner": {
+			"default": null,
+			"description": "New owner. A 16-digit lowercase hex entity UUID, a \"$name\" batch reference or null.",
+			"type": ["string", "null"]
+		},
+		"Shape": {
+			"default": null,
+			"description": "New shape.",
+			"enum": ["Box", "Sphere", "Capsule", null],
+			"type": ["string", "null"]
+		},
+		"Speed": {
+			"default": null,
+			"description": "New speed. Units: m/s.",
+			"maximum": 100,
+			"minimum": 0,
+			"type": ["number", "null"]
+		},
+		"Tint": {
+			"default": null,
+			"description": "New tint. Also a \"#RRGGBB\" (alpha 1) or \"#RRGGBBAA\" string in any hex case.",
+			"items": {
+				"maximum": 1,
+				"minimum": 0,
+				"type": "number"
+			},
+			"maxItems": 4,
+			"minItems": 4,
+			"type": ["array", "null"]
+		},
+		"Visible": {
+			"default": null,
+			"description": "New visibility.",
+			"type": ["boolean", "null"]
+		}
+	},
+	"type": "object"
+}

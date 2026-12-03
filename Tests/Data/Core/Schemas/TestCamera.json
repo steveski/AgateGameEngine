@@ -1,0 +1,21 @@
+{
+	"additionalProperties": false,
+	"description": "A test camera.",
+	"properties": {
+		"FarClip": {
+			"default": 1000,
+			"description": "Distance to the far clipping plane. Units: m. FarClip must be greater than NearClip.",
+			"exclusiveMinimum": 0,
+			"maximum": 3.4028235e+38,
+			"type": "number"
+		},
+		"NearClip": {
+			"default": 0.1,
+			"description": "Distance to the near clipping plane. Units: m.",
+			"exclusiveMinimum": 0,
+			"maximum": 3.4028235e+38,
+			"type": "number"
+		}
+	},
+	"type": "object"
+}

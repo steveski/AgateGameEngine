@@ -8,6 +8,10 @@
 #include "Onyx/Core/Result.h"
 #include "Onyx/Core/UUID.h"
 
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,13 +22,13 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // One reflection system (Arch D4, §10.1; Core.md §2.6): components, asset documents, settings and command params and
 // results describe their fields once, and JSON reading and writing, JSON Schema, the inspector, Lua properties and docs
 // derive from that description. A reflected type is a base-less aggregate T with a DescribeType<T> specialization
-// (Core/Reflection/Declarations.h); GetTypeInfo<T>() builds its TypeInfo on first use. WP 2.2 completes the template
-// code of this header and of Reflection/** (Arch D109).
+// (Core/Reflection/Declarations.h); GetTypeInfo<T>() builds its TypeInfo on first use.
 namespace Onyx {
 
 	// How a field is stored, read, written and described. TypeBuilder::Field derives the kind from the C++ member type;
@@ -266,6 +270,247 @@ namespace Onyx {
 	};
 
 	template<typename T>
+	const TypeInfo& GetTypeInfo();
+
+	// Implementation of TypeBuilder: the name rules, how a member type maps to a FieldInfo (Core.md §2.6) and the
+	// type-erased lifetime of reflected instances. Not part of the reflection API; Core's unit tests check the name
+	// rules through GetReflectedNameViolation.
+	namespace Detail {
+
+		// The reason name breaks the reflected-name rules (Core.md §2.6, Arch D87), or "" when it follows them: it
+		// matches "^[A-Z][A-Za-z0-9]*$" and writes every acronym of Scripts/Acronyms.json (the generated Acronyms.inc)
+		// in its listed casing at a word boundary, as lint rule F14 splits words. Thread-safe.
+		std::string GetReflectedNameViolation(std::string_view name);
+
+		// Asserts what TypeBuilder::Finish promises of a described type: a valid name; valid, distinct field names at
+		// distinct offsets, as many as the aggregate has members; valid, distinct enumerator names; synonyms that are
+		// valid names of no field, each used once; constraints that name existing fields. Programmer errors only.
+		void CheckTypeDescription(const TypeInfo& type, size_t aggregateMemberCount);
+
+		template<typename M>
+		struct IsStdVector : std::false_type
+		{};
+
+		template<typename E, typename A>
+		struct IsStdVector<std::vector<E, A>> : std::true_type
+		{};
+
+		template<typename M>
+		struct IsStdOptional : std::false_type
+		{};
+
+		template<typename V>
+		struct IsStdOptional<std::optional<V>> : std::true_type
+		{};
+
+		// An enum class: Onyx enums are always scoped (CodeStyle §1), so only they convert to Enum fields
+		template<typename M, bool = std::is_enum_v<M>>
+		struct IsScopedEnum : std::false_type
+		{};
+
+		template<typename M>
+		struct IsScopedEnum<M, true> : std::bool_constant<!std::is_convertible_v<M, std::underlying_type_t<M>>>
+		{};
+
+		// A class aggregate that is none of the known value types: a reflected type with its own DescribeType
+		template<typename M>
+		inline constexpr bool IsReflectedAggregate = std::is_class_v<M> && std::is_aggregate_v<M>;
+
+		// The kind of a member of type M that is not a std::optional (Core.md §2.6); any other type fails to compile.
+		// JSON is JSONObject here; TypeBuilder::Field turns it into JSONValue when its default value is no object.
+		template<typename M>
+		constexpr FieldKind GetMemberFieldKind()
+		{
+			if constexpr (std::is_same_v<M, bool>)
+				return FieldKind::Bool;
+			else if constexpr (std::is_same_v<M, float>)
+				return FieldKind::Float;
+			else if constexpr (std::is_same_v<M, int32_t> || std::is_same_v<M, int64_t>)
+				return FieldKind::Int;
+			else if constexpr (std::is_same_v<M, uint32_t> || std::is_same_v<M, uint64_t>)
+				return FieldKind::UInt;
+			else if constexpr (std::is_same_v<M, glm::vec2>)
+				return FieldKind::Vec2;
+			else if constexpr (std::is_same_v<M, glm::vec3>)
+				return FieldKind::Vec3;
+			else if constexpr (std::is_same_v<M, glm::vec4>)
+				return FieldKind::Vec4;
+			else if constexpr (std::is_same_v<M, glm::bvec3>)
+				return FieldKind::BVec3;
+			else if constexpr (std::is_same_v<M, std::string>)
+				return FieldKind::String;
+			else if constexpr (std::is_same_v<M, std::vector<std::string>>)
+				return FieldKind::StringList;
+			else if constexpr (IsScopedEnum<M>::value)
+				return FieldKind::Enum;
+			else if constexpr (std::is_same_v<M, AssetHandle>)
+				return FieldKind::AssetRef;
+			else if constexpr (std::is_same_v<M, std::vector<AssetHandle>>)
+				return FieldKind::AssetRefList;
+			else if constexpr (std::is_same_v<M, UUID>)
+				return FieldKind::EntityRef;
+			else if constexpr (std::is_same_v<M, std::vector<UUID>>)
+				return FieldKind::EntityRefList;
+			else if constexpr (std::is_same_v<M, JSON>)
+				return FieldKind::JSONObject;
+			else if constexpr (IsReflectedAggregate<M>)
+				return FieldKind::Struct;
+			else if constexpr (IsStdVector<M>::value && IsReflectedAggregate<typename M::value_type>)
+				return FieldKind::StructList;
+			else
+			{
+				static_assert(DependentFalse<M>,
+					"A reflected member is bool, float, int32_t, int64_t, uint32_t, uint64_t, glm::vec2, glm::vec3, "
+					"glm::vec4, glm::bvec3, std::string, an enum class, AssetHandle, UUID, JSON, a reflected "
+					"aggregate, "
+					"a std::vector of std::string, AssetHandle, UUID or a reflected aggregate, or a std::optional of a "
+					"value kind (Core.md §2.6)");
+				return FieldKind::Bool;
+			}
+		}
+
+		// The kinds that a std::optional member may wrap: every kind but lists, structs and JSON (Core.md §2.6)
+		constexpr bool IsOptionalValueKind(FieldKind kind)
+		{
+			return kind != FieldKind::StringList && kind != FieldKind::AssetRefList && kind != FieldKind::EntityRefList
+				&& kind != FieldKind::Struct && kind != FieldKind::StructList && kind != FieldKind::JSONObject
+				&& kind != FieldKind::JSONValue && kind != FieldKind::Optional;
+		}
+
+		// The ListOperations of a std::vector<E> member
+		template<typename E>
+		struct VectorAccess
+		{
+			static size_t GetSize(const void* list) { return static_cast<const std::vector<E>*>(list)->size(); }
+
+			static void Resize(void* list, size_t count) { static_cast<std::vector<E>*>(list)->resize(count); }
+
+			static void* GetElement(void* list, size_t index)
+			{
+				std::vector<E>& elements = *static_cast<std::vector<E>*>(list);
+				OX_CORE_ASSERT(
+					index < elements.size(), "List element {} of {} is out of range", index, elements.size());
+				return &elements[index];
+			}
+
+			static const void* GetConstElement(const void* list, size_t index)
+			{
+				const std::vector<E>& elements = *static_cast<const std::vector<E>*>(list);
+				OX_CORE_ASSERT(
+					index < elements.size(), "List element {} of {} is out of range", index, elements.size());
+				return &elements[index];
+			}
+		};
+
+		template<typename E>
+		inline constexpr ListOperations VectorListOperations = { .GetSize = &VectorAccess<E>::GetSize,
+			.Resize = &VectorAccess<E>::Resize,
+			.GetElement = &VectorAccess<E>::GetElement,
+			.GetConstElement = &VectorAccess<E>::GetConstElement };
+
+		// The OptionalOperations of a std::optional<V> member
+		template<typename V>
+		struct OptionalAccess
+		{
+			static bool HasValue(const void* optional)
+			{
+				return static_cast<const std::optional<V>*>(optional)->has_value();
+			}
+
+			static const void* GetValue(const void* optional)
+			{
+				const std::optional<V>& value = *static_cast<const std::optional<V>*>(optional);
+				return value.has_value() ? &*value : nullptr;
+			}
+
+			static void* Emplace(void* optional) { return &static_cast<std::optional<V>*>(optional)->emplace(); }
+
+			static void Reset(void* optional) { static_cast<std::optional<V>*>(optional)->reset(); }
+		};
+
+		template<typename V>
+		inline constexpr OptionalOperations StdOptionalOperations = { .HasValue = &OptionalAccess<V>::HasValue,
+			.GetValue = &OptionalAccess<V>::GetValue,
+			.Emplace = &OptionalAccess<V>::Emplace,
+			.Reset = &OptionalAccess<V>::Reset };
+
+		// The byte offset of member within T, measured on instance
+		template<typename T, typename M>
+		size_t GetMemberOffset(const T& instance, M T::* member)
+		{
+			const auto* object = reinterpret_cast<const std::byte*>(std::addressof(instance));
+			const auto* value = reinterpret_cast<const std::byte*>(std::addressof(instance.*member));
+			return static_cast<size_t>(value - object);
+		}
+
+		// Fills the parts of field that the member type M decides: Kind, OptionalKind, ValueSize, EnumNames (from
+		// GetEnumNames), StructType (GetTypeInfo of the nested type) and the list or optional operations.
+		// defaultValue, the member of T{}, tells JSONObject (an object) from JSONValue (anything else).
+		template<typename M>
+		void DescribeMember(FieldInfo& field, [[maybe_unused]] const M& defaultValue)
+		{
+			if constexpr (IsStdOptional<M>::value)
+			{
+				using Value = typename M::value_type;
+				constexpr FieldKind ValueKind = GetMemberFieldKind<Value>();
+				static_assert(IsOptionalValueKind(ValueKind),
+					"A std::optional member wraps a value kind, never a list, a struct or JSON (Core.md §2.6)");
+				field.Kind = FieldKind::Optional;
+				field.OptionalKind = ValueKind;
+				field.ValueSize = sizeof(Value);
+				field.Optional = &StdOptionalOperations<Value>;
+				if constexpr (ValueKind == FieldKind::Enum)
+				{
+					const std::span<const std::string_view> names = GetEnumNames<Value>();
+					field.EnumNames.assign(names.begin(), names.end());
+				}
+			}
+			else
+			{
+				constexpr FieldKind Kind = GetMemberFieldKind<M>();
+				field.Kind = Kind;
+				field.ValueSize = sizeof(M);
+				if constexpr (Kind == FieldKind::Enum)
+				{
+					const std::span<const std::string_view> names = GetEnumNames<M>();
+					field.EnumNames.assign(names.begin(), names.end());
+				}
+				else if constexpr (Kind == FieldKind::Struct)
+					field.StructType = &GetTypeInfo<M>();
+				else if constexpr (Kind == FieldKind::StructList)
+					field.StructType = &GetTypeInfo<typename M::value_type>();
+				else if constexpr (Kind == FieldKind::JSONObject)
+				{
+					if (!defaultValue.is_object())
+						field.Kind = FieldKind::JSONValue;
+				}
+				if constexpr (IsStdVector<M>::value)
+					field.List = &VectorListOperations<typename M::value_type>;
+			}
+		}
+
+		template<typename T>
+		void DestroyReflectedInstance(void* instance)
+		{
+			delete static_cast<T*>(instance);
+		}
+
+		template<typename T>
+		ReflectedInstance CloneReflectedInstance(const void* source)
+		{
+			return ReflectedInstance(new T(*static_cast<const T*>(source)),
+				ReflectedInstanceDeleter{ .Destroy = &DestroyReflectedInstance<T> });
+		}
+
+		template<typename T>
+		void CopyReflectedInstance(const void* source, void* destination)
+		{
+			*static_cast<T*>(destination) = *static_cast<const T*>(source);
+		}
+
+	}
+
+	template<typename T>
 	TypeBuilder<T>::TypeBuilder(TypeInfo& type)
 		: m_Type(type)
 	{}
@@ -273,6 +518,8 @@ namespace Onyx {
 	template<typename T>
 	TypeBuilder<T>& TypeBuilder<T>::Name(std::string_view name)
 	{
+		OX_CORE_ASSERT(Detail::GetReflectedNameViolation(name).empty(), "The reflected type name '{}' {}", name,
+			Detail::GetReflectedNameViolation(name));
 		m_Type.m_Name = name;
 		return *this;
 	}
@@ -288,12 +535,17 @@ namespace Onyx {
 	template<typename M>
 	FieldBuilder TypeBuilder<T>::Field(std::string_view name, M T::* member, std::string_view documentation)
 	{
-		// Stub until WP 2.2 (Arch D109): records only the name and documentation and asserts
-		OX_CORE_ASSERT(false, "TypeBuilder::Field('{}') of '{}' is completed by WP 2.2", name, m_Type.m_Name);
-		static_cast<void>(member);
-		FieldInfo& field = m_Type.m_Fields.emplace_back();
+		OX_CORE_ASSERT(member != nullptr, "TypeBuilder::Field('{}') of '{}' has no member", name, m_Type.m_Name);
+		OX_CORE_ASSERT(Detail::GetReflectedNameViolation(name).empty(), "The field name '{}' of '{}' {}", name,
+			m_Type.m_Name, Detail::GetReflectedNameViolation(name));
+		// A value-initialized T gives the member's offset and its default value, which tells JSONObject from JSONValue
+		const T instance{};
+		FieldInfo field;
 		field.Name = name;
 		field.Documentation = documentation;
+		field.Offset = Detail::GetMemberOffset(instance, member);
+		Detail::DescribeMember(field, instance.*member);
+		m_Type.m_Fields.push_back(std::move(field));
 		return FieldBuilder(m_Type, m_Type.m_Fields.size() - 1);
 	}
 
@@ -302,6 +554,8 @@ namespace Onyx {
 		std::string_view rule, std::initializer_list<std::string_view> fields, bool (*isValid)(const T&))
 	{
 		OX_CORE_ASSERT(isValid != nullptr, "Constraint '{}' of '{}' has no predicate", rule, m_Type.m_Name);
+		OX_CORE_ASSERT(!rule.empty() && fields.size() != 0,
+			"A constraint of '{}' needs a rule sentence and the fields it reads", m_Type.m_Name);
 		ConstraintInfo& constraint = m_Type.m_Constraints.emplace_back();
 		constraint.Rule = rule;
 		for (std::string_view field : fields)
@@ -313,8 +567,12 @@ namespace Onyx {
 	template<typename T>
 	void TypeBuilder<T>::Finish()
 	{
-		// Stub until WP 2.2 (Arch D109): asserts instead of checking and completing the type
-		OX_CORE_ASSERT(false, "TypeBuilder::Finish of '{}' is completed by WP 2.2", m_Type.m_Name);
+		constexpr size_t MemberCount = CountAggregateMembers<T>();
+		Detail::CheckTypeDescription(m_Type, MemberCount);
+		m_Type.m_DefaultInstance =
+			ReflectedInstance(new T{}, ReflectedInstanceDeleter{ .Destroy = &Detail::DestroyReflectedInstance<T> });
+		m_Type.m_Clone = &Detail::CloneReflectedInstance<T>;
+		m_Type.m_Copy = &Detail::CopyReflectedInstance<T>;
 	}
 
 	namespace Detail {

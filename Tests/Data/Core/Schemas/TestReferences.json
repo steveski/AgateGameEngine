@@ -1,0 +1,35 @@
+{
+	"additionalProperties": false,
+	"description": "References to assets and entities.",
+	"properties": {
+		"Followers": {
+			"default": [],
+			"description": "Entities that follow this one. Each element is a 16-digit lowercase hex entity UUID or a \"$name\" batch reference.",
+			"items": {
+				"type": "string"
+			},
+			"type": "array",
+			"uniqueItems": true
+		},
+		"Materials": {
+			"default": [],
+			"description": "Materials per submesh. Each element is a 16-digit lowercase hex asset handle or an asset path. Asset type: Material.",
+			"items": {
+				"type": "string"
+			},
+			"type": "array",
+			"uniqueItems": true
+		},
+		"Mesh": {
+			"default": null,
+			"description": "Mesh to draw. A 16-digit lowercase hex asset handle, an asset path or null. Asset type: Mesh.",
+			"type": ["string", "null"]
+		},
+		"Target": {
+			"default": null,
+			"description": "Entity to follow. A 16-digit lowercase hex entity UUID, a \"$name\" batch reference or null.",
+			"type": ["string", "null"]
+		}
+	},
+	"type": "object"
+}

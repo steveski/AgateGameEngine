@@ -1,0 +1,19 @@
+{
+	"additionalProperties": false,
+	"description": "Labels for lookups.",
+	"properties": {
+		"Tags": {
+			"default": [],
+			"description": "Distinct labels.",
+			"items": {
+				"maxLength": 8,
+				"minLength": 1,
+				"type": "string"
+			},
+			"maxItems": 4,
+			"type": "array",
+			"uniqueItems": true
+		}
+	},
+	"type": "object"
+}

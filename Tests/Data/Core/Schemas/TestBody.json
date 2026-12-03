@@ -1,0 +1,107 @@
+{
+	"additionalProperties": false,
+	"description": "A test body with one field of every scalar kind.",
+	"properties": {
+		"Enabled": {
+			"default": true,
+			"description": "Takes part in the simulation.",
+			"type": "boolean"
+		},
+		"Friction": {
+			"default": 0.5,
+			"description": "Friction coefficient.",
+			"maximum": 10,
+			"minimum": 0,
+			"type": "number"
+		},
+		"Importance": {
+			"default": "Normal",
+			"description": "How much the body matters.",
+			"enum": ["Low", "Normal", "High"],
+			"type": "string"
+		},
+		"Label": {
+			"default": "Body",
+			"description": "Display label.",
+			"maxLength": 16,
+			"minLength": 1,
+			"type": "string"
+		},
+		"Layer": {
+			"default": 1,
+			"description": "Layer index.",
+			"maximum": 4294967295,
+			"minimum": 0,
+			"type": "integer"
+		},
+		"LockAxes": {
+			"default": [false, false, false],
+			"description": "Axes that do not move.",
+			"items": {
+				"type": "boolean"
+			},
+			"maxItems": 3,
+			"minItems": 3,
+			"type": "array"
+		},
+		"Mass": {
+			"default": 1,
+			"description": "Mass of a dynamic body. Units: kg.",
+			"maximum": 1000000,
+			"minimum": 0.001,
+			"type": "number"
+		},
+		"Priority": {
+			"default": 0,
+			"description": "Update priority.",
+			"maximum": 100,
+			"minimum": -100,
+			"type": "integer"
+		},
+		"Score": {
+			"default": 0,
+			"description": "Score so far.",
+			"maximum": 9007199254740991,
+			"minimum": -9007199254740991,
+			"type": "integer"
+		},
+		"Seed": {
+			"default": 0,
+			"description": "Random seed.",
+			"maximum": 9007199254740991,
+			"minimum": 0,
+			"type": "integer"
+		},
+		"Shape": {
+			"default": "Box",
+			"description": "Collision shape.",
+			"enum": ["Box", "Sphere", "Capsule"],
+			"type": "string"
+		},
+		"Size": {
+			"default": [1, 1],
+			"description": "Width and height. Units: m.",
+			"items": {
+				"exclusiveMinimum": 0,
+				"maximum": 3.4028235e+38,
+				"type": "number"
+			},
+			"maxItems": 2,
+			"minItems": 2,
+			"type": "array"
+		},
+		"Weights": {
+			"default": [0, 0, 0, 0],
+			"description": "Blend weights.",
+			"items": {
+				"maximum": 1,
+				"minimum": -1,
+				"type": "number"
+			},
+			"maxItems": 4,
+			"minItems": 4,
+			"type": "array"
+		}
+	},
+	"type": "object"
+}

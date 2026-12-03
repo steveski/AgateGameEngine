@@ -1,0 +1,55 @@
+{
+	"additionalProperties": false,
+	"description": "The coverage counters of one kind that one producer process counted (Arch D101).",
+	"properties": {
+		"Asserted": {
+			"default": {},
+			"description": "The IDs entered inside passing cases with checks, with their counts; empty for Commands.",
+			"type": "object"
+		},
+		"BuildID": {
+			"default": "",
+			"description": "The build ID of the producer.",
+			"type": "string"
+		},
+		"Entries": {
+			"default": {},
+			"description": "Every ID of the producer's universe with its count, zeros included.",
+			"type": "object"
+		},
+		"Kind": {
+			"default": "Commands",
+			"description": "What the dump counts.",
+			"enum": ["Commands", "LuaBindings", "ComponentFields", "Components"],
+			"type": "string"
+		},
+		"Pid": {
+			"default": 0,
+			"description": "The process ID of the counting process.",
+			"maximum": 4294967295,
+			"minimum": 0,
+			"type": "integer"
+		},
+		"Producer": {
+			"default": "",
+			"description": "Fixed identity of the producing program, such as OnyxPlayer.",
+			"type": "string"
+		},
+		"Project": {
+			"default": "",
+			"description": "The only project the counting process opened, else empty.",
+			"type": "string"
+		},
+		"TestCase": {
+			"default": "",
+			"description": "The doctest case that wrote or recorded the dump.",
+			"type": "string"
+		},
+		"UniverseHash": {
+			"default": "",
+			"description": "FNV-1a 64 of the IDs of Entries joined by newlines, as 16 lowercase hex digits.",
+			"type": "string"
+		}
+	},
+	"type": "object"
+}

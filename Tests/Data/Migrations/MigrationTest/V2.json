@@ -1,0 +1,9 @@
+{
+	"FormatVersion": 2,
+	"Label": {
+		"Text": "Crate",
+		"Visible": true
+	},
+	"Scale": [2.5, 2.5, 2.5],
+	"Type": "MigrationTest"
+}

@@ -1,0 +1,19 @@
+{
+	"additionalProperties": false,
+	"description": "Parameters of a test command.",
+	"properties": {
+		"Overwrite": {
+			"default": false,
+			"description": "Replaces existing files.",
+			"type": "boolean"
+		},
+		"Sources": {
+			"description": "Files to import.",
+			"maxLength": 256,
+			"minLength": 1,
+			"type": "string"
+		}
+	},
+	"required": ["Sources"],
+	"type": "object"
+}
