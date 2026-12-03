@@ -626,7 +626,9 @@ def _find_gate_record(root: Path, tree: str) -> tuple[GateRecord | None, str]:
         try:
             failed_record = read_gate_record(failed)
         except (OSError, OnyxJSON.JSONError) as error:
-            return None, f"the newest wp gate run of the staged tree {tree} failed, and its record cannot be read: {error}"
+            return None, (
+                f"the newest wp gate run of the staged tree {tree} failed, and its record cannot be read: {error}"
+            )
         failed_steps = [str(number) for number, step in enumerate(failed_record.steps, 1) if step.result == "Failed"]
         where = f" (failed steps: {', '.join(failed_steps)})" if failed_steps else ""
         return None, (
@@ -764,8 +766,8 @@ def command_post_commit(root: Path) -> int:
           "(Arch §17.3), so 'PreCommit.py audit' and every --gate phase will fail on it:", file=sys.stderr)
     for problem in problems:
         print(f"  - {problem}", file=sys.stderr)
-    print("PreCommit post-commit: take it back with 'git reset --soft HEAD@{1}' (an amended commit returns to the commit "
-          "it replaced), then commit through the gate again", file=sys.stderr)
+    print("PreCommit post-commit: take it back with 'git reset --soft HEAD@{1}' (an amended commit returns to the "
+          "commit it replaced), then commit through the gate again", file=sys.stderr)
     return EXIT_FAILED
 
 
@@ -1646,7 +1648,8 @@ def _case_newest_verdict(harness: _Harness) -> None:
     state = OnyxGit.working_tree_state(repository, "main")
     approve = ReviewRecord("approve", "reviewer-a", "2.1", state.patch_id, state.tree_hash)
     OnyxJSON.write_file(OnyxGit.review_record_path(repository, approve.record_id()), approve.to_json())
-    harness.refused(repository, harness.commit(repository, message), head, "a changes verdict of this very patch stands",
+    harness.refused(repository, harness.commit(repository, message), head,
+                    "a changes verdict of this very patch stands",
                     "an approve beside a changes verdict of the same patch")
     again = harness.review(repository, "2.1", reviewer="reviewer-b")
     _expect("removed 2.1-changes-" in again.stdout, f"a later approve replaces the changes verdict:\n{again.stdout}")

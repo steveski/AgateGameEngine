@@ -1,5 +1,5 @@
 # The file-hygiene lint (docs/Design/Testing.md §9.5, §18, §19; docs/Architecture.md §2, §3.5): Scripts/CheckFiles.py
-# files over every file of the tree (rules F1-F17), its self-test, and "Lint: configure makes no downloads".
+# files over every file of the tree (rules F1-F18), its self-test, and "Lint: configure makes no downloads".
 ox_add_script_test(NAME "Lint: files" LABEL lint SCRIPT Scripts/CheckFiles.py ARGS files)
 ox_add_script_test(NAME "Lint: CheckFiles self-test" LABEL lint SCRIPT Scripts/CheckFiles.py ARGS --self-test)
 

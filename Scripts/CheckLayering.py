@@ -1635,7 +1635,8 @@ def _cases(rules: Rules, scratch: Path) -> list[tuple[str, Callable[[], None]]]:
                     f"{engine}/Renderer/Frame.cpp": pch + "void Submit(vk::Queue queue);\n",
                     f"{engine}/RHI/DeviceWait.cpp": pch + "#include <vulkan/vulkan.hpp>\n"
                     "void F() { vk::Device d; d.waitIdle(); }\n",
-                    "Tests/Unit/RHI/VulkanTests.cpp": pch + "#include <vulkan/vulkan_raii.hpp>\nvk::Instance instance;\n",
+                    "Tests/Unit/RHI/VulkanTests.cpp": pch + "#include <vulkan/vulkan_raii.hpp>\n"
+                    "vk::Instance instance;\n",
                     f"{engine}/Physics/Internal/JoltLayers.h": "#pragma once\n#include <miniaudio.h>\n",
                 },
                 {

@@ -7,7 +7,11 @@ The commit gate binds tests and reviews to content, never to commits:
 - A GateRecord (RunTests.py --gate) names the tree hash of the tested working tree, and a ReviewRecord
   (PreCommit.py record-review) the patch-id of the reviewed change. Both stage the working tree into a temporary
   index: a copy of the real index under <git-common-dir>/onyx/tmp/ (GIT_INDEX_FILE), then 'git add -A', so the real
-  index stays untouched and untracked files that are not ignored count, as they will in the commit.
+  index stays untouched and untracked files that are not ignored count, as they will in the commit. 'git add -A'
+  also decides whether a moved gitlink counts: while a submodule's .gitmodules entry says 'ignore = all', git 2.56's
+  leaves the gitlink at its staged commit when the submodule's repository moves to another (only 'git add --force'
+  stages the new one; 'diff.ignoreSubmodules' and 'submodule.<name>.ignore' change nothing there), so the staged
+  working tree, like a commit staged with 'git add -A', holds that move only once 'git add --force' has staged it.
 - The records live under <git-common-dir>/onyx/gates/ and <git-common-dir>/onyx/reviews/, which every worktree of
   the repository shares; nothing there is ever committed. A gate run writes its GateRecord through
   store_gate_record(): a passed run as <TreeHash>-<gate>.json (removing <TreeHash>-<gate>.failed.json), a failed run
@@ -48,6 +52,10 @@ configuration, environment and replacement refs (below) its user has, and at any
 The other settings of a diff change no patch-id: 'diff.orderFile' reorders files, which '--stable' ignores; the
 hunk-header settings ('diff.<driver>.xfuncname') change only the '@@' lines, which patch-id skips; the colour,
 statistics and word-diff settings stay unused; and '--stable' overrides 'patchid.stable' and 'patchid.verbatim'.
+The name diffs of staged_files() and changed_files() pass '--ignore-submodules=none' as well, so they list every
+gitlink change between their two trees whatever 'diff.ignoreSubmodules' or a submodule's 'ignore' setting says, as
+NewWorkPackage.py check does; the staged working tree of changed_files() holds a moved gitlink as 'git add -A' stages
+it (above).
 patch-id ignores line numbers and whitespace but hashes the three context lines around each hunk, so a review stays
 valid across a rebase only while the rebased base leaves those lines alone. Mode changes, renames and binary changes
 take part in the patch-id. The global option 'git --attr-source=<tree>' arrived in git 2.41 (its release notes), so
@@ -727,7 +735,12 @@ def commit_patch_id(root: str | os.PathLike[str], rev: str) -> str:
 
 
 def _diff_names(root: str | os.PathLike[str], args: Sequence[str]) -> list[str]:
-    output = run_git(["-c", "core.quotePath=true", "diff", "--name-only", "-z", "--no-renames", *args], root)
+    """The names that 'git diff --name-only' lists for args, renames as a deletion and an addition, and every gitlink
+    change ('--ignore-submodules=none': 'diff.ignoreSubmodules' or a submodule's 'ignore' setting would hide one)."""
+    output = run_git(
+        ["-c", "core.quotePath=true", "diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", *args],
+        root,
+    )
     return [name for name in output.split("\0") if name]
 
 
@@ -738,8 +751,8 @@ def _filter_options(diff_filter: str | None) -> list[str]:
 def staged_files(root: str | os.PathLike[str], diff_filter: str | None = "ACMR") -> list[str]:
     """The files that 'git diff --cached --name-only --diff-filter=<diff_filter> HEAD' lists (every staged file
     before the first commit), repository-relative with "/" separators: what a lint's --staged option checks, reading
-    each file from the working tree. Renames count as a deletion and an addition; diff_filter None lists every
-    change, deletions included."""
+    each file from the working tree. Renames count as a deletion and an addition, and a gitlink change counts whatever
+    the submodule configuration says; diff_filter None lists every change, deletions included."""
     head = head_commit(root)
     base = commit_tree(root, head) if head else empty_tree(root)
     return _diff_names(root, ["--cached", *_filter_options(diff_filter), base, "--"])
@@ -748,7 +761,11 @@ def staged_files(root: str | os.PathLike[str], diff_filter: str | None = "ACMR")
 def changed_files(root: str | os.PathLike[str], base: str = "main", diff_filter: str | None = "ACMR") -> list[str]:
     """The files that differ between the merge base of base and HEAD and the working tree staged into a temporary
     index (untracked files that are not ignored count), filtered by diff_filter (None: every change): what a lint's
-    --changed [--base REF] option checks. Renames count as a deletion and an addition."""
+    --changed [--base REF] option checks. Renames count as a deletion and an addition, and every gitlink change
+    between the two trees counts whatever the submodule configuration says (an embedded repository included, which
+    'git add -A' stages as a gitlink); a gitlink whose submodule's repository moved to another commit counts as
+    'git add -A' stages it, which under a .gitmodules 'ignore = all' (git 2.56) is only once 'git add --force' has
+    staged it (see the module documentation)."""
     base_commit = merge_base(root, base)
     old_tree = commit_tree(root, base_commit) if base_commit else empty_tree(root)
     return _diff_names(root, [*_filter_options(diff_filter), old_tree, _stage_working_tree(root), "--"])
@@ -1411,7 +1428,68 @@ def _case_changed_files(sandbox: _Sandbox) -> None:
     _expect_equal(
         sorted(changed_files(repository, "main", None)), ["Kept.txt", "New/Untracked.txt", "Removed.txt"], "no filter"
     )
-    _expect_equal(sandbox.git(repository, "diff", "--cached", "--name-only"), "", "the real index stays empty")
+    real_index = sandbox.git(repository, "diff", "--cached", "--name-only", "--ignore-submodules=none")
+    _expect_equal(real_index, "", "the real index stays empty")
+
+
+def _tree_after_add_all(sandbox: _Sandbox, repository: Path) -> str:
+    """'git write-tree' after a plain 'git add --all' into a copy of the real index, made without the helpers."""
+    index = Path(sandbox.git(repository, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    copy = sandbox.scratch / "AddAllIndex"
+    shutil.copy2(index, copy)
+    try:
+        environment = {"GIT_INDEX_FILE": os.fspath(copy)}
+        run_git([*SELF_TEST_GIT_OPTIONS, "add", "--all"], repository, env=environment)
+        return run_git([*SELF_TEST_GIT_OPTIONS, "write-tree"], repository, env=environment).strip()
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+def _case_gitlink_names(sandbox: _Sandbox) -> None:
+    """staged_files and changed_files list a gitlink change that a submodule setting hides from a plain name diff:
+    diff.ignoreSubmodules=all in the repository's configuration, or 'ignore = all' in the submodule's .gitmodules
+    entry. Once Lib is committed at the merge base and its repository moves to another commit, the staged working tree
+    is exactly what 'git add --all' stages, so changed_files lists the move as that does (git 2.56's leaves the gitlink
+    at its staged commit under the .gitmodules entry), and both lists hold it once 'git add --force' has staged it."""
+    for setting in ("diff.ignoreSubmodules=all", "ignore = all in .gitmodules"):
+        repository = sandbox.repository("Gitlinks")
+        sandbox.write(repository, "File.txt", "one\n")
+        sandbox.commit_all(repository, "Base")
+        sandbox.git(repository, "switch", "--quiet", "-c", "wp/2.2-probe")
+        expected = ["Lib"]
+        if setting.startswith("diff."):
+            sandbox.git(repository, "config", "diff.ignoreSubmodules", "all")
+        else:
+            entry = '[submodule "Lib"]\n\tpath = Lib\n\turl = ../Lib\n\tignore = all\n'
+            sandbox.write(repository, ".gitmodules", entry)
+            sandbox.git(repository, "add", ".gitmodules")
+            expected = [".gitmodules", "Lib"]
+        # Lib is an embedded repository with a commit, which 'git add' stages as a gitlink.
+        library = repository / "Lib"
+        library.mkdir()
+        sandbox.git(library, "init", "--quiet")
+        sandbox.write(library, "Inner.txt", "inner\n")
+        sandbox.commit_all(library, "Inner")
+        _expect_equal(sorted(changed_files(repository)), expected, f"changed_files, Lib untracked, under {setting}")
+        sandbox.git(repository, "-c", "advice.addEmbeddedRepo=false", "add", "Lib")
+        hidden = sandbox.git(repository, "diff", "--cached", "--name-only", "HEAD", "--", "Lib")
+        _expect_equal(hidden, "", f"{setting} hides the staged gitlink from 'git diff --cached --name-only'")
+        _expect_equal(sorted(staged_files(repository)), expected, f"staged_files under {setting}")
+        _expect_equal(sorted(changed_files(repository)), expected, f"changed_files, Lib staged, under {setting}")
+        sandbox.commit_staged(repository, "Lib")
+        sandbox.git(repository, "branch", "--force", "main", "HEAD")
+        sandbox.write(library, "Inner.txt", "moved\n")
+        moved = sandbox.commit_all(library, "Moved")
+        added_tree = _tree_after_add_all(sandbox, repository)
+        _expect_equal(working_tree_hash(repository), added_tree, f"the staged working tree, Lib moved, under {setting}")
+        added = sandbox.git(repository, "ls-tree", "--object-only", added_tree, "--", "Lib").strip()
+        if setting.startswith("diff."):
+            _expect_equal(added, moved, "'git add --all' stages the moved gitlink under diff.ignoreSubmodules=all")
+        listed = ["Lib"] if added == moved else []
+        _expect_equal(changed_files(repository), listed, f"changed_files, Lib moved, under {setting}")
+        sandbox.git(repository, "add", "--force", "--", "Lib")
+        _expect_equal(staged_files(repository), ["Lib"], f"staged_files, the moved Lib forced, under {setting}")
+        _expect_equal(changed_files(repository), ["Lib"], f"changed_files, the moved Lib forced, under {setting}")
 
 
 _SETTINGS_THAT_CHANGE_DIFFS: Final[tuple[tuple[str, Mapping[str, str], Mapping[str, str]], ...]] = (
@@ -1791,6 +1869,8 @@ def _run_self_test() -> int:
         ("patch-ids against the merge base equal the committed patch", _case_patch_ids),
         ("staged_tree_hash, staged_patch_id and staged_files read the hook's index", _case_staged),
         ("changed_files: merge base to the staged working tree", _case_changed_files),
+        ("staged_files and changed_files list a gitlink under diff.ignoreSubmodules=all or a .gitmodules ignore; a "
+         "moved one as 'git add --all' stages it, and once 'git add --force' staged it", _case_gitlink_names),
         ("patch-ids ignore the diff, colour, abbreviation, attribute, binary-detection and submodule configuration "
          "and GIT_DIFF_OPTS; info/attributes is refused", _case_configuration_independence),
         ("replacement refs change no patch-id, tree, message or history that the helpers read",

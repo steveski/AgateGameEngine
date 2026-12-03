@@ -73,11 +73,19 @@ Examples/Trifall/ skips F1-F4 (Arch D114). C, C++ and GLSL are read after stripp
        ${ScenarioDir}, ${TempDir} or ${InputsDir}; no decoded string of any line (keys included, Expect pointers
        excluded) contains /home/, /Users/, /root/ or <drive>:/Users/ (<drive>:\\Users\\); every line is a JSON object
        (Arch D95).
+  F18  In the C and C++ files of Tests/**, every doctest test case outside a preprocessor directive (TEST_CASE,
+       TEST_CASE_CLASS, TEST_CASE_FIXTURE, TEST_CASE_TEMPLATE, TEST_CASE_TEMPLATE_DEFINE and the SCENARIO forms, also
+       spelled DOCTEST_...) is named by string literals, adjacent ones joined and only decorators ('* ...') after
+       them, and the name they spell (escapes decoded, raw literals included) holds no ';': the pinned
+       doctestAddTests.cmake reads the --list-test-cases output as a CMake list, so CTest would register the parts
+       of such a name, which select no case, and the case would never run (Testing.md §2.4). No preprocessor
+       directive but an #include or #import names one of these macros: the cases of a macro that wraps or aliases
+       one have names that this scan never reads, so such a macro needs F18 extended first.
 
 Commands:
   files [--staged | --changed [--base REF]] [PATH ...]
                    Check the files (all candidates, the staged ones or the changed ones, narrowed to PATHs) against
-                   F1-F17. --staged selects 'git diff --cached --name-only --diff-filter=ACMR HEAD' (every staged
+                   F1-F18. --staged selects 'git diff --cached --name-only --diff-filter=ACMR HEAD' (every staged
                    file while HEAD does not exist yet); --changed the files changed since the merge base of --base
                    (default main) and HEAD, untracked files that are not ignored included; files are read from the
                    working tree.
@@ -1002,6 +1010,7 @@ class _FileCheck:
                 self.check_determinism()
             if path.startswith("Tests/"):
                 self.check_pending()
+                self.check_case_names()
             if is_onyx_code(path):
                 self.check_identifiers(_c_identifiers(self.lexed))
         if path.startswith(SANITIZER_DIRECTORY) and (path.endswith(".supp") or path.endswith("/" + IGNORELIST)):
@@ -1164,7 +1173,7 @@ class _FileCheck:
                     "(Arch D87)"
                 )
 
-    # F7-F10, F13 ------------------------------------------------------------------------------------------------------
+    # F7-F10, F13, F18 -------------------------------------------------------------------------------------------------
 
     def check_pragma_and_pch(self) -> None:
         if not (is_onyx_code(self.path) or self.path.startswith(INTEGRATION_DIRECTORY)):
@@ -1238,6 +1247,33 @@ class _FileCheck:
                     "F13",
                     "OX_TEST_PENDING takes one string literal naming a work package \"N.k\" (Testing.md §2.4, T17)",
                 )
+
+    def check_case_names(self) -> None:
+        for line, name in _test_case_names(self.lexed):
+            if name is None:
+                self.report(
+                    line,
+                    "F18",
+                    "the test case's name is not string literals followed at most by decorators, so no check can "
+                    "read it for ';' (Testing.md §2.4)",
+                )
+            elif ";" in name:
+                shown = name.encode("utf-8", "backslashreplace").decode("utf-8")
+                self.report(
+                    line,
+                    "F18",
+                    f"the test case name \"{shown}\" holds a ';': CTest splits a discovered name there, so its parts "
+                    "select no case and the case never runs; join the clauses with ',', 'while' or 'and' "
+                    "(Testing.md §2.4)",
+                )
+        for line, macro in _case_macro_directives(self.lexed):
+            self.report(
+                line,
+                "F18",
+                f"a preprocessor directive names the doctest case macro {macro}, so the cases of the macro it defines "
+                "would be registered under names that no check reads for ';'; use the case macros directly, or "
+                "extend rule F18 to that macro first (Testing.md §2.4, §9.5)",
+            )
 
     def check_identifiers(self, identifiers: Iterable[Identifier]) -> None:
         reported: set[tuple[int, str]] = set()
@@ -1819,6 +1855,144 @@ def pending_markers(root: Path, files: Iterable[str]) -> list[PendingMarker]:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# F18: test-case names
+
+
+_CASE_MACRO_NAMES: Final = (
+    r"TEST_CASE_TEMPLATE_DEFINE|TEST_CASE_TEMPLATE|TEST_CASE_FIXTURE|TEST_CASE_CLASS|TEST_CASE"
+    r"|SCENARIO_TEMPLATE_DEFINE|SCENARIO_TEMPLATE|SCENARIO_METHOD|SCENARIO_CLASS|SCENARIO"
+)
+"""The doctest macros that register a test case under a name, as a regular-expression alternation (longest first)."""
+
+_CASE_MACRO: Final = re.compile(rf"\b(?:DOCTEST_)?(?P<macro>{_CASE_MACRO_NAMES})\s*\(")
+"""A call of a case macro: the name is its first argument, or the second for TEST_CASE_FIXTURE and SCENARIO_METHOD,
+whose first names the fixture class (TEST_CASE_TEMPLATE_INVOKE and _APPLY name no case). SUBCASE names never reach
+CTest."""
+
+_CASE_MACRO_NAME: Final = re.compile(rf"\b(?:DOCTEST_)?(?:{_CASE_MACRO_NAMES})\b")
+"""A case macro named as a whole token, called or not, as a macro definition that wraps or aliases it names it."""
+
+_INCLUDE_DIRECTIVE: Final = re.compile(r"[ \t]*#[ \t]*(?:include|include_next|import)\b")
+"""The first line of a directive whose header name LexedSource.code keeps: a file name, not a macro."""
+
+_FIXTURE_CASE_MACROS: Final = frozenset({"TEST_CASE_FIXTURE", "SCENARIO_METHOD"})
+_NAME_LITERAL: Final = re.compile(
+    r"\s*(?:\"(?P<body>(?:[^\"\\\n]|\\[\s\S])*)\""
+    r"|R\"(?P<delimiter>[^()\\\s\"]{0,16})\((?P<raw>[\s\S]*?)\)(?P=delimiter)\")"
+)
+"""A string literal of a test-case name, after whitespace: an ordinary one (line splices included) or a raw one."""
+
+_ESCAPE: Final = re.compile(
+    r"\\(?:(?P<octal>[0-7]{1,3})|x(?P<hex>[0-9A-Fa-f]+)|u(?P<short>[0-9A-Fa-f]{4})|U(?P<long>[0-9A-Fa-f]{8})|\n"
+    r"|(?P<other>[\s\S]))"
+)
+_SIMPLE_ESCAPES: Final = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}
+
+
+def _c_string_value(body: str) -> str:
+    """The text that the body of an ordinary C or C++ string literal stands for: simple, octal, hexadecimal and
+    universal escapes decoded, line splices removed."""
+
+    def decode(match: re.Match[str]) -> str:
+        if match.group("octal") is not None:
+            return chr(int(match.group("octal"), 8))
+        number = match.group("hex") or match.group("short") or match.group("long")
+        if number is not None:
+            return chr(min(int(number, 16), 0x10FFFF))
+        other = match.group("other")
+        return "" if other is None else _SIMPLE_ESCAPES.get(other, other)
+
+    return _ESCAPE.sub(decode, body)
+
+
+def _directive_lines(code: str) -> set[int]:
+    """The 1-based lines of the preprocessor directives of code, their continuation lines included."""
+    lines = code.split("\n")
+    numbers: set[int] = set()
+    index = 0
+    while index < len(lines):
+        if lines[index].lstrip().startswith("#"):
+            numbers.add(index + 1)
+            while lines[index].rstrip().endswith("\\") and index + 1 < len(lines):
+                index += 1
+                numbers.add(index + 1)
+        index += 1
+    return numbers
+
+
+def _macro_arguments(code: str, open_parenthesis: int) -> list[tuple[int, int]]:
+    """The (start, end) offsets of the arguments of the macro call whose '(' is at open_parenthesis, split as the
+    preprocessor splits them, at the commas outside nested parentheses (code holds no literal contents); an unclosed
+    call ends at the end of code."""
+    arguments: list[tuple[int, int]] = []
+    depth = 0
+    start = open_parenthesis + 1
+    for position in range(open_parenthesis + 1, len(code)):
+        character = code[position]
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            if depth == 0:
+                arguments.append((start, position))
+                return arguments
+            depth -= 1
+        elif character == "," and depth == 0:
+            arguments.append((start, position))
+            start = position + 1
+    arguments.append((start, len(code)))
+    return arguments
+
+
+def _test_case_names(lexed: CheckLayering.LexedSource) -> list[tuple[int, str | None]]:
+    """(line, name) of every doctest test case that a C or C++ text registers outside preprocessor directives: the
+    name is the text of the string literals that open its name argument (adjacent ones joined), which only doctest
+    decorators ('* doctest::skip()', '* OX_TEST_PENDING("N.k")') may follow, and None for a name argument of another
+    form, which no source scan can read. The line is that of the name's first literal, else of the macro."""
+    directive_lines = _directive_lines(lexed.code)
+    text = lexed.code_with_literals
+    names: list[tuple[int, str | None]] = []
+    for match in _CASE_MACRO.finditer(lexed.code):
+        line = lexed.line_of(match.start())
+        if line in directive_lines:
+            continue
+        arguments = _macro_arguments(lexed.code, match.end() - 1)
+        index = 1 if match.group("macro") in _FIXTURE_CASE_MACROS else 0
+        if index >= len(arguments):
+            names.append((line, None))
+            continue
+        start, end = arguments[index]
+        pieces: list[str] = []
+        position = start
+        while (literal := _NAME_LITERAL.match(text, position, end)) is not None:
+            if not pieces:
+                line = lexed.line_of(literal.start() + len(literal.group(0)) - len(literal.group(0).lstrip()))
+            body = literal.group("body")
+            pieces.append(_c_string_value(body) if body is not None else literal.group("raw"))
+            position = literal.end()
+        rest = text[position:end].strip()
+        names.append((line, "".join(pieces) if pieces and (not rest or rest.startswith("*")) else None))
+    return names
+
+
+def _case_macro_directives(lexed: CheckLayering.LexedSource) -> list[tuple[int, str]]:
+    """(line, macro) of every line of a preprocessor directive (continuation lines included, #include and #import
+    header names excepted) that names a case macro outside comments and literals: a macro defined so registers cases
+    under names that _test_case_names() never sees, as '#define OX_CASE(name) TEST_CASE(name)' or an alias without
+    arguments would."""
+    lines = lexed.code.split("\n")
+    found: list[tuple[int, str]] = []
+    include = False
+    for number in sorted(_directive_lines(lexed.code)):
+        text = lines[number - 1]
+        if text.lstrip().startswith("#"):  # the first line of a directive
+            include = _INCLUDE_DIRECTIVE.match(text) is not None
+        match = None if include else _CASE_MACRO_NAME.search(text)
+        if match is not None:
+            found.append((number, match.group(0)))
+    return found
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # Checking files
 
 
@@ -1842,7 +2016,7 @@ def _rule_order(rule: str) -> int:
 
 
 def check_paths(context: CheckContext, paths: Sequence[str]) -> list[Violation]:
-    """Applies F1-F17 to the repository-relative paths (files that exist under context.root)."""
+    """Applies F1-F18 to the repository-relative paths (files that exist under context.root)."""
     attributes = git_attributes(context.root, paths)
     violations: list[Violation] = []
     for path in paths:
@@ -2001,7 +2175,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-test", action="store_true", help="run the offline self-test")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     files = commands.add_parser(
-        "files", prog="CheckFiles.py files", help="check files against F1-F17", description="Check files against F1-F17"
+        "files", prog="CheckFiles.py files", help="check files against F1-F18", description="Check files against F1-F18"
     )
     selection = files.add_mutually_exclusive_group()
     selection.add_argument("--staged", action="store_true", help="check the staged files (git diff --cached HEAD)")
@@ -2182,6 +2356,33 @@ class _Sandbox:
 
 _GITATTRIBUTES: Final = "* text=auto eol=lf\n*.bat text eol=crlf\n*.png binary\n*.spv binary\n"
 _PCH: Final = '#include "oxpch.h"\n'
+_CASE_NAMES_SOURCE: Final = (
+    _PCH
+    + 'TEST_CASE("Name: one; two")\n{\n}\n'
+    + 'TEST_CASE(\n\t"Name: a long name, "\n\t"split; over lines" * OX_TEST_PENDING("2.4"))\n{\n}\n'
+    + 'TEST_CASE_FIXTURE(Fixture, "Name: fixture\\x3b escaped")\n{\n}\n'
+    + 'TEST_CASE_TEMPLATE(R"(Name: raw; template)", T, int, float)\n{\n}\n'
+    + 'SCENARIO("Name: scenario;")\n{\n}\n'
+    + "TEST_CASE(kName)\n{\n}\n"
+    + 'TEST_CASE("Name: " OX_SUFFIX)\n{\n}\n'
+    + '// TEST_CASE("Name: a comment; ignored")\n'
+    + 'TEST_CASE("Name: clean, while it passes" * doctest::description("a; b"))\n{\n'
+    + '\tSUBCASE("Name: a subcase; never registered")\n\t{\n\t}\n'
+    + '\tconst char* text = "TEST_CASE(\\"x; y\\")";\n}\n'
+    + "#define OX_CASE(name) \\\n\tTEST_CASE(name)\n"
+    + "#define OX_SCENARIO DOCTEST_SCENARIO\n"
+    + "#define OX_INVOKE TEST_CASE_TEMPLATE_INVOKE\n"
+    + '#include "Tests/Support/TEST_CASE.h" // TEST_CASE("Name: in a comment; ignored")\n'
+    + '#pragma message("TEST_CASE(\\"Name: in a string; ignored\\")")\n'
+    + "TEST_CASE_TEMPLATE_INVOKE(Types, int);\n"
+    + 'DOCTEST_TEST_CASE("Name: spelled; with the prefix")\n{\n}\n'
+)
+"""A test source for rule F18, whose violations _cases() names by a fragment of their line."""
+
+
+def _line_of(text: str, fragment: str) -> int:
+    """The 1-based line of the first occurrence of fragment in text."""
+    return text[: text.index(fragment)].count("\n") + 1
 
 
 def _known_issue(identifier: str, status: str = "Open") -> str:
@@ -2229,6 +2430,20 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
         return run
 
     pch = _PCH
+    case_names = "Tests/Unit/Core/CaseNameTests.cpp"
+    case_names_text = _CASE_NAMES_SOURCE
+    case_name_violations = (
+        '"Name: one; two"',
+        '"Name: a long name, "',
+        '"Name: fixture\\x3b escaped"',
+        'R"(Name: raw; template)"',
+        '"Name: scenario;"',
+        "TEST_CASE(kName)",
+        "TEST_CASE(\"Name: \" OX_SUFFIX)",
+        "\tTEST_CASE(name)",
+        "#define OX_SCENARIO",
+        '"Name: spelled; with the prefix"',
+    )
     engine = "Onyx/Source/Onyx"
     lighting = "Onyx/Shaders/Include/Lighting.glslh"
     clock_tests = "Tests/Unit/Core/ClockTests.cpp"
@@ -2462,6 +2677,16 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
                     "TEST_CASE(\"Log: rolls over\" * OX_TEST_PENDING(\"2.x\"))\n{\n}\n",
                 },
                 {("Tests/Unit/Core/LogTests.cpp", 5, "F13")},
+            ),
+        ),
+        (
+            "F18: a ';' in a test-case name fails (split over lines, escaped, raw, fixture, template, scenario and "
+            "DOCTEST_ forms), and so do a name of other tokens and a #define that wraps or aliases a case macro; a "
+            "';' in a comment, a string, a decorator or a SUBCASE passes, and so does a case macro in a directive's "
+            "comment, string or header name",
+            tree(
+                {case_names: case_names_text},
+                {(case_names, _line_of(case_names_text, fragment), "F18") for fragment in case_name_violations},
             ),
         ),
         (

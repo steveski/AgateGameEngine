@@ -8,9 +8,13 @@ AgentDocsRules: the hard-rule sentences of Arch §17.1, the required headings, t
 PlannedScripts and PlannedCommands, Arch D112). It fails on:
 - AGENTS.md missing or longer than Agents.MaximumLines (200), a required "## " section heading missing, a first "## "
   section other than the hard rules, or a hard rule that is not exactly its item of that section's numbered list:
-  item k (written 'k.' or 'k)', its continuation lines joined up to a blank line or the next item) must equal hard
-  rule k after every whitespace run of both texts has become one space, so line breaks and list indentation do not
-  matter, while a qualifier, an appended exception, a missing, repeated or extra item each fail;
+  item k (written 'k.' or 'k)', with its continuation lines and every indented line after it up to the next item,
+  after a blank line too: a continuation paragraph, a fenced block or an indented heading of any level, which ends
+  the section only where no item is open) must equal hard rule k after every whitespace run of both texts has become
+  one space, so line breaks and list indentation do not matter, while a qualifier, an exception appended to its text
+  or in an indented paragraph or heading of its own, and a missing, repeated or extra item each fail (text that ends
+  an item, a first-column heading or fence or a first-column line after a blank line, belongs to no rule and is
+  compared with none, the paragraph after the list as much as such text between two rules, which reviews check);
 - CLAUDE.md missing or without the line "@AGENTS.md" outside code blocks;
 - a skill directory .claude/skills/<name>/ without SKILL.md; a SKILL.md with Skills.LinesBelow (150) lines or more,
   without YAML frontmatter that starts on its first line, with frontmatter this script cannot read, whose "name" is
@@ -598,34 +602,58 @@ class NumberedItem:
 _NUMBERED_ITEM_PATTERN: Final = re.compile(r" {0,3}([0-9]{1,9})[.)][ \t]+(\S.*)")
 
 
-def numbered_items(document: Document, headings: Sequence[Heading], heading: Heading) -> list[NumberedItem]:
-    """The ordered-list items of the section under heading, outside fenced code blocks: an item starts with
-    '<number>.' or '<number>)' and runs over its continuation lines up to a blank line, the next item or the next
-    heading."""
-    end = len(document.lines)
-    for other in headings:
-        if other.line > heading.line and other.level <= heading.level:
-            end = other.line - 1
-            break
+def numbered_items(document: Document, heading: Heading) -> list[NumberedItem]:
+    """The ordered-list items of the section under heading: an item starts with '<number>.' or '<number>)' outside
+    fenced code blocks and runs up to the next item. It holds its continuation lines and every indented line that
+    follows, after a blank line too: a continuation paragraph, a fenced code block or an indented heading of any level,
+    which Markdown renders inside the item once it is indented to the item's content and which a reader of the raw
+    text takes for part of the item at any indentation. A heading or a fence that opens in the first column ends the
+    item, and so does any line that starts in the first column after a blank line. The section ends at the next
+    heading of its level or a higher one that no item holds: one in the first column, or an indented one where no item
+    is open (after a first-column paragraph, say), so an indented '## ' heading below an item joins that item instead
+    of ending the section before the item's scan sees it."""
     items: list[NumberedItem] = []
     current: tuple[int, int, list[str]] | None = None
+    after_blank = False
+    in_fence = False
+    fence_in_item = False
 
     def flush() -> None:
         if current is not None:
             items.append(NumberedItem(current[0], current[1], normalize_whitespace(" ".join(current[2]))))
 
-    for index in range(heading.line, end):
+    for index in range(heading.line, len(document.lines)):
         line = document.lines[index]
-        if document.kinds[index] != TEXT_LINE or not line.strip() or _HEADING_PATTERN.match(line) is not None:
-            flush()
-            current = None
+        kind = document.kinds[index]
+        if in_fence:  # a line of an open fenced code block, its closing fence included
+            if fence_in_item and current is not None:
+                current[2].append(line)
+            in_fence = kind != FENCE_LINE
             continue
-        match = _NUMBERED_ITEM_PATTERN.fullmatch(line.rstrip())
-        if match is not None:
+        if not line.strip():
+            after_blank = True
+            continue
+        indented = line[0] in " \t"
+        title = _HEADING_PATTERN.match(line)
+        if title is not None and len(title.group(1)) <= heading.level and (current is None or not indented):
+            break  # the next section's heading, which no item holds
+        if kind == FENCE_LINE:  # an opening fence
+            in_fence = True
+            fence_in_item = current is not None and indented
+            if fence_in_item and current is not None:
+                current[2].append(line)
+            else:
+                flush()
+                current = None
+        elif (match := _NUMBERED_ITEM_PATTERN.fullmatch(line.rstrip())) is not None:
             flush()
             current = (int(match.group(1)), index + 1, [match.group(2)])
-        elif current is not None:
+        elif current is not None and (indented or (not after_blank and title is None)):
             current[2].append(line)
+        else:
+            flush()
+            current = None
+        after_blank = False
     flush()
     return items
 
@@ -1124,7 +1152,7 @@ class Checker:
             where = "the document"
         else:
             items = {}
-            for item in numbered_items(document, headings, hard_rules):
+            for item in numbered_items(document, hard_rules):
                 items.setdefault(item.number, []).append(item)
             where = f"the '## {rules.hard_rules_heading}' section"
         for number, sentence in enumerate(rules.hard_rules, 1):
@@ -1351,7 +1379,8 @@ class Checker:
             for entry in sorted(skills.iterdir(), key=lambda item: item.name):
                 if entry.is_dir():
                     for file in sorted(entry.rglob("*.md")):
-                        document = self.read_document(file.relative_to(self.root).as_posix()) if file.is_file() else None
+                        relative = file.relative_to(self.root).as_posix()
+                        document = self.read_document(relative) if file.is_file() else None
                         if document is not None:
                             documents.append(document)
         template = self.rules.template
@@ -2192,6 +2221,42 @@ def _self_test_cases(fixtures: _Fixtures) -> list[tuple[str, Callable[[], None]]
         _expect_findings(check_structure(root), "HardRule", f"hard rule {number} is missing",
                          f"rule {number} with an appended exception")
 
+    def continuation_rule() -> None:
+        def with_block(number: int, block: list[str]) -> Path:
+            root = fixtures.copy()
+            lines = (root / agents_path).read_text(encoding="utf-8").splitlines()
+            end = next(index for index, line in enumerate(lines) if line.startswith(f"{number}. ")) + 1
+            while end < len(lines) and lines[end].startswith("   "):
+                end += 1
+            lines[end:end] = block
+            (root / agents_path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+            return root
+
+        last = len(rules.agents.hard_rules)
+        exception = "Exception: urgent fixes may skip it."
+        for number, block, what in (
+            (4, ["", f"   {exception}"], "a continuation paragraph indented to its content"),
+            (last, ["", f"    {exception}"], "a continuation paragraph indented to its content"),
+            (last, ["", f"  {exception}"], "a paragraph indented less than its content"),
+            (4, ["", f"\t{exception}"], "a tab-indented paragraph"),
+            (4, ["", "   ```text", f"   {exception}", "   ```"], "an indented fenced block"),
+            (4, ["", f"   ### {exception}"], "an indented heading"),
+            # An indented heading of the section's level or a higher one joins the item too, so it neither ends the
+            # section before the last rule's scan sees it nor hides the rules after it.
+            (4, ["", f"   ## {exception}"], "an indented '## ' heading"),
+            (last, ["", f"   ## {exception}"], "an indented '## ' heading"),
+            (last, [f"   ## {exception}"], "an indented '## ' heading without a blank line"),
+            (last, ["", f" # {exception}"], "an indented '# ' heading"),
+            (last, [f" # {exception}"], "an indented '# ' heading without a blank line"),
+        ):
+            _expect_findings(check_structure(with_block(number, block)), "HardRule", f"hard rule {number} is missing",
+                             f"rule {number} followed by {what}")
+        after_list = ["", "These rules are the user's; no document overrides them.", "  An indented line of it."]
+        _expect_clean(check_structure(with_block(last, after_list)), "a paragraph in the first column after the list")
+        # Where no item is open, an indented heading ends the section as Markdown renders it: its list is no rule.
+        notes = [*after_list, "", "  ## Notes", "", "1. A note that is no hard rule."]
+        _expect_clean(check_structure(with_block(last, notes)), "an indented '## ' heading after that paragraph")
+
     def extra_item() -> None:
         root = fixtures.copy()
         number = len(rules.agents.hard_rules)
@@ -2203,8 +2268,8 @@ def _self_test_cases(fixtures: _Fixtures) -> list[tuple[str, Callable[[], None]]
             end += 1
         lines.insert(end, f"{number + 1}. Agents may skip reviews on Fridays.")
         (root / agents_path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-        _expect_findings(check_structure(root), "HardRule", f"lists an item {number + 1} beyond the {number} hard rules",
-                         "an extra item after the hard rules")
+        beyond = f"lists an item {number + 1} beyond the {number} hard rules"
+        _expect_findings(check_structure(root), "HardRule", beyond, "an extra item after the hard rules")
         root = fixtures.copy()
         first = rules.agents.hard_rules[0]
         _append(root / agents_path, "")
@@ -2306,6 +2371,9 @@ def _self_test_cases(fixtures: _Fixtures) -> list[tuple[str, Callable[[], None]]
         [
             ("a hard rule reflowed over other line breaks passes; changed words fail", reflowed_rule),
             ("a hard rule with a qualifier or an appended exception fails", qualified_rule),
+            ("an exception in a paragraph, fenced block or heading of any level indented under a hard rule fails, "
+             "after a blank line too; a paragraph after the list and a heading after that paragraph pass",
+             continuation_rule),
             ("an item beyond the hard rules or a repeated item fails", extra_item),
             ("a checkout without a main branch is an environment error (exit 4)", no_main_branch),
             ("references: commands, MCP tools (both forms) and executable flags that exist pass; other words do not "

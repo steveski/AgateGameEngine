@@ -21,9 +21,14 @@ create N.k SLUG --owned GLOB... [--frozen-list FILE] [--target-cmake] [--preset 
       CMakeLists.txt files by transfer to add every Arch §3.1 link edge, so create refuses the flag for any other value.
 
 check [--base REF] [--staged]
-    Fails on every path that differs between the merge base of REF (default main) and HEAD and the working tree
-    (untracked files that are not ignored included; a rename counts as a deletion and an addition), or with --staged
-    the staged tree ('git write-tree' of the index, the tree the pre-commit hook is about to commit), and is
+    Fails on every path that differs between the merge base of REF (default main) and HEAD and the working tree as
+    'git add --all' stages it into a copy of the index (untracked files that are not ignored included; a rename
+    counts as a deletion and an addition; every gitlink change between the two trees counts whatever
+    diff.ignoreSubmodules or a submodule's ignore setting says, but while a submodule's .gitmodules entry says
+    'ignore = all', git 2.56's 'git add --all' leaves its gitlink at the staged commit when the submodule's
+    repository moves to another, so that move counts, as in a commit, only once 'git add --force' has staged it),
+    or with --staged the staged tree ('git write-tree' of the index, the tree the pre-commit hook is about to
+    commit), and is
     - a frozen header;
     - a target CMakeLists.txt ({Onyx,OnyxTools,OnyxShaderTools,OnyxEditor,OnyxPlayer,Tests}/CMakeLists.txt and
       Tools/*/CMakeLists.txt), which an implementing work package never owns, unless OnyxWorkPackage.json records
@@ -41,8 +46,9 @@ list
     Prints every work-package worktree of the repository with its branch, path and ownership summary.
 
 remove N.k
-    Removes the worktree .claude/worktrees/wp-N.k, which must have no uncommitted change (its ignored build trees go
-    with it), and deletes its branch when that is merged into HEAD (otherwise it keeps the branch and says so).
+    Removes the worktree .claude/worktrees/wp-N.k, which must have no uncommitted change (a gitlink change counts
+    whatever diff.ignoreSubmodules or a submodule's ignore setting says; its ignored build trees go with it), and
+    deletes its branch when that is merged into HEAD (otherwise it keeps the branch and says so).
 
 Usage:
     python3 Scripts/NewWorkPackage.py create N.k SLUG --owned GLOB... [--frozen-list FILE] [--target-cmake]
@@ -347,10 +353,13 @@ def is_own_known_issue(path: str, work_package: str) -> bool:
 
 
 def check_paths(root: Path, document: OnyxGit.WorkPackageDocument, old: str, new: str) -> tuple[list[str], list[str]]:
-    """(violations, notes) of the change from tree old to tree new under document's ownership."""
+    """(violations, notes) of the change from tree old to tree new under document's ownership; every gitlink change
+    counts ('--ignore-submodules=none': 'diff.ignoreSubmodules' or a submodule's 'ignore' setting would hide one)."""
     ownership = Ownership(document.owned_globs)
     frozen = set(document.frozen_headers)
-    output = OnyxGit.run_git(["diff", "--name-status", "-z", "--no-renames", old, new, "--"], root)
+    output = OnyxGit.run_git(
+        ["diff", "--name-status", "-z", "--no-renames", "--ignore-submodules=none", old, new, "--"], root
+    )
     fields = [field for field in output.split("\0") if field]
     violations: list[str] = []
     notes: list[str] = []
@@ -447,7 +456,9 @@ def command_remove(root: Path, value: str) -> int:
                          f"{error}") from None
     if document is None:
         raise UsageError(f"{worktree} was not made by NewWorkPackage.py; remove it with 'git worktree remove'")
-    if OnyxGit.run_git(["status", "--porcelain"], worktree).strip():
+    # '--ignore-submodules=none': 'diff.ignoreSubmodules' or a submodule's 'ignore' setting would hide a gitlink whose
+    # repository moved on, and 'worktree remove --force' would delete its new commits with the worktree.
+    if OnyxGit.run_git(["status", "--porcelain", "--ignore-submodules=none"], worktree).strip():
         print(f"NewWorkPackage: {worktree} has uncommitted changes; commit them through the gate or discard them "
               "first", file=sys.stderr)
         return EXIT_FAILED
@@ -790,8 +801,77 @@ def _case_check_staged(harness: _Harness) -> None:
     harness.write(worktree, "Onyx/Source/Onyx/Core/Log.cpp", "// staged, owned\n")
     harness.git(worktree, "add", "Onyx/Source/Onyx/Core/Log.cpp")
     harness.write(worktree, "docs/Unrelated.md", "an unstaged, unowned file\n")
-    _expect_status(harness.run(worktree, "check", "--staged"), EXIT_OK, "an owned staged change beside an unstaged file")
+    _expect_status(harness.run(worktree, "check", "--staged"), EXIT_OK,
+                   "an owned staged change beside an unstaged file")
     _expect_status(harness.check(worktree), EXIT_FAILED, "the working tree with the unowned file", "docs/Unrelated.md")
+
+
+def _case_check_gitlinks(harness: _Harness) -> None:
+    """check sees a gitlink change at an unowned path although diff.ignoreSubmodules=all hides it from a plain name
+    diff: an embedded repository in the working tree, then staged as a gitlink for check --staged. remove sees a
+    committed gitlink whose repository moved on, which that setting or 'ignore = all' in .gitmodules hides from a plain
+    'git status'. A gitlink of main whose .gitmodules entry says 'ignore = all' and whose repository moves on in the
+    worktree counts in check as 'git add --all' stages it (git 2.56's leaves the staged commit), and in check --staged
+    and check once 'git add --force' has staged it."""
+    repository = harness.repository()
+    _expect_status(harness.create(repository, "2.2", "core", "--owned", "O/Core/**/*.cpp"), EXIT_OK, "create 2.2")
+    worktree = harness.worktree(repository, "2.2")
+    harness.git(repository, "config", "diff.ignoreSubmodules", "all")
+    library = worktree / "Lib"
+    library.mkdir()
+    harness.git(library, "init", "--quiet")
+    harness.write(library, "Inner.txt", "inner\n")
+    harness.git(library, "add", "--all")
+    harness.git(library, "commit", "--quiet", "--no-verify", "-m", "Inner")
+    _expect_status(harness.check(worktree), EXIT_FAILED, "an embedded repository at an unowned path",
+                   "Lib: outside the owned globs")
+    harness.git(worktree, "-c", "advice.addEmbeddedRepo=false", "add", "Lib")
+    _expect_equal(harness.git(worktree, "diff", "--cached", "--name-only", "HEAD"), "",
+                  "diff.ignoreSubmodules=all hides the staged gitlink from a plain name diff")
+    _expect_status(harness.run(worktree, "check", "--staged"), EXIT_FAILED, "a staged gitlink at an unowned path",
+                   "Lib: outside the owned globs")
+    harness.git(worktree, "commit", "--quiet", "--no-verify", "-m", "Lib")
+    harness.write(library, "Inner.txt", "moved\n")
+    harness.git(library, "commit", "--quiet", "--no-verify", "-a", "-m", "Moved")
+    for setting in ("diff.ignoreSubmodules=all", "ignore = all in .gitmodules"):
+        if setting.startswith("ignore"):
+            harness.git(repository, "config", "--unset", "diff.ignoreSubmodules")
+            harness.write(worktree, ".gitmodules", '[submodule "Lib"]\n\tpath = Lib\n\turl = ../Lib\n\tignore = all\n')
+            harness.git(worktree, "add", ".gitmodules")
+            harness.git(worktree, "commit", "--quiet", "--no-verify", "-m", "Gitmodules")
+        _expect_equal(harness.git(worktree, "status", "--porcelain"), "",
+                      f"{setting} hides the moved gitlink from a plain 'git status'")
+        _expect_status(harness.run(repository, "remove", "2.2"), EXIT_FAILED,
+                       f"remove a worktree whose gitlink moved, under {setting}", "uncommitted")
+        _expect((library / "Inner.txt").is_file(), f"the worktree and the moved repository stay, under {setting}")
+    repository = harness.repository()
+    library = repository / "Lib"
+    library.mkdir()
+    harness.git(library, "init", "--quiet")
+    harness.write(library, "Inner.txt", "inner\n")
+    harness.git(library, "add", "--all")
+    harness.git(library, "commit", "--quiet", "--no-verify", "-m", "Inner")
+    harness.write(repository, ".gitmodules", '[submodule "Lib"]\n\tpath = Lib\n\turl = ./Lib\n\tignore = all\n')
+    harness.git(repository, "-c", "advice.addEmbeddedRepo=false", "add", "--all")
+    harness.git(repository, "commit", "--quiet", "--no-verify", "-m", "Lib")
+    _expect_status(harness.create(repository, "2.2", "core", "--owned", "O/Core/**/*.cpp"), EXIT_OK,
+                   "create 2.2 from a main with a gitlink")
+    worktree = harness.worktree(repository, "2.2")
+    clone = worktree / "Lib"  # the checkout left the submodule's directory empty
+    harness.git(repository, "clone", "--quiet", os.fspath(library), os.fspath(clone))
+    harness.write(clone, "Inner.txt", "moved\n")
+    harness.git(clone, "commit", "--quiet", "--no-verify", "-a", "-m", "Moved")
+    moved = harness.git(clone, "rev-parse", "HEAD").strip()
+    _expect_equal(harness.git(worktree, "status", "--porcelain", "--ignore-submodules=none").strip(), "M Lib",
+                  "the gitlink of main moved in the worktree")
+    added = harness.git(worktree, "ls-tree", "--object-only", OnyxGit.working_tree_hash(worktree), "--", "Lib")
+    _expect_status(harness.check(worktree), EXIT_FAILED if added.strip() == moved else EXIT_OK,
+                   "check of a gitlink moved under a .gitmodules ignore, as 'git add --all' staged it")
+    harness.git(worktree, "add", "--force", "--", "Lib")
+    _expect_status(harness.run(worktree, "check", "--staged"), EXIT_FAILED,
+                   "check --staged of a moved gitlink that 'git add --force' staged", "Lib: outside the owned globs")
+    _expect_status(harness.check(worktree), EXIT_FAILED, "check of a moved gitlink that 'git add --force' staged",
+                   "Lib: outside the owned globs")
 
 
 def _case_check_outside(harness: _Harness) -> None:
@@ -861,6 +941,9 @@ def _run_self_test() -> int:
         ("check: forced updates of golden images, sidecars, StateHash expectations and Environment directives; a "
          "binary or empty scenario change is none", _case_forced_updates),
         ("check --staged: the staged tree, not the working tree", _case_check_staged),
+        ("check: a gitlink at an unowned path fails, in the working tree and staged, under diff.ignoreSubmodules=all; "
+         "remove refuses a worktree whose gitlink moved, also under a .gitmodules ignore; a gitlink moved under that "
+         "ignore counts as 'git add --all' stages it and fails once 'git add --force' staged it", _case_check_gitlinks),
         ("check: outside a work-package worktree, an unknown base and an invalid document are usage errors",
          _case_check_outside),
         ("list shows the work-package worktrees; remove refuses dirty ones and keeps unmerged branches",

@@ -720,7 +720,8 @@ def _case_unwritable(test: _FormatSelfTest) -> None:
     expect("Traceback" not in result.stdout + result.stderr, f"no traceback: {result.describe()}")
     expect("Onyx/Source/Onyx/Core/Twice.cpp: formatted" in result.stdout, "the other files are still formatted")
     expect(not any(path.name.endswith(".tmp") for path in locked.iterdir()), "no temporary file stays behind")
-    expect((locked / "Twice.cpp").read_text(encoding="utf-8") == _MISFORMATTED_SOURCE, "the locked file keeps its bytes")
+    expect((locked / "Twice.cpp").read_text(encoding="utf-8") == _MISFORMATTED_SOURCE,
+           "the locked file keeps its bytes")
 
 
 def _case_staged(test: _FormatSelfTest) -> None:

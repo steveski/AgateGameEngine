@@ -45,8 +45,9 @@ cited from Research.
   only `NVRHI_WITH_VULKAN` and `NVRHI_WITH_VALIDATION` ON, `CXX_STANDARD 20`. glslang is library-only (`ENABLE_OPT`,
   `ENABLE_HLSL`, binaries OFF; RTTI and exceptions ON, Assets G1/G2) and linked only by `OnyxShaderTools`.
   `VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VK_NO_PROTOTYPES` (Arch §3.2) reach every TU that includes Vulkan headers (RHI,
-  Platform's GLFW TU, GPU-test TUs) as PRIVATE definitions of `Onyx` and `OnyxGPUTests`, inert elsewhere; never
-  `VULKAN_HPP_NO_EXCEPTIONS` or `_NO_CONSTRUCTORS` (ODR with NVRHI, RHI §1.3).
+  Platform's GLFW TU, their unit tests, GPU-test TUs, the vendor smoke source) as PRIVATE definitions of `Onyx`,
+  `OnyxUnitTests`, `OnyxGPUTests` and `OnyxVendorSmoke`, inert elsewhere; never `VULKAN_HPP_NO_EXCEPTIONS` or
+  `_NO_CONSTRUCTORS` (ODR with NVRHI, RHI §1.3).
 
 ## 2. Vulkan loading
 

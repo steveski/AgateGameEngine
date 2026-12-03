@@ -63,9 +63,10 @@ and `Session`; wall-clock or OS APIs; a Lua state that survives a scene switch.
   is the one exception to Dependencies §1's SYSTEM-include rule. `Script/Internal/ScriptSol.h` (WP 9.0), the only engine
   file that includes `<sol/sol.hpp>` (lint L4 treats `<sol/…>` like `<entt/…>`), and the vendor smoke source
   `Tests/Vendor/VendorSmoke.cpp` (the one other includer, exempt from L4) `static_assert(LUA_VERSION_RELEASE_NUM ==
-  50409)`, so a leaked header fails the build. `OnyxSol2` INTERFACE with PUBLIC `SOL_ALL_SAFETIES_ON=1
-  SOL_PRINT_ERRORS=0 SOL_DEFAULT_AUTOMAGICAL_USERTYPES=0`; `SOL_EXCEPTIONS_SAFE_PROPAGATION` stays undefined (Sim §3.2).
-  `Onyx` links both PRIVATE.
+  50409)`, so a leaked header fails the build. `OnyxSol2` INTERFACE, linking `OnyxLua`, with PUBLIC
+  `SOL_ALL_SAFETIES_ON=1 SOL_PRINT_ERRORS=0 SOL_DEFAULT_AUTOMAGICAL_USERTYPES=0`; `SOL_EXCEPTIONS_SAFE_PROPAGATION`
+  stays undefined (Sim §3.2). `Onyx` links both PRIVATE. `OnyxLua`'s own include directory `Vendor/Lua/src` is
+  PRIVATE, so consumers reach Lua only as `<lua/…>`.
 - **`Vendor/Integration/OnyxLuaUser.h`** holds only `#define luai_makeseed(L) ((void)(L), 0x2E1F6B5Du)`
   (`lua/src/lua.h:149`, `lstate.c:58,388`) and `#define l_randomizePivot() (0x2545F491u)` (Arch D63): `ltablib.c`
   includes `lua.h`, and so `LUA_USER_H`, before its `#if !defined(l_randomizePivot)` guard (`ltablib.c:233`), so

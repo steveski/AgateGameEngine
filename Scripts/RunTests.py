@@ -56,10 +56,10 @@ Every gate first requires 'git config core.hooksPath' to print .githooks (else e
 directories and bin/Runtimes/ from the build directory of each preset it runs; --gate phase and --gate release also
 run 'Scripts/PreCommit.py audit' and empty build/linux-clang-asan and build/linux-clang-tsan before the sanitizer
 steps, so they configure and build from clean (Arch D98), keeping only the other gates' step directories
-TestOutput/Gate-<other gate>-<n>/, whose JUnit files those gates' GateRecords list. When the Package.py step exits 3 (the container path cannot
-run), each packaging container case that then skips is recorded as NotVerified with Package.py's reason and the gate
-passes when every other case passes; any other Package.py failure, or a container case that skips after Package.py
-succeeded, fails the gate (Arch D46). After the steps a gate fails when an entry of
+TestOutput/Gate-<other gate>-<n>/, whose JUnit files those gates' GateRecords list. When the Package.py step exits 3
+(the container path cannot run), each packaging container case that then skips is recorded as NotVerified with
+Package.py's reason and the gate passes when every other case passes; any other Package.py failure, or a container
+case that skips after Package.py succeeded, fails the gate (Arch D46). After the steps a gate fails when an entry of
 Tests/FeatureTest/FeatureMatrix.json did not pass in it (T24; skipped while that file does not exist), and --gate
 phase and --gate release fail while a scenario's Environment directive differs from the Environment that
 'build/linux-clang-debug/bin/OnyxEditor --version --json' prints (Arch D94; skipped while Tests/Scenarios/ holds no
@@ -3458,8 +3458,8 @@ def run_ci_job(context: Context, job: str, jobs: int | None) -> int:
     # A CI checkout always has a commit: an unborn or unreadable HEAD would make every step look unmerged and pass the
     # job without running anything, so it is an environment failure (git errors raise OnyxGit.GitError, exit 4 too).
     if context.git.head_commit() is None:
-        raise EnvironmentProblem(f"--ci-job {job}: HEAD names no commit in {context.root}, so the job cannot tell which "
-                                 f"of its steps have merged; run it in a checkout of the pushed commit")
+        raise EnvironmentProblem(f"--ci-job {job}: HEAD names no commit in {context.root}, so the job cannot tell "
+                                 f"which of its steps have merged; run it in a checkout of the pushed commit")
     merged = context.git.merged_work_packages(CI_HISTORY_REF)
     selected: list[CiStep] = []
     for index, step in enumerate(steps, start=1):
@@ -4361,9 +4361,9 @@ class RequirementsCheck:
         for gate in gates:
             failed = self.context.git.find_gate_record(tree, gate, failed=True)
             if failed is not None:
-                self.problems.append(f"the newest {gate} gate run of HEAD's tree failed ({self.context.path_text(failed)}"
-                                     "): a failed gate proves nothing, and its step directories hold that run's "
-                                     "outputs; fix the failure and run the gate again")
+                self.problems.append(f"the newest {gate} gate run of HEAD's tree failed "
+                                     f"({self.context.path_text(failed)}): a failed gate proves nothing, and its step "
+                                     "directories hold that run's outputs; fix the failure and run the gate again")
                 continue
             path = self.context.git.find_gate_record(tree, gate)
             if path is None:
@@ -7622,8 +7622,8 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
      _case_gate_steps_and_record),
     ("a failed gate run is stored beside the passed record of its tree and never replaces it",
      _case_failed_run_record),
-    ("Arch D116: --gate phase, --gate release, --check-requirements; fresh sanitizer builds keep the other gate's steps",
-     _case_phase_then_release),
+    ("Arch D116: --gate phase, --gate release, --check-requirements; fresh sanitizer builds keep the other gate's "
+     "steps", _case_phase_then_release),
     ("ONYX_CI_TOKEN reaches no child of a gate and none of its outputs", _case_token_isolation),
     ("GateRecord: TreeHash of the working tree with untracked files; the real index untouched", _case_tree_hash),
     ("a working tree that changes during a gate fails it and writes no GateRecord", _case_tree_changed),

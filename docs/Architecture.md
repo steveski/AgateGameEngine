@@ -171,8 +171,8 @@ runs without one.
 |---|---|---|---|---|---|
 | `Vendor/MiniaudioTestData` | Pinned miniaudio 0.11.26 archive (`data/`) | Public domain | 2.2 MiB | OGG and FLAC decoder and streaming tests (Design/Audio.md §14) | Accepted at the Phase 1 gate |
 | `stb_vorbis.c` | Pinned stb commit `6b5799b` | MIT OR Unlicense | 195 KiB | OGG Vorbis decoding inside miniaudio (D42) | Accepted at the Phase 1 gate |
-| `Vendor/GltfSampleAssets` | `github.com/KhronosGroup/glTF-Sample-Assets` at a commit pinned by WP 2.1 (not a pinned dependency) | CC0-1.0 (TextureTransformTest), CC-BY-4.0 with attribution in `Tests/Data/Notice.md` | 7 models, ≤ 30 MiB (WP 2.1 stops and asks if larger) | glTF import, golden and fidelity tests; never exported | Accepted at the Phase 1 gate |
-| `Vendor/FontLicenses` | Cousine `OFL.txt` from `github.com/google/fonts` at a commit pinned by WP 2.1 (not a pinned dependency); the Apache-2.0 text comes from the pinned Vulkan-Headers `LICENSES/Apache-2.0.txt`, byte-identical to apache.org's (SHA-256 `cfc7749b…`) | OFL-1.1; Apache-2.0 | 4.4 KB + 11 KB | Shipping `Builtin/Fonts/Mono` (Cousine) and `Default` (Roboto) legally | Accepted at the Phase 1 gate |
+| `Vendor/GltfSampleAssets` | `github.com/KhronosGroup/glTF-Sample-Assets` at commit `e124e8d8d733`, pinned by WP 2.1 (not a pinned dependency) | CC0-1.0 (the model files of TextureTransformTest and NormalTangentTest), CC-BY-4.0 (the rest) with attribution in `Tests/Data/Notice.md` | 7 models, 53 files, 21.0 MiB (the limit was 30 MiB) | glTF import, golden and fidelity tests; never exported | Accepted at the Phase 1 gate |
+| `Vendor/FontLicenses` | Cousine `OFL.txt` from `github.com/google/fonts` at commit `a3ce071dcb9e`, pinned by WP 2.1 (not a pinned dependency); the Apache-2.0 text comes from the pinned Vulkan-Headers `LICENSES/Apache-2.0.txt`, byte-identical to apache.org's (SHA-256 `cfc7749b…`) | OFL-1.1; Apache-2.0 | 4.4 KB + 11 KB | Shipping `Builtin/Fonts/Mono` (Cousine) and `Default` (Roboto) legally | Accepted at the Phase 1 gate |
 
 The user's answers object to nothing, so they approve the design, including Arch §1's non-goals with the undo scope
 (D65), WP 2.0's `.claude/settings.json` (it enables the `onyx` MCP server and pre-allows the `mcp__onyx__*` tools, §2)
@@ -344,9 +344,9 @@ converts absolute paths to the `\\?\` extended-length form (Design/Core.md §6).
 - **Definitions:** `OX_DEBUG|OX_RELEASE|OX_DIST`, `OX_PLATFORM_{WINDOWS,LINUX,MACOS}`, `OX_ENABLE_ASSERTS` (not Dist),
   `OX_ENABLE_PROFILING`; Windows-global `NOMINMAX WIN32_LEAN_AND_MEAN`; PUBLIC `GLM_FORCE_DEPTH_ZERO_TO_ONE
   GLM_ENABLE_EXPERIMENTAL` (glm) and `JSON_USE_IMPLICIT_CONVERSIONS=0` (json); `VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
-  VK_NO_PROTOTYPES` as PRIVATE definitions of `Onyx` and `OnyxGPUTests`, so every TU that includes Vulkan headers (RHI,
-  Platform's GLFW window TU, GPU tests) agrees; they are inert elsewhere (RHI §1.3). Per-dependency options:
-  `docs/Dependencies.md` §5.
+  VK_NO_PROTOTYPES` as PRIVATE definitions of `Onyx`, `OnyxUnitTests`, `OnyxGPUTests` and `OnyxVendorSmoke`, so every TU
+  that includes Vulkan headers (RHI, Platform's GLFW window TU, the unit tests of both modules, GPU tests, the vendor
+  smoke source) agrees; they are inert elsewhere (RHI §1.3). Per-dependency options: `docs/Dependencies.md` §5.
 - **Environment variables** use `ONYX_` (`ONYX_GPU`, `ONYX_EDITOR`, `ONYX_VULKAN_LIBRARY`, `ONYX_SETTINGS_DIR`,
   `ONYX_UPDATE_GOLDENS`, `ONYX_VALIDATION_ABORT`, `ONYX_WINDOW_PLATFORM` (`Auto`, `X11`, `Wayland`, `Win32`, `Cocoa` or
   `Null`, replacing `WindowSpecification::Platform = Auto`, so tests run windowed players on GLFW Null; Design/Core.md
@@ -394,14 +394,15 @@ and RelWithDebInfo. `CMakeUserPresets.json` is never committed.
 keep/exclude globs, and per dependency the tree SHA-256 and the license (D115); `Scripts/Vendor.py sync|verify|update`
 maintains it (details and the full pin list: `docs/Dependencies.md`). `Vendor/CMakeLists.txt` holds every option
 override and adds each dependency `SYSTEM EXCLUDE_FROM_ALL` with warnings silenced; every Onyx-written vendor target
-that compiles (WP 2.0's `OnyxStbRuntime`, `OnyxStbImage`, `OnyxSanitizerDefaults` and `OnyxSanitizerDefaultsHostTool`)
-is `EXCLUDE_FROM_ALL` too, so only what an Onyx target links is built. A lint test fails if `FetchContent`,
-`ExternalProject` or `file(DOWNLOAD)` is reachable at configure time. Scripts: `Vendor.py`, `RunTests.py`, `Format.py`,
-`Tidy.py`, `CheckLayering.py`, `CheckFiles.py`, `CheckCoverage.py`, `CheckAgentDocs.py` (D48), `PreCommit.py` (hooks and
-review records, D47), `NewWorkPackage.py`, `Package.py`, `CheckGlibc.py`, `AgentRun.py` (D49), and the shared module
-`OnyxJSON.py` (canonical JSON, §8.2); tool pins (the minimum Claude Code version of D68 included), container pins and
-accepted `NotVerified` items (D46, D118) in `Scripts/ToolVersions.json`; the acronym list in `Scripts/Acronyms.json`
-(D87). `Vendor.json` is written in the canonical layout like every other document.
+that compiles (WP 2.0's `OnyxStbRuntime`, `OnyxStbImage`, `OnyxSanitizerDefaults` and `OnyxSanitizerDefaultsHostTool`;
+WP 2.1's `OnyxMiniaudio`, `OnyxLua`, `OnyxImGui`, `OnyxCgltf` and `OnyxMikkTSpace`) is `EXCLUDE_FROM_ALL` too, so only
+what an Onyx target links is built. A lint test fails if `FetchContent`, `ExternalProject` or `file(DOWNLOAD)` is
+reachable at configure time. Scripts: `Vendor.py`, `RunTests.py`, `Format.py`, `Tidy.py`, `CheckLayering.py`,
+`CheckFiles.py`, `CheckCoverage.py`, `CheckAgentDocs.py` (D48), `PreCommit.py` (hooks and review records, D47),
+`NewWorkPackage.py`, `Package.py`, `CheckGlibc.py`, `AgentRun.py` (D49), and the shared module `OnyxJSON.py` (canonical
+JSON, §8.2); tool pins (the minimum Claude Code version of D68 included), container pins and accepted `NotVerified`
+items (D46, D118) in `Scripts/ToolVersions.json`; the acronym list in `Scripts/Acronyms.json` (D87). `Vendor.json` is
+written in the canonical layout like every other document.
 
 ## 4. Modules and layering
 
@@ -1747,8 +1748,11 @@ name), followed by design revision rounds 1 (D45–D67), 2 (D68–D89) and 3 (D9
 (D106–D115) and 2 (D116), the user's Phase 1 gate answers (D117, D118), the WP 2.0 bootstrap entry (no new Arch
 decision: D109, D110, D115, §2, §3 and §7 refined as building and reviewing the skeleton required; orchestrator
 decisions D-a–D-e), the WP 2.3 bootstrap entry (no new Arch decision: D47, D74, §1, §2, §8.2, §16.6, §16.7, §17.3
-and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d) and the WP 2.2 entry (no new
-Arch decision: D39 and §8.2 refined as building Core required; orchestrator decisions F-a and F-b).
+and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d), the WP 2.2 entry (no new Arch
+decision: D39 and §8.2 refined as building Core required; orchestrator decisions F-a and F-b), the entry of
+orchestrator amendment 2.amend-2 (no new Arch decision: the three code notes of the WP 2.3 review and lint rule F18,
+which rejects a `;` in a test-case name) and the WP 2.1 entry, which 2.amend-2 commits (no new Arch decision: the §0
+data additions, §3.2 and §3.5 refined as vendoring required).
 
 ## 18. Risks and open items
 
