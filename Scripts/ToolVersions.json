@@ -1,0 +1,48 @@
+{
+	"Containers": {
+		"BaseImage": "docker.io/library/ubuntu:24.04@sha256:<WP 10.3>",
+		"Status": "Approved",
+		"UbuntuSnapshot": "<WP 10.3>"
+	},
+	"FormatVersion": 1,
+	"NotVerified": [
+		{
+			"Decision": "2026-12-02 — Phase 1 gate",
+			"Items": ["AgentRun *", "Golden System/Trifall/*", "Lint: Trifall provenance", "Trifall: *"],
+			"Reason": "U5 declined: no agent run executes (Arch D118)"
+		}
+	],
+	"Tools": {
+		"CMake": {
+			"Minimum": "3.28"
+		},
+		"ClangFormat": {
+			"Major": 23
+		},
+		"ClangTidy": {
+			"Major": 23
+		},
+		"ClaudeCode": {
+			"Minimum": "2.1.286"
+		},
+		"Git": {
+			"Minimum": "2.41"
+		},
+		"MSVCToolset": {
+			"Version": "14.38"
+		},
+		"Ninja": {
+			"Minimum": "1.11"
+		},
+		"Python": {
+			"Minimum": "3.12"
+		},
+		"VulkanSDKMacOS": {
+			"Version": "<WP 12.3>"
+		},
+		"XcodeMacOS": {
+			"Version": "16.0"
+		}
+	},
+	"Type": "ToolVersions"
+}

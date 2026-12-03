@@ -18,7 +18,7 @@ with the design sections that implement it, the phase whose gate closes it and t
 
 | Kind | Written as | Satisfied when |
 |---|---|---|
-| CTest | `` `Name` `` or a glob `` `Prefix: *` `` (`fnmatch` syntax; `*` may stand anywhere in the name) | `ctest --show-only=json-v1` of the presets of the gate records' steps lists it (a glob at least once), and every test it lists has a Passed result in at least one JUnit file that those `GateRecord`s list and no other result in any; the records are the `phase` `GateRecord` of `HEAD`'s tree and, whenever Phase 10 is in the due set, its `release` one, which every such gate runs (Arch D116), and an `Empty` step lists no JUnit file (Arch D106, D107) |
+| CTest | `` `Name` `` or a glob `` `Prefix: *` `` (`fnmatch` syntax, case-sensitive; a `*` or `?` anywhere in the name makes it a glob) | `ctest --show-only=json-v1` of the presets of the gate records' steps lists it (a glob at least once), and every test it lists has a Passed result in at least one JUnit file that those `GateRecord`s list and no other result in any; the records are the `phase` `GateRecord` of `HEAD`'s tree and, whenever Phase 10 is in the due set, its `release` one, which every such gate runs (Arch D116), and an `Empty` step lists no JUnit file (Arch D106, D107) |
 | Golden | `Golden <Suite>/<Name>` | `Tests/Golden/Images/<Suite>/<Name>.png` exists and a `TestOutput/Golden/Results/<Suite>/<Name>.json` of a preset of the gate records' steps (written by `CheckGolden`, Design/Testing.md §3) records `Compared` and `Passed` and names a `TestCase` that passed in that preset's step of the gate, so a stale result file never counts |
 | Agent run | `AgentRun <Run>` | The run's last attempt under `Tests/AgentRuns/<Run>/Attempts/`, which is the attempt its gate counted (Arch D69; no attempt is added after that gate), has `Result: Passed` |
 | CI | `CI <job>` | The job passed for the gate-tested `HEAD`, which the orchestrator pushes to `origin` before the `N.gate` commit (`RunTests.py --fetch-ci` writes its summary to `TestOutput/CI/<job>.json`, Arch D108, D116, D117) |
@@ -33,8 +33,9 @@ with the design sections that implement it, the phase whose gate closes it and t
   `Golden System/Trifall/*`), such as `Trifall: *` and `Lint: Trifall provenance`, is satisfied by the user's Phase 1
   gate answer, the standing acceptance that WP 2.3 records, until the user grants U5. No gate step needs an acceptance:
   `--check-requirements` reads the acceptances from the working tree (`Scripts/ToolVersions.json` `NotVerified` entries,
-  each citing the `docs/Decisions.md` heading of the user's acceptance), which the `N.gate` commit then records, and
-  fails unless every `NotVerified` item that the `GateRecord`s report is accepted (Arch D46, §17.4).
+  each citing the `docs/Decisions.md` heading of the user's acceptance; an entry whose heading is missing fails the
+  check), which the `N.gate` commit then records, and fails unless every `NotVerified` item that the `GateRecord`s
+  report is accepted (Arch D46, §17.4).
 - **Data additions.** All four data additions of Arch §0 were accepted at the Phase 1 gate; proofs stay named
   independently of their fixtures.
 - **Maintenance.** This file is a shared registration point (Roadmap §0): `N.0` WPs add the proofs their phase freezes,

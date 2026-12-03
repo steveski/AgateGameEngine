@@ -1,0 +1,12 @@
+#!/bin/sh
+# Onyx pre-push hook (docs/Architecture.md D117; docs/Design/Testing.md §10.1, §10.3): refuses every push unless
+# GitHub's REST API shows that the pushed repository is public. $1 is the remote's name, $2 its URL.
+root=$(git rev-parse --show-toplevel) || {
+	echo "pre-push: cannot find the repository root" >&2
+	exit 1
+}
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "pre-push: python3 was not found on PATH; the Onyx hooks need Python 3.12 or newer" >&2
+	exit 1
+fi
+exec python3 "$root/Scripts/RunTests.py" --check-origin "$1" "$2"

@@ -1,0 +1,6 @@
+# clangd configuration (docs/Architecture.md §2): editors read the compile database of the default developer preset,
+# which 'cmake --preset linux-clang-debug' writes to build/linux-clang-debug/compile_commands.json (Arch §3.4).
+# clangd resolves the path relative to this file, so every worktree uses its own build; until that build is
+# configured, clangd guesses flags and reports errors that the build does not have. clangd applies .clang-tidy itself.
+CompileFlags:
+  CompilationDatabase: build/linux-clang-debug

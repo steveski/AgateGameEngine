@@ -1,0 +1,370 @@
+# Onyx CI (docs/Architecture.md §16.7, D104, D108, D117; docs/Design/Testing.md §12, T28).
+#
+# Runs only on pushes to main: the orchestrator pushes the gate-tested HEAD at each phase gate after the pre-push
+# hook's check that origin is still public (D117), so no schedule, pull request or manual trigger exists. Every job
+# uses a standard GitHub-hosted runner, free for the public repository; no larger or self-hosted runner and no paid
+# service. Each job installs exactly its toolchain (Testing.md §12) and runs
+#   python3 Scripts/RunTests.py --ci-job <job>
+# which runs the steps of Scripts/Ci/Jobs.json whose From work package appears in a Work-Package: trailer of the
+# checked-out history (hence fetch-depth 0), so every job can pass in every phase (D108); RunTests.py --fetch-ci reads
+# the results at the gate. The toolchain pins come from Scripts/ToolVersions.json (clang-format and clang-tidy
+# majors, the MSVC toolset, Xcode). WP 12.3 adds the golden job, the macOS LunarG SDK with its RHI cases and the
+# Wayland smoke.
+#
+# Third-party actions are pinned by full commit SHA (resolved from their release tags with git ls-remote). Every job
+# has a timeout-minutes far above its expected duration and far below GitHub's 360-minute default, so a hung build or
+# test ends the job, and RunTests.py --fetch-ci sees the run complete instead of waiting hours; WP 12.3 tunes them.
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The primary key of apt.llvm.org (https://apt.llvm.org/), which signs the llvm-toolchain-noble-<major> repository.
+  LLVM_APT_KEY_FINGERPRINT: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux-gcc13:
+    name: linux-gcc13
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install GCC 13, CMake 3.28, Ninja, clang-format and the GLFW X11 headers
+        run: |
+          major=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["ClangFormat"]["Major"])')
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/llvm-snapshot.gpg.key" \
+            https://apt.llvm.org/llvm-snapshot.gpg.key
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/llvm-snapshot.gpg.key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$fingerprint" != "$LLVM_APT_KEY_FINGERPRINT" ]; then
+            echo "::error::apt.llvm.org key fingerprint is '$fingerprint', expected '$LLVM_APT_KEY_FINGERPRINT'"
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo gpg --batch --yes --dearmor --output /etc/apt/keyrings/apt.llvm.org.gpg "$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$major main" \
+            | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            gcc-13 g++-13 cmake ninja-build "clang-format-$major" \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+          # The minimum toolchain: GCC 13 and Ubuntu's CMake 3.28 and Ninja come first on PATH, ahead of the image's
+          # newer CMake and Ninja (Arch D104).
+          tools="$RUNNER_TEMP/minimum-toolchain"
+          mkdir -p "$tools"
+          ln -sf /usr/bin/gcc-13 "$tools/gcc"
+          ln -sf /usr/bin/g++-13 "$tools/g++"
+          ln -sf /usr/bin/cmake "$tools/cmake"
+          ln -sf /usr/bin/ctest "$tools/ctest"
+          ln -sf /usr/bin/cpack "$tools/cpack"
+          ln -sf /usr/bin/ninja "$tools/ninja"
+          "$tools/cmake" --version | grep -E '^cmake version 3\.28\.'
+          "$tools/ninja" --version | grep -E '^1\.11\.'
+          "$tools/gcc" -dumpversion | grep -E '^13(\.|$)'
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Run the merged steps of Scripts/Ci/Jobs.json
+        run: python3 Scripts/RunTests.py --ci-job linux-gcc13
+      - name: Upload JUnit and Summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-gcc13
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-clang:
+    name: linux-clang
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Clang 17, clang-format and clang-tidy, Mesa lavapipe and the GLFW X11 headers
+        run: |
+          major=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["ClangFormat"]["Major"])')
+          tidy_major=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["ClangTidy"]["Major"])')
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/llvm-snapshot.gpg.key" \
+            https://apt.llvm.org/llvm-snapshot.gpg.key
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/llvm-snapshot.gpg.key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$fingerprint" != "$LLVM_APT_KEY_FINGERPRINT" ]; then
+            echo "::error::apt.llvm.org key fingerprint is '$fingerprint', expected '$LLVM_APT_KEY_FINGERPRINT'"
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo gpg --batch --yes --dearmor --output /etc/apt/keyrings/apt.llvm.org.gpg "$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          for llvm in $(printf '%s\n' "$major" "$tidy_major" | sort -u); do
+            echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$llvm main"
+          done | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            clang-17 "clang-format-$major" "clang-tidy-$tidy_major" \
+            mesa-vulkan-drivers libvulkan1 vulkan-validationlayers \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+          # The presets compile with clang and clang++: Ubuntu's Clang 17, the minimum (Arch §1, D104).
+          /usr/lib/llvm-17/bin/clang --version | grep -E 'clang version 17\.'
+          echo /usr/lib/llvm-17/bin >> "$GITHUB_PATH"
+      - name: Run the merged steps of Scripts/Ci/Jobs.json
+        run: python3 Scripts/RunTests.py --ci-job linux-clang
+      - name: Upload JUnit, Summary and the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-clang
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/Coverage/Report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-asan:
+    name: linux-asan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Clang 18 with its sanitizer runtimes, clang-format and clang-tidy, Mesa lavapipe and the GLFW X11 headers
+        run: |
+          major=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["ClangFormat"]["Major"])')
+          tidy_major=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["ClangTidy"]["Major"])')
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/llvm-snapshot.gpg.key" \
+            https://apt.llvm.org/llvm-snapshot.gpg.key
+          fingerprint=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/llvm-snapshot.gpg.key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [ "$fingerprint" != "$LLVM_APT_KEY_FINGERPRINT" ]; then
+            echo "::error::apt.llvm.org key fingerprint is '$fingerprint', expected '$LLVM_APT_KEY_FINGERPRINT'"
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo gpg --batch --yes --dearmor --output /etc/apt/keyrings/apt.llvm.org.gpg "$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          for llvm in $(printf '%s\n' "$major" "$tidy_major" | sort -u); do
+            echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$llvm main"
+          done | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            clang-18 libclang-rt-18-dev "clang-format-$major" "clang-tidy-$tidy_major" \
+            mesa-vulkan-drivers libvulkan1 vulkan-validationlayers \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+          /usr/lib/llvm-18/bin/clang --version | grep -E 'clang version 18\.'
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          # ASan and UBSan map their shadow memory at fixed addresses that no randomized mapping may take; 28 bits of
+          # mmap randomization, the common kernel default, keep that so on a runner kernel configured with more.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Run the merged steps of Scripts/Ci/Jobs.json
+        run: python3 Scripts/RunTests.py --ci-job linux-asan
+      - name: Upload JUnit, Summary and the sanitizer logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-asan
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+            build/*/Testing/Temporary/LastTest*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows-min:
+    name: windows-min
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      # The component of the MSVC 14.38 toolset (VS 2022 17.8; the Visual Studio component directory); the Run step
+      # selects it with vcvarsall -vcvars_ver=<Tools.MSVCToolset.Version>.
+      MSVC_TOOLSET_COMPONENT: Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64
+      # The standalone CMake 3.28 and the SHA-256 of its archive (cmake.org/files/v3.28/cmake-3.28.3-SHA-256.txt).
+      CMAKE_VERSION: 3.28.3
+      CMAKE_ARCHIVE_SHA256: cac7916f7e1e73a25de857704c94fd5b72ba9fe2f055356b5602d2f960e50e5b
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the MSVC 14.38 toolset and a standalone CMake 3.28
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolset = python -B -c "import sys; sys.path.insert(0, 'Scripts'); import OnyxJSON; print(OnyxJSON.read_file('Scripts/ToolVersions.json')['Tools']['MSVCToolset']['Version'])"
+          if ($LASTEXITCODE -ne 0) { throw 'Scripts/ToolVersions.json could not be read' }
+          if (-not $env:MSVC_TOOLSET_COMPONENT.StartsWith("Microsoft.VisualStudio.Component.VC.$toolset.")) {
+            throw "MSVC_TOOLSET_COMPONENT does not install the pinned toolset $toolset (Scripts/ToolVersions.json)"
+          }
+          $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $visualStudio = & (Join-Path $installer 'vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) { throw 'vswhere found no Visual Studio 2022 with the C++ build tools' }
+          $arguments = @('modify', '--installPath', "`"$visualStudio`"", '--add', $env:MSVC_TOOLSET_COMPONENT, '--quiet', '--norestart', '--nocache')
+          $setup = Start-Process -FilePath (Join-Path $installer 'setup.exe') -ArgumentList $arguments -Wait -PassThru
+          # 3010: installed, a restart is pending; the toolset is usable without one.
+          if ($setup.ExitCode -ne 0 -and $setup.ExitCode -ne 3010) { throw "the Visual Studio installer exited $($setup.ExitCode)" }
+          $name = "cmake-$env:CMAKE_VERSION-windows-x86_64"
+          $archive = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest -Uri "https://github.com/Kitware/CMake/releases/download/v$env:CMAKE_VERSION/$name.zip" -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          if ($hash -ne $env:CMAKE_ARCHIVE_SHA256) { throw "$name.zip has SHA-256 $hash, expected $env:CMAKE_ARCHIVE_SHA256" }
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP
+          "ONYX_VISUAL_STUDIO=$visualStudio" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ONYX_MSVC_TOOLSET=$toolset" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ONYX_CMAKE_BIN=$(Join-Path $env:RUNNER_TEMP "$name\bin")" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run the merged steps of Scripts/Ci/Jobs.json with the MSVC 14.38 toolset and CMake 3.28
+        shell: cmd
+        run: |
+          call "%ONYX_VISUAL_STUDIO%\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=%ONYX_MSVC_TOOLSET% || exit /b 1
+          set "PATH=%ONYX_CMAKE_BIN%;%PATH%"
+          cl 2>&1 | findstr /R /C:"Version 19\.38\." || exit /b 1
+          cmake --version | findstr /R /C:"^cmake version 3\.28\." || exit /b 1
+          python Scripts\RunTests.py --ci-job windows-min
+      - name: Upload JUnit and Summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-min
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows:
+    name: windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate the image's Visual Studio 2022
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
+          $visualStudio = & (Join-Path $installer 'vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) { throw 'vswhere found no Visual Studio 2022 with the C++ build tools' }
+          "ONYX_VISUAL_STUDIO=$visualStudio" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run the merged steps of Scripts/Ci/Jobs.json with the image's MSVC and Ninja
+        shell: cmd
+        run: |
+          call "%ONYX_VISUAL_STUDIO%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
+          python Scripts\RunTests.py --ci-job windows
+      - name: Upload JUnit, Summary, the coverage report and the runtime
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/Coverage/Report.json
+            build/Runtimes/Windows/
+          if-no-files-found: warn
+          retention-days: 14
+
+  macos:
+    name: macos
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the pinned Xcode through DEVELOPER_DIR
+        run: |
+          version=$(python3 -B -c 'import sys; sys.path.insert(0, "Scripts"); import OnyxJSON; print(OnyxJSON.read_file("Scripts/ToolVersions.json")["Tools"]["XcodeMacOS"]["Version"])')
+          developer_directory="/Applications/Xcode_$version.app/Contents/Developer"
+          if [ ! -d "$developer_directory" ]; then
+            echo "::error::Xcode $version (Scripts/ToolVersions.json) is not installed on this image: $developer_directory"
+            exit 1
+          fi
+          DEVELOPER_DIR="$developer_directory" xcrun clang --version
+          echo "DEVELOPER_DIR=$developer_directory" >> "$GITHUB_ENV"
+      - name: Run the merged steps of Scripts/Ci/Jobs.json
+        run: python3 Scripts/RunTests.py --ci-job macos
+      - name: Upload JUnit, Summary, the coverage report and the runtime
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/Coverage/Report.json
+            build/Runtimes/macOS/
+          if-no-files-found: warn
+          retention-days: 14
+
+  release-linux:
+    name: release-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    container:
+      # By tag until WP 12.3 pins it by the digest of Containers.BaseImage, which WP 10.3 records in
+      # Scripts/ToolVersions.json (Arch §16.7).
+      image: ubuntu:24.04
+    steps:
+      - name: Install git and Python for the checkout and RunTests.py
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends ca-certificates git python3
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Trust the checked-out workspace for git
+        # The container runs as root over the runner user's workspace, and actions/checkout trusts it only in a
+        # temporary global configuration that it removes when it finishes; without this every later git command
+        # fails with "detected dubious ownership", which RunTests.py --ci-job reports as exit 4.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install GCC 13, CMake, Ninja, the GLFW X11 and Wayland headers and Mesa lavapipe
+        run: |
+          # Release CI builds the Dist runtime with OX_GLFW_WAYLAND=ON (Arch §3.2; the configure step of
+          # Scripts/Ci/Jobs.json passes it), so configure fails if these Wayland packages are missing.
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            g++ cmake ninja-build pkg-config \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev \
+            mesa-vulkan-drivers libvulkan1 vulkan-validationlayers
+      - name: Run the merged steps of Scripts/Ci/Jobs.json
+        run: python3 Scripts/RunTests.py --ci-job release-linux
+      - name: Upload JUnit, Summary, the Linux runtime and the exports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: |
+            build/*/TestOutput/**/JUnit.xml
+            build/*/TestOutput/**/Summary.json
+            build/Runtimes/Linux/
+            build/*/TestOutput/**/Exports/
+          if-no-files-found: warn
+          retention-days: 14

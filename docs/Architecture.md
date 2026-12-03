@@ -63,7 +63,7 @@ runs without one.
 | D44 | Shadow depth and normal bias are applied at the receiver (`Shadows.glslh`), never as raster depth bias | NVRHI enables raster bias only for a non-zero integer `depthBias` and bakes it into pipelines, so per-light bias would need a pipeline per value |
 | D45 | `Scripts/Package.py` builds Linux release runtimes with rootless **podman only**, every container byte inside the repository: `--root .cache/containers/storage --runroot .cache/containers/run`, `TMPDIR=.cache/containers/tmp`, `CONTAINERS_CONF`/`CONTAINERS_STORAGE_CONF`/`CONTAINERS_REGISTRIES_CONF` = `Scripts/Containers/*.conf`; the base image is pinned by digest and apt reads a pinned Ubuntu snapshot; it refuses docker and any other storage (U3) | Hard rule: downloads stay under `.cache/`; docker's daemon stores images in `/var/lib/docker`; pinned inputs make runtimes reproducible |
 | D46 | Every release gate builds the native Dist runtime (`linux-gcc-dist`) and runs Dist parity, the symbol scan and the license check with it, and rebuilds the container runtime from the tested tree with `Scripts/Package.py`, installed beside no editor; every gate first removes `bin/Runtimes/` from the build directory of each preset it runs, so the `export` cases export with the tested build's own player (§16.6). Where D45's container path cannot run (podman unavailable, or the pinned image or snapshot unobtainable: `Package.py` exits 3), `--gate release` records each container case that then skips as `NotVerified` with `Package.py`'s reason in the release `GateRecord` and passes when every other case passes; any other `Package.py` failure, and a container case that skips after a successful build, fail it; `Containers.Status` in `Scripts/ToolVersions.json` stays `Approved`, and Linux exports, lacking a container runtime, say `Distributable: false`. No gate step needs an acceptance: `--check-requirements` reads the user's acceptances from the working tree that the `N.gate` commit then records (`Scripts/ToolVersions.json` `NotVerified` entries, each citing the `docs/Decisions.md` heading of the acceptance) and fails unless every `NotVerified` item that the records report is accepted at that gate (§16.6, §17.4); accepted CI failures (D108) and agent-run proofs (D118) take the same route. A Dist/Release `StateHash` mismatch always fails the release gate (§14) | No silent skip; the user decides what is not verified, and no gate step waits for an acceptance committed only after it; the export must behave like the editor |
-| D47 | Commits are gated mechanically: `RunTests.py --gate` records the tested tree hash, `onyx-review` records its verdict for the reviewed patch, and the `commit-msg` hook refuses a commit without a passed `wp` record for the staged tree and an `approve` record for its patch, then writes the `Tests:` and `Reviewed-by:` trailers itself (§17.3) | The brief's "review and tests before every commit" becomes a checked property, not a convention |
+| D47 | Commits are gated mechanically: `RunTests.py --gate` records the tested tree hash (a gate whose working tree changed while it ran fails and records nothing), `onyx-review` records its verdict for the reviewed patch, and the `commit-msg` hook refuses a commit without a passed `wp` record for the staged tree and an `approve` record for its patch, then writes the `Tests:` and `Reviewed-by:` trailers itself (§17.3) | The brief's "review and tests before every commit" becomes a checked property, not a convention |
 | D48 | `AGENTS.md`, `CLAUDE.md`, every skill and the project-template agent files are checked by `Lint: AgentDocs` (`Scripts/CheckAgentDocs.py`, rules in `Scripts/AgentDocsRules.json`) | Must-have 10 gets an automated acceptance; the user's hard rules cannot silently drop out of `AGENTS.md` |
 | D49 | Real agent runs (`Scripts/AgentRun.py`) prove the MCP surface at the Phase 4, 8, 9 and 10 gates and in WP 12.5: an in-repo directory with its own git root, `claude --bare -p` with a generated `.mcp.json`, every tool other than `mcp__onyx__*` and `ToolSearch` (D97) disallowed and checked in `system/init`; transcripts are kept (§12.2) | Agent-usability defects surface in the phase that owns them; "MCP tools only" is enforced, not reviewed |
 | D50 | Every play session has a logical viewport size (`play.start {ViewportWidth, ViewportHeight}`, player `--width/--height`), defaulting to `ProjectSettings.Window`; the GUI game view letterboxes it; it is a determinism input (§14) | Scripts, input positions, UI layout and screenshots see the same size in GUI, headless editor and player |
@@ -90,7 +90,7 @@ runs without one.
 | D71 | WPs 12.1 (prompts, harness) and 12.5 (runs) add two non-bare **workflow runs** (a fresh local clone of the repository at `HEAD`, never a worktree, and a scaffolded project of its own git root) with `--permission-mode dontAsk` and no `--allowedTools`, every instruction file above the session root excluded (D110); they pass only with no permission denial, and the final demo uses the brief's own request | `--bare` excludes everything the user's real workflow relies on (`CLAUDE.md`, skills, settings, `.mcp.json`, `Games/`); in a worktree Claude Code reads `.claude/settings.local.json` and keys workspace trust at the main checkout's root (settings.md, permissions.md), which would bring the user's own local settings and approvals into the run |
 | D72 | `Examples/Trifall/` is the passing Trifall run's project, its trackable files (`AgentRunReport.ProjectFiles`, D96) copied verbatim; `Lint: Trifall provenance` compares its file hashes with the run's `AgentRunReport`, and any fix needs a new run. The prompt fixes an observable contract, from which `T/System/Trifall/**` is written and reviewed before the run, injecting its own input | The example provably is agent-built, and its gameplay is checked independently of the agent's own tests |
 | D73 | Recorded `StateHash` expectations are maintained like goldens: `OnyxEditor run --update-expectations` rewrites only those values and the scenario's recorded environment (D94) and always exits 1; any WP may change exactly those lines (`NewWorkPackage.py check` verifies it) and its commit states why | A legitimate simulation change needs neither a new paid agent run nor hand-edited hashes |
-| D74 | Commit-gate bootstrap: the Phase 1, WP 2.0 and WP 2.3 commits are reviewed by a fresh-context reviewer and tested with `cmake --workflow`, the verdict recorded in the commit body and `docs/Decisions.md`; they are the only commits without generated trailers. WP 2.3 runs serially after 2.0, and its commit may carry reviewed fixes to 2.0 files that 2.3's lints expose (listed in its body and in `docs/Decisions.md`), because no amendment channel exists before the hooks; the orchestrator then enables the hooks and records a `wp` `GateRecord` on `main` before 2.1, 2.2 and 2.4 start (§17.3) | The gate machinery cannot gate its own creation, and later WPs need `NewWorkPackage.py` and `RunTests.py --gate` to exist |
+| D74 | Commit-gate bootstrap: the Phase 1, WP 2.0 and WP 2.3 commits are reviewed by a fresh-context reviewer and tested with `cmake --workflow`, the verdict recorded in the commit body and `docs/Decisions.md`; each carries its own `Phase:` and `Work-Package:` pair (1 and `1.gate`, 2 and `2.0`, 2 and `2.3`), and they are the only commits without generated trailers. WP 2.3 runs serially after 2.0, and its commit may carry reviewed fixes to 2.0 files that 2.3's lints expose (listed in its body and in `docs/Decisions.md`), because no amendment channel exists before the hooks; the orchestrator then enables the hooks and records a `wp` `GateRecord` on `main` before 2.1, 2.2 and 2.4 start (§17.3) | The gate machinery cannot gate its own creation, and later WPs need `NewWorkPackage.py` and `RunTests.py --gate` to exist |
 | D75 | Goldens that a WP's code change produces or changes belong to that WP's squash commit; a separate `Tests: Update <Suite> goldens` commit (`Work-Package: env-<date>`) is only for environment refreshes without code change | A reviewed patch must equal the committed one (D47); neither half of a split change passes alone |
 | D76 | `Work-Package:` grammar: `N.k` (WP squash), `N.amend-<k>` (orchestrator amendment), `N.gate` (phase-gate commit), `env-<YYYY-MM-DD>` (environment refresh without code change: goldens after a Mesa or LLVM update, recorded `StateHash` expectations after a compiler or libc update (D94), vendor recompression); `record-review --scope` takes the same value; `PreCommit.py` validates it (§17.5) | Every routine commit has a defined kind, and the tools that parse trailers agree |
 | D77 | Soft shadows and GTAO get numeric GPU tests (no acne, no peter-panning, tent-kernel penumbra widths; flat surfaces unoccluded, analytic references, AO off = 1) with widths and tolerances stated in Design/Renderer.md §10–§11 | Goldens judged by eye could bake artifacts in and then protect them |
@@ -225,7 +225,8 @@ concept; Q5 every phase ends tested, reviewed and committed.
   modules, coroutines, floating-point `std::to_chars`/`from_chars` (macOS 13.3+), parallel algorithms (`<execution>`),
   `std::source_location` in public APIs. CI jobs build with the minimum compilers that hosted runners offer (GCC 13 in
   `linux-gcc13`, Clang 17 in `linux-clang`, MSVC 14.38 in `windows-min`, Xcode 16.0's Apple Clang 16 in `macos`, D104)
-  and CMake 3.28 (§16.7); locally, lint rule F15 rejects CMake features newer than 3.28.
+  and CMake 3.28 (§16.7); locally, lint rule F15 rejects CMake features newer than 3.28 (commands and their keywords,
+  variables, properties, policies, generator expressions and the presets schema, per `Scripts/CMakeCompat.json`).
 - **GPU floor.** Vulkan 1.3 with `timelineSemaphore`, `synchronization2`, `dynamicRendering` (RHI D2) and
   `shaderStorageImageExtendedFormats` (Rendering §1 #12); `D32_SFLOAT` as a sampled depth attachment;
   `R16G16B16A16_UNORM` with `SAMPLED_IMAGE` and `SAMPLED_IMAGE_FILTER_LINEAR` (D41). Optional features
@@ -241,8 +242,8 @@ AGENTS.md CLAUDE.md README.md CMakeLists.txt CMakePresets.json .mcp.json .clang-
                                            # it (D114); .gitignore also ignores a personal /CLAUDE.local.md (§17.1)
 .claude/settings.json            # shared, secret-free: enabledMcpjsonServers ["onyx"], allow "mcp__onyx__*"
 .claude/skills/<name>/SKILL.md   # agent skills (§17.2); .claude/worktrees/ is gitignored
-.githooks/ .github/workflows/    # pre-commit, commit-msg (D47) and pre-push (D117), required in the committing checkout;
-                                 # CI on standard GitHub-hosted runners (§16.7, D117)
+.githooks/ .github/workflows/    # pre-commit, commit-msg, post-commit (D47) and pre-push (D117), required in the
+                                 # committing checkout; CI on standard GitHub-hosted runners (§16.7, D117)
 cmake/                           # OnyxOptions, OnyxCompilerSettings, OnyxWarnings, OnyxShaders, OnyxResources,
                                  # OnyxTesting, OnyxPackaging, OnyxMoltenVK (D100), OnyxBuildId (build-time
                                  # script, D40), OnyxFailingTest (the command of a script test without Python),
@@ -269,8 +270,9 @@ Tests/                           # Support/, Unit/<Module>/, Unit/Tools/, Editor
 Examples/Trifall/                # the passing Trifall run's trackable project files, copied verbatim (D72, D96);
                                  # not created while no agent run executes (D118)
 Scripts/                         # stdlib-only Python >= 3.12 (§3.5); builds never need Python; OnyxJSON.py = shared
-                                 # canonical JSON writer (§8.2) for every document a script writes; Containers/ (D45);
-                                 # Acronyms.json (D87); Ci/Jobs.json (the staged CI steps, D108)
+                                 # canonical JSON writer (§8.2) for every document a script writes; OnyxGit.py = the
+                                 # git helpers of the commit gate (§17.3); Containers/ (D45); Acronyms.json (D87);
+                                 # Ci/Jobs.json (the staged CI steps, D108)
 ```
 
 - Every third-party file lives under `Vendor/` (including HDRIs, font license texts, glTF test samples and the audio
@@ -587,9 +589,11 @@ namespace Onyx {
   `ShaderVariants`, `VendorManifest`, `CoverageDump`, `CoverageReport`, `TestSummary`, `GateRecord`, `ReviewRecord`
   (D47), `GoldenManifest`, `LayeringRules`, `AgentDocsRules` (D48), `ToolVersions`, `PerfReport`, `WorkPackage`,
   `AgentRunReport` (D49, §12.2), `Acronyms` (D87), `FeatureMatrix`, `FeatureUniverse`, `ComponentTypes` and
-  `TestCaseRecord` (D93, §16.5), `GoldenResult` (§16.6), `TestLabels` (D106), `CiJobs` and `CiJobResult` (D108).
-  Scenario files are JSON-RPC lines and have no root (their directive lines are Design/Automation.md §13's); test-only
-  types under `Tests/Data/` (such as `MigrationTest`) are not listed.
+  `TestCaseRecord` (D93, §16.5), `GoldenResult` (§16.6), `TestLabels` (D106), `CiJobs` and `CiJobResult` (D108),
+  `PendingMarkers` (`CheckFiles.py pending --json`, Design/Testing.md §9.5) and `TestWarning` (a test process's
+  warning for the run summary, Design/Testing.md §3). Scenario files are JSON-RPC lines and have no root (their
+  directive lines are Design/Automation.md §13's); test-only types under `Tests/Data/` (such as `MigrationTest`) are not
+  listed.
 - **Keys** are PascalCase and equal the C++ field names (§10.1). **Values:** UUIDs and asset handles are 16 lowercase
   hex characters (Auto D11), `null` = none; vectors are arrays; enums are names; colors are sRGB arrays in 0–1 (readers
   also accept `"#RRGGBB[AA]"`); angles in degrees, distances in metres, time in seconds, mass in kilograms; string
@@ -1463,8 +1467,9 @@ file-scope statics as globals, so namespace-scope variables accept `s_` or `g_` 
 Gates: `wp` = `linux-clang-debug` all default labels + `linux-gcc-debug` `unit`; `phase` = `wp` + `linux-gcc-release`
 all default labels + `linux-clang-asan` (`unit editor` with LeakSanitizer; `gpu scenario feature` with `detect_leaks=0`,
 D61) + `linux-clang-tsan` (`unit editor`), the two sanitizer presets configured in fresh build directories
-(`build/linux-clang-{asan,tsan}` removed first), so every phase gate proves that they build from clean, build-time tool
-runs and test discovery included (D98); `release` = `phase` + `linux-gcc-dist`, then, with `build/Runtimes/Linux/`
+(`build/linux-clang-{asan,tsan}` emptied first but for the other gate's step directories, whose JUnit files that gate's
+record lists), so every phase gate proves that they build from clean, build-time tool runs and test discovery included
+(D98); `release` = `phase` + `linux-gcc-dist`, then, with `build/Runtimes/Linux/`
 removed first, `python3 Scripts/Package.py --platform linux --container podman --no-install` (D45: it builds the tested
 tree's container runtime there, which the container cases check and export with, and installs it beside no editor, so
 an export that names no `PlayerRuntime` still resolves the editor's sibling `OnyxPlayer`, §15), then `packaging` (whose
@@ -1495,33 +1500,37 @@ phase's agent run and `--fetch-ci`, before the `N.gate` commit (D116, Roadmap §
 `docs/Requirements.md` holds. A proof is due when its own `(N)`, or else its row's `Closes`, is a phase in the due set:
 the phases with a `phase-<k>` tag plus the phase being closed (`--phase`, default the `Phase:` trailer of `HEAD`), so a
 phase order the user changed (Roadmap §0) never demands unbuilt work, and once due a proof stays due. The records read
-are the `phase` `GateRecord` of `HEAD`'s tree and, whenever Phase 10 is in the due set, its `release` one (D116). The
-proof kinds: a CTest name, or a glob in `fnmatch` syntax (`*` anywhere), holds when `ctest --show-only=json-v1` of the
-presets of the records' steps lists it (a glob at least once) and every test it lists has a Passed result in at least
-one JUnit file that the records list and no other result in any (an `Empty` step lists `"JUnit": null` and is skipped);
-`Golden <Suite>/<Name>` when its image exists and a `GoldenResult` `TestOutput/Golden/Results/<Suite>/<Name>.json` of a
-preset of those steps records `Compared` and `Passed` and names a `TestCase` that passed in that preset's step, so a
-stale result file never counts; `AgentRun <Run>` when the run's last attempt says `Passed` (the attempt its gate
-counted: every failed attempt is followed by a change, D69, and no attempt is added after that gate); `CI <job>` when
-`TestOutput/CI/<job>.json` (`RunTests.py --fetch-ci`, D108) shows the job passed for `HEAD`; `Decision <text>` when a
-`docs/Decisions.md` heading contains the text. **Acceptances** (D46): from the working tree that the `N.gate` commit
-then records (§17.4), the check reads the user's `NotVerified` acceptances, the `Scripts/ToolVersions.json`
-`NotVerified` entries, each citing the `docs/Decisions.md` heading of the user's acceptance (read, like a CI job's
-`KI-N-<n>` file, from the working tree; an acceptance of container cases counts only while `HEAD`'s `docs/Decisions.md`
-lacks its heading, so each release gate that cannot run the container path asks the user again); it fails unless every
-`NotVerified` item that the records report is accepted, and an accepted item satisfies the proofs it covers: the
-container cases of a release `GateRecord` (D46), a CI job that failed at the gate and has its known-issue file (D108),
-and every `AgentRun` proof and every proof that reads an agent run's output (D118; `docs/Requirements.md` §1). Its
-table joins the phase report.
+are the `phase` `GateRecord` of `HEAD`'s tree and, whenever Phase 10 is in the due set, its `release` one (D116); a
+record that is missing, failed or names another gate or tree than its file name, or a JUnit file it lists that is
+missing, fails the check. The proof kinds: a CTest name, or a glob in `fnmatch` syntax (case-sensitive; a `*` or `?`
+anywhere makes a glob), holds when `ctest --show-only=json-v1` of the presets of the records' steps lists it (a glob
+at least once) and every test it lists has a Passed result in at least one JUnit file that the records list and no
+other result in any (an `Empty` step lists `"JUnit": null` and is skipped); `Golden <Suite>/<Name>` when its image
+exists and a `GoldenResult` `TestOutput/Golden/Results/<Suite>/<Name>.json` of a preset of those steps records
+`Compared` and `Passed` and names a `TestCase` that passed in that preset's step, so a stale result file never counts;
+`AgentRun <Run>` when the run's last attempt says `Passed` (the attempt its gate counted: every failed attempt is
+followed by a change, D69, and no attempt is added after that gate); `CI <job>` when `TestOutput/CI/<job>.json`
+(`RunTests.py --fetch-ci`, D108) shows the job passed for `HEAD`; `Decision <text>` when a `docs/Decisions.md` heading
+contains the text. **Acceptances** (D46): from the working tree that the `N.gate` commit then records (§17.4), the
+check reads the user's `NotVerified` acceptances, the `Scripts/ToolVersions.json` `NotVerified` entries, each citing
+the `docs/Decisions.md` heading of the user's acceptance (read, like a CI job's `KI-N-<n>` file, from the working tree;
+an entry whose heading is missing fails the check, an accepted CI job also needs a result for `HEAD` that is no
+success, and an acceptance of container cases counts only while `HEAD`'s `docs/Decisions.md` lacks its heading, so
+each release gate that cannot run the container path asks the user again); it fails unless every `NotVerified` item
+that the records report is accepted, and an accepted item satisfies the proofs it covers: the container cases of a
+release `GateRecord` (D46), a CI job that failed at the gate and has its known-issue file (D108), and every `AgentRun`
+proof and every proof that reads an agent run's output (D118; `docs/Requirements.md` §1). Its table joins the phase
+report.
 
 ### 16.7 CI (on the user's public GitHub repository from the Phase 2 gate, D117)
 **Staging** (D108). `.github/workflows/ci.yml` (WP 2.3, final form WP 12.3) runs only on pushes to `main` (no `schedule`
 or other trigger, so D117's public-origin check precedes every run), checks out the full history (`fetch-depth: 0`, so
 `Work-Package:` trailers are visible to `Lint: AgentDocs` and to the staging) and runs, on standard
 GitHub-hosted runners only (never larger or self-hosted ones, D117), one `python3 Scripts/RunTests.py --ci-job <job>`
-per job, which runs exactly the steps that `Scripts/Ci/Jobs.json` lists for that job whose `From` WP has merged
-(`Design/Testing.md` §12; WP 2.3 writes every job but `golden`, whose container WP 12.3 chooses, and every step whose
-`From` WP is in Phases 2–11; WP 12.3 adds the `golden` job and its own steps: the golden
+per job (in the Windows jobs `python Scripts\RunTests.py` in `cmd` after `vcvarsall.bat`, since the `windows-2022`
+image has no `python3` command), which runs exactly the steps that `Scripts/Ci/Jobs.json` lists for that job whose
+`From` WP has merged (`Design/Testing.md` §12; WP 2.3 writes every job but `golden`, whose container WP 12.3 chooses,
+and every step whose `From` WP is in Phases 2–11; WP 12.3 adds the `golden` job and its own steps: the golden
 run, the macOS LunarG SDK with its RHI case list and the Wayland smoke). From the Phase 2 gate every job but `golden`
 and `release-linux` builds and runs `unit` (`linux-gcc13` also `lint`, the two Linux GPU jobs every populated default
 label but `golden`), and each later step joins with its WP. `RunTests.py --fetch-ci` (stdlib `urllib`, the GitHub REST
@@ -1548,9 +1557,11 @@ Test's `--gpu none` variant with its Lua coverage (§16.4; from WP 10.4), `Packa
 none` export smoke of a minimal project (bundle assembly, codesign, manifests and platform checks; from WP 10.3); the
 `macos` job also installs the LunarG Vulkan SDK pinned in `Scripts/ToolVersions.json` for its loader and validation
 layer and runs an explicit list of RHI cases, each as its own process, against the bundled MoltenVK with validation
-(Design/Testing.md §12; from WP 12.3); `release-linux` (`ubuntu:24.04` container, from WP 10.3: Dist runtime, Release
-editor, export with `PlayerRuntime`, `packaging` except `Packaging.Storage: *` (the dev box's podman storage check; the
-container has no podman), and the Wayland smoke of D80 under a headless weston, from WP 12.3).
+(Design/Testing.md §12; from WP 12.3); `release-linux` (`ubuntu:24.04` container, by tag until WP 12.3 pins the
+digest that WP 10.3 records, from WP 10.3: Dist runtime with `OX_GLFW_WAYLAND=ON`, Release editor, export with
+`PlayerRuntime`, `packaging` except `Packaging.Storage: *`
+(the dev box's podman storage check; the container has no podman), and the Wayland smoke of D80 under a headless
+weston, from WP 12.3).
 Every Linux job installs the GLFW X11 build headers (`libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 libxext-dev`, plus `libwayland-dev libxkbcommon-dev pkg-config` where Wayland is on; Dependencies §8). Every phase
 report and the README state each platform's status: compiled, unit-tested, Feature Test (`--gpu none`, from Phase 10),
@@ -1623,15 +1634,20 @@ docs, no unowned path touched. (3) Blocking findings are fixed and re-reviewed. 
 --reviewer <name> --scope <Work-Package value>` (D76), which writes a `ReviewRecord` `{Verdict, Reviewer, Scope,
 PatchId, TreeHash}` under `$(git rev-parse --git-common-dir)/onyx/reviews/`. `PatchId` is `git patch-id --stable` of the
 diff between the merge base and the worktree staged into a temporary index (`GIT_INDEX_FILE` = a copy of the real index,
-then `git add -A`, exactly as for the `GateRecord`), so untracked new files count as they will in the commit; it
-survives a conflict-free rebase (whitespace and line numbers ignored) and changes when a rebase needed edits. After
-rebasing, the orchestrator reruns `--gate wp` and squash-commits. The `commit-msg` hook (`PreCommit.py commit-msg`)
-refuses the commit unless a passed `wp` `GateRecord` exists for the staged tree (`git write-tree`) and an `approve`
-`ReviewRecord` exists whose `Scope` equals the `Work-Package:` trailer and whose `PatchId` equals that of `git diff
---cached HEAD`; it then writes the `Tests:` (gate, counts, tree hash) and `Reviewed-by:` (reviewer, record, patch-id,
-scope) trailers itself. Gates refuse to run in a checkout whose `core.hooksPath` is not `.githooks`, and `--no-verify`
-is forbidden by `AGENTS.md`. The records stay uncommitted under the git directory; the trailers carry what any clone
-needs to check them (D113).
+then `git add -A`, exactly as for the `GateRecord`), computed with the fixed diff options below, so untracked new files
+count as they will in the commit; it survives a conflict-free rebase that leaves the three context lines of each hunk
+alone (whitespace and line numbers ignored) and changes when a rebase needed edits. After rebasing, the orchestrator
+reruns `--gate wp` and squash-commits; when the rebase voided the review, a fresh-context reviewer records it again
+first (the merge order keeps parallel WPs on disjoint files, so that is rare). The `commit-msg` hook (`PreCommit.py
+commit-msg`) refuses the commit unless a passed `wp` `GateRecord` exists for the staged tree (`git write-tree`), with no
+failed run of that tree after it (a failed run is stored beside the passed record and never replaces it), and an
+`approve` `ReviewRecord` exists whose `Scope` equals the `Work-Package:` trailer and whose `PatchId` equals that of `git
+diff --cached HEAD`, with no `changes` verdict of that patch after it; it then writes the `Tests:` (gate, counts, tree
+hash) and `Reviewed-by:` (reviewer, record, patch-id, scope) trailers itself into the message it judged, so an amended
+commit that keeps its message, which already carries them, is refused, and the `post-commit` hook reports a commit that
+breaks the audit's rules, such as an amend with a fresh message. Gates refuse to run in a checkout whose
+`core.hooksPath` is not `.githooks`, and `--no-verify` is forbidden by `AGENTS.md`. The records stay uncommitted under
+the git directory; the trailers carry what any clone needs to check them (D113).
 
 **Bootstrap (D74).** The gate machinery is WP 2.3's own product, so three commits precede it: the Phase 1 documents
 (`Work-Package: 1.gate`), WP 2.0 and WP 2.3. Each is reviewed by a fresh-context reviewer applying the same checklist,
@@ -1639,20 +1655,25 @@ whose verdict goes into the commit body ("Bootstrap review: approve by <reviewer
 code commits are tested with `cmake --workflow --preset ci-linux-clang` and `ci-linux-gcc` (WP 2.3 also with its own
 lint self-tests). They carry author trailers but no generated ones, and they are the only such commits: `PreCommit.py
 audit` (run by `--gate phase`) requires valid generated trailers on every commit of `main` after the one that added
-`.githooks/commit-msg`, and that commit and its ancestors must be exactly these three. **Valid** means, per commit and
-in any clone (D113): the `Tests:` tree hash equals `git rev-parse <commit>^{tree}`; the `Reviewed-by:` patch-id equals
-`git show <commit> | git patch-id --stable` and its scope equals the commit's `Work-Package:` trailer. Each record the
-trailers name is also checked where this checkout has it (`$(git rev-parse --git-common-dir)/onyx/`): a named
-`GateRecord` must be a passed `wp` record of the commit's tree, and a named `ReviewRecord` must say `approve` with the
-commit's patch-id and scope; a missing record is no error, so a fresh clone, or a clone that has since run its own gates
-or committed its own work packages, audits every other commit by its trailers alone. Trailers copied from another commit
-or a commit whose tree was changed after its gate therefore fail the audit in every clone (its self-test seeds both, in
-a fresh clone without records, in a clone that has run `--gate phase` and `--gate release`, and in a clone that
-committed its own WP after cloning). WPs 2.0 and 2.3 use worktrees made with plain `git worktree add` (no
-`NewWorkPackage.py` yet), and 2.3 runs serially after 2.0; its commit may also carry reviewed fixes to 2.0 files that
-2.3's lints expose, listed in its body and in `docs/Decisions.md` (D74). Right after 2.3 merges, the orchestrator sets
-`core.hooksPath` to `.githooks`, runs `--gate wp` on `main` and keeps its `GateRecord`; only then do WPs 2.1 and 2.2
-start (2.4 once 2.2 has merged, Roadmap Phase 2), created with `NewWorkPackage.py` and committed through the hooks.
+`.githooks/commit-msg`, and that commit and its ancestors must be exactly these three, in order, each with its own
+`Phase:` and `Work-Package:` pair and its "Bootstrap review" line. **Valid** means, per commit and in any clone (D113):
+a single-parent commit (a merge commit fails) with a `Phase:` and `Work-Package:` pair of D76; the `Tests:` tree hash
+equals `git rev-parse <commit>^{tree}`; the `Reviewed-by:` patch-id equals `git show <commit> | git patch-id --stable`
+(with the fixed diff options of `Scripts/OnyxGit.py`: full blob names, the commit tree's own attributes alone, and git's
+defaults for prefixes, algorithm, context, renames, binary files, empty context lines and gitlinks, whatever a user's
+configuration, `GIT_DIFF_OPTS` or replacement refs say) and its scope equals the commit's `Work-Package:` trailer.
+Each record the trailers name is also checked where this checkout has it (`$(git rev-parse --git-common-dir)/onyx/`): a
+named `GateRecord` must be a passed `wp` record of the commit's tree with the trailer's counts, and a named
+`ReviewRecord` must say `approve` by the trailer's reviewer with the commit's patch-id and scope; a missing record is no
+error, so a fresh clone, or a clone that has since run its own gates or committed its own work packages, audits every
+other commit by its trailers alone. Trailers copied from another commit or a commit whose tree was changed after its
+gate therefore fail the audit in every clone (its self-test seeds both, in a fresh clone without records, in a clone
+that has run `--gate phase` and `--gate release`, and in a clone that committed its own WP after cloning). WPs 2.0 and
+2.3 use worktrees made with plain `git worktree add` (no `NewWorkPackage.py` yet), and 2.3 runs serially after 2.0; its
+commit may also carry reviewed fixes to 2.0 files that 2.3's lints expose, listed in its body and in `docs/Decisions.md`
+(D74). Right after 2.3 merges, the orchestrator sets `core.hooksPath` to `.githooks`, runs `--gate wp` on `main` and
+keeps its `GateRecord`; only then do WPs 2.1 and 2.2 start (2.4 once 2.2 has merged, Roadmap Phase 2), created with
+`NewWorkPackage.py` and committed through the hooks.
 
 ### 17.4 Git workflow
 `main` holds a linear history of reviewed commits, each made through §17.3's gate, which is the permanent rule for every
@@ -1692,11 +1713,13 @@ batch by the phase-end order above, `--gate release` included (D116), with the r
 by Phase 12.
 
 ### 17.5 Commits and Definition of Done
-Commits: `<Area>: <imperative summary ≤ 72 chars>`, blank line, why and what, trailers `Phase:`, `Work-Package:` (by the
-author), `Tests:`, `Reviewed-by:` (written by the `commit-msg` hook from the gate and review records, §17.3) plus any
-harness attribution; `Area` is a module name or Editor, Automation, Player, Tools, Build, Vendor, Tests, Docs.
-`Work-Package:` has exactly four forms (D76), validated by `PreCommit.py commit-msg` together with `Phase:` (the `N` of
-the value, or the current phase for `env-`):
+Commits: `<Area>: <imperative summary ≤ 72 chars>`, blank line, why and what, trailers (the message's last paragraph,
+`Key: value` lines only) `Phase:`, `Work-Package:` (by the author), `Tests:`, `Reviewed-by:` (written by the
+`commit-msg` hook from the gate and review records, §17.3) plus any harness attribution; `Area` is a module name or
+Editor, Automation, Player, Tools, Build, Vendor, Tests, Docs. `Work-Package:` has exactly four forms (D76), validated
+by `PreCommit.py commit-msg` together with `Phase:` (the `N` of the value, or for `env-` the current phase: the phase
+of the newest work-package commit while it has no `phase-N` tag, else the lowest untagged phase, 10 or 11 while both
+are open):
 
 | Value | Commit | Typical content |
 |---|---|---|
@@ -1718,9 +1741,10 @@ consequences, affected docs) and the affected documents are updated in the same 
 pre-Phase-1 decisions (engine name and naming scheme, Lua 5.4 with sol2, the locked pins, the hard rules and the pause
 rule), then the Phase 1 consistency review (WP 1.5), whose decisions are integrated here (D28–D44 and the sections they
 name), followed by design revision rounds 1 (D45–D67), 2 (D68–D89) and 3 (D90–D105), verification fix rounds 1
-(D106–D115) and 2 (D116), the user's Phase 1 gate answers (D117, D118) and the WP 2.0 bootstrap entry (no new Arch
+(D106–D115) and 2 (D116), the user's Phase 1 gate answers (D117, D118), the WP 2.0 bootstrap entry (no new Arch
 decision: D109, D110, D115, §2, §3 and §7 refined as building and reviewing the skeleton required; orchestrator
-decisions D-a–D-d).
+decisions D-a–D-e) and the WP 2.3 bootstrap entry (no new Arch decision: D47, D74, §1, §2, §8.2, §16.6, §16.7, §17.3
+and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d).
 
 ## 18. Risks and open items
 

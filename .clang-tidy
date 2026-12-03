@@ -1,6 +1,12 @@
-# Initial clang-tidy configuration (Design/Testing.md §9.2, Arch §16.6; WP 2.3 finalizes it). Naming follows
-# docs/CodeStyle.md §1. Vendor code is never checked: its include directories are SYSTEM, and Scripts/Tidy.py skips
-# Vendor/ (Vendor/Integration/ defines third-party macros and is exempt, Arch §2).
+# Onyx clang-tidy configuration (Design/Testing.md §9.2, Arch §16.6): the checks of §9.2, every warning an error, and
+# the naming rules of docs/CodeStyle.md §1 as one readability-identifier-naming row per kind. ConstantMember,
+# LocalConstant, ConstantParameter and Constant stay unset, so const members follow their access rule and const locals
+# stay camelCase. Tests/Lint/NamingSamples/{Good,Bad}.cpp prove every row ("Lint: NamingSamples").
+# Scripts/Tidy.py runs this configuration over the Onyx-owned translation units of a Clang preset's build, never
+# Vendor/ (third-party code is exempt and its include directories are SYSTEM; Vendor/Integration/ defines third-party
+# macros, Arch §2), and replaces ExcludeHeaderFilterRegex with one anchored at the work tree's Vendor/ and build/ and
+# at the build directory. The pattern below matches such a directory anywhere in a path; it serves editors and manual
+# runs.
 ---
 Checks: >-
   -*,

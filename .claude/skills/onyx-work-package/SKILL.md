@@ -69,8 +69,8 @@ and merges your result. `AGENTS.md` applies in full, its hard rules first.
 - A test that needs code of a WP that merges after yours is written now and marked
   `TEST_CASE("<Type>: <behaviour>" * OX_TEST_PENDING("N.k"))` (`Tests/Support/Testing.h`). It compiles, is not
   registered, is listed as `Pending`, and its file transfers to WP N.k, which removes the marker.
-- A marker that names your own WP is yours: remove it and make the test pass. A marker that names a merged WP fails
-  the wp gate, and any marker fails the phase gate.
+- A marker that names your own WP is yours: remove it and make the test pass; the wp gate fails on it in your
+  worktree. A marker that names a merged WP fails the wp gate, and any marker fails the phase gate.
 - Expected error logs are declared with `LogCapture`; tests write only under `build/<preset>/TestOutput/`.
 
 ## Before the handoff
@@ -83,7 +83,9 @@ Run these from the worktree root; fix every finding and rerun until all pass.
 5. `python3 Scripts/CheckAgentDocs.py`, when you changed `AGENTS.md`, `CLAUDE.md` or a skill.
 6. `python3 Scripts/NewWorkPackage.py check`
 7. `python3 Scripts/RunTests.py --gate wp`, green. A label whose first-test WP has not merged and is not yours may be
-   an `Empty` step (D106); a label that should have tests by now fails its step.
+   an `Empty` step (D106); a label that should have tests by now fails its step. If you are that first-test WP, a gate
+   run before you register the label's first test fails by D106; that run's record lands beside `main`'s passed one
+   as `<tree>-wp.failed.json` and never replaces it.
 8. `git status --porcelain` lists only owned paths and forced updates: no stray, scratch or generated files.
 
 The bootstrap packages 2.0 and 2.3 (D74) predate these tools and the hooks. Their worktrees came from plain

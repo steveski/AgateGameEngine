@@ -1,0 +1,293 @@
+{
+	"Components": [
+		{
+			"HeaderThirdParty": ["glm"],
+			"IncludePrefixes": ["Onyx/", "oxpch.h"],
+			"IncludeRoot": "Onyx/Source",
+			"MayInclude": [],
+			"Name": "Onyx",
+			"Roots": ["Onyx"],
+			"ThirdParty": ["glm"]
+		},
+		{
+			"HeaderThirdParty": ["fmt", "glm", "nlohmann", "nvrhi", "spdlog"],
+			"IncludePrefixes": ["OnyxTools/"],
+			"IncludeRoot": "OnyxTools/Source",
+			"MayInclude": ["Onyx"],
+			"Name": "OnyxTools",
+			"Roots": ["OnyxTools"],
+			"ThirdParty": ["cgltf", "fmt", "glm", "mikktspace", "nlohmann", "nvrhi", "spdlog", "stb_image", "stb_image_write", "stb_truetype"]
+		},
+		{
+			"HeaderThirdParty": ["fmt", "glm", "imgui", "imguizmo", "nlohmann", "nvrhi", "spdlog"],
+			"IncludePrefixes": ["OnyxEditor/"],
+			"IncludeRoot": "OnyxEditor/Source",
+			"MayInclude": ["Onyx", "OnyxTools"],
+			"Name": "OnyxEditor",
+			"Roots": ["OnyxEditor"],
+			"ThirdParty": ["asio", "fmt", "glm", "imgui", "imguizmo", "nlohmann", "nvrhi", "spdlog"]
+		},
+		{
+			"HeaderThirdParty": ["fmt", "glm", "nlohmann", "nvrhi", "spdlog"],
+			"IncludePrefixes": ["OnyxPlayer/"],
+			"IncludeRoot": "OnyxPlayer/Source",
+			"MayInclude": ["Onyx"],
+			"Name": "OnyxPlayer",
+			"Roots": ["OnyxPlayer"],
+			"ThirdParty": ["fmt", "glm", "nlohmann", "nvrhi", "spdlog"]
+		},
+		{
+			"HeaderThirdParty": [],
+			"IncludePrefixes": ["OnyxShaderTools/"],
+			"IncludeRoot": "OnyxShaderTools/Source",
+			"MayInclude": [],
+			"Name": "OnyxShaderTools",
+			"Roots": ["OnyxShaderTools"],
+			"ThirdParty": ["glslang"]
+		},
+		{
+			"HeaderThirdParty": ["fmt", "glm", "nlohmann", "nvrhi", "spdlog"],
+			"IncludePrefixes": ["OnyxCooker/"],
+			"IncludeRoot": "Tools/OnyxCooker/Source",
+			"MayInclude": ["Onyx", "OnyxTools"],
+			"Name": "OnyxCooker",
+			"Roots": ["Tools/OnyxCooker"],
+			"ThirdParty": ["fmt", "glm", "nlohmann", "nvrhi", "spdlog"]
+		},
+		{
+			"HeaderThirdParty": [],
+			"IncludePrefixes": ["OnyxShaderCompiler/"],
+			"IncludeRoot": "Tools/OnyxShaderCompiler/Source",
+			"MayInclude": ["OnyxShaderTools"],
+			"Name": "OnyxShaderCompiler",
+			"Roots": ["Tools/OnyxShaderCompiler"],
+			"ThirdParty": []
+		},
+		{
+			"HeaderThirdParty": ["*"],
+			"IncludePrefixes": ["AgentRuns/", "Coverage/", "Data/", "Editor/", "FeatureTest/", "Fuzz/", "GPU/", "Golden/", "Lint/", "Packaging/", "Perf/", "Robustness/", "Sanitizers/", "Scenarios/", "Soak/", "Support/", "System/", "Tools/", "Unit/", "Vendor/"],
+			"IncludeRoot": "Tests",
+			"MayInclude": ["*"],
+			"Name": "Tests",
+			"Roots": ["Tests"],
+			"ThirdParty": ["*"]
+		}
+	],
+	"ExclusiveThirdParty": {
+		"entt": ["Onyx/Source/Onyx/Scene/EnTT.h"],
+		"sol2": ["Onyx/Source/Onyx/Script/Internal/ScriptSol.h"]
+	},
+	"ForbiddenCalls": [
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/RHI/**", "Tests/**"],
+			"Names": ["createBuffer", "createStagingTexture", "createTexture", "executeCommandList", "executeCommandLists", "mapBuffer", "mapStagingTexture", "pollEventQuery", "queueSignalSemaphore", "queueWaitForSemaphore", "runGarbageCollection", "waitEventQuery", "waitForIdle"],
+			"Reason": "an NVRHI call that can throw vk::SystemError belongs in an O/RHI/ wrapper (RHI.md §5.2, Arch D34)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/Script/Internal/ScriptAPIBuilder*"],
+			"Names": ["create_named_table", "create_table_with", "new_enum", "new_simple_usertype", "new_usertype", "set_function"],
+			"Reason": "a sol2 binding call belongs in Script/Internal/ScriptAPIBuilder (Scripting.md §12, Arch §4)"
+		}
+	],
+	"ForbiddenTokens": [
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bstd::(?!chars_format\\b)\\w*format\\w*\\b|#[ \\t]*include[ \\t]*<format>",
+			"Reason": "std::format and the rest of <format> (std::formatter, std::format_error, std::format_context, ...) are a banned C++20 feature; format with fmt (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bstd::(?:jthread|stop_token|stop_source|stop_callback)\\b|#[ \\t]*include[ \\t]*<stop_token>",
+			"Reason": "std::jthread and std::stop_token are banned C++20 features (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bstd::(?:basic_stacktrace|stacktrace|stacktrace_entry)\\b|#[ \\t]*include[ \\t]*<stacktrace>",
+			"Reason": "<stacktrace> is a banned feature (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bstd::chrono::(?:ambiguous_local_time|choose|current_zone|get_leap_second_info|get_tzdb|get_tzdb_list|leap_second|leap_second_info|local_info|locate_zone|nonexistent_local_time|reload_tzdb|remote_version|sys_info|time_zone|time_zone_link|tzdb|tzdb_list|zoned_seconds|zoned_time|zoned_traits)\\b",
+			"Reason": "chrono time zones are a banned C++20 feature (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bco_(?:await|return|yield)\\b|#[ \\t]*include[ \\t]*<coroutine>",
+			"Reason": "coroutines are a banned C++20 feature (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "(?m)^[ \\t]*(?:export[ \\t]+)?(?:module\\b[ \\t]*[;:A-Za-z_]|import[ \\t]+[A-Za-z_<\\\":])",
+			"Reason": "C++20 modules are a banned feature (Arch §1)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\bstd::execution::|#[ \\t]*include[ \\t]*<execution>",
+			"Reason": "parallel algorithms (<execution>) are a banned C++20 feature (Arch §1)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/*/Internal/**", "OnyxEditor/Source/OnyxEditor/*/Internal/**", "OnyxTools/Source/OnyxTools/*/Internal/**"],
+			"AppliesTo": ["Onyx/Source/**/*.h", "OnyxEditor/Source/**/*.h", "OnyxPlayer/Source/**/*.h", "OnyxShaderTools/Source/**/*.h", "OnyxTools/Source/**/*.h", "Tools/*/Source/**/*.h"],
+			"Pattern": "\\bstd::source_location\\b|#[ \\t]*include[ \\t]*<source_location>",
+			"Reason": "std::source_location is banned in public APIs (Arch §1)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/Core/**"],
+			"Pattern": "\\bstd::(?:from_chars|to_chars)\\b|#[ \\t]*include[ \\t]*<charconv>",
+			"Reason": "floating-point std::to_chars and std::from_chars need macOS 13.3; only reviewed Core/ files use the integer overloads (Arch §1)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/Platform/*/FileSystem*", "Onyx/Source/Onyx/Platform/FileSystem*", "OnyxShaderTools/**", "Tools/OnyxShaderCompiler/**"],
+			"Pattern": "\\bstd::(?:experimental::)?filesystem\\b|#[ \\t]*include[ \\t]*<(?:experimental/)?filesystem>",
+			"Reason": "std::filesystem belongs in Platform/FileSystem*, OnyxShaderTools/ and Tools/OnyxShaderCompiler/ (Arch §4, §8.1)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/RHI/**", "Tests/**"],
+			"Pattern": "#[ \\t]*include[ \\t]*<vulkan/vulkan[A-Za-z_]*\\.hpp>|\\bvk::",
+			"Reason": "vulkan.hpp and its vk:: calls, which can throw vk::SystemError, belong in O/RHI/ wrappers (Arch D34, RHI.md §5.2); Platform's GLFW window TU includes vulkan.h for types only (Arch §4)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\b(?:std::)?_?w?setlocale[ \\t]*\\(|\\bstd::locale::global\\b",
+			"Reason": "Onyx never changes the process locale (Arch §8.1)"
+		},
+		{
+			"AllowedIn": ["Onyx/Source/Onyx/Platform/*/SecureRandom*", "Onyx/Source/Onyx/Platform/SecureRandom*"],
+			"Pattern": "\\bstd::random_device\\b|(?<![\\w.>])s?rand[ \\t]*\\(|\\bstd::\\w+_distribution\\b",
+			"Reason": "randomness comes from the seeded Onyx Random or Platform's SecureRandom (Arch §14)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\b(?:far|near)\\b",
+			"Reason": "<minwindef.h> defines near and far as empty macros; write nearClip and farClip (Arch §4, D62)"
+		},
+		{
+			"AllowedIn": [],
+			"Pattern": "\\b(?:CopyFile|CreateDirectory|CreateEvent|CreateFont|CreateMutex|CreateSemaphore|CreateWindow|DeleteFile|DrawText|GetClassName|GetEnvironmentVariable|GetMessage|GetObject|LoadImage|MessageBox|MoveFile|PostMessage|RemoveDirectory|SendMessage|SetEnvironmentVariable|Yield)[ \\t]*\\(",
+			"Reason": "<windows.h> defines this name as a Win32 A/W function-like macro; rename it or call the explicit ...W function (Arch D62)"
+		}
+	],
+	"FormatVersion": 1,
+	"GeneratedIncludes": ["Acronyms.inc", "BuildInfo.inc", "ShaderModules.inc", "ShippedLicenses.inc"],
+	"L4Exempt": ["Tests/Vendor/VendorSmoke.cpp"],
+	"ModuleRoot": "Onyx/Source/Onyx",
+	"Modules": [
+		{
+			"Files": ["Onyx/Source/oxpch.cpp", "Onyx/Source/oxpch.h"],
+			"MayInclude": [],
+			"Name": "Core",
+			"PublicThirdParty": {
+				"JSON.h": ["nlohmann"],
+				"Log.h": ["fmt", "spdlog"]
+			},
+			"ThirdParty": ["fmt", "nlohmann", "spdlog", "stb_image_write"]
+		},
+		{
+			"MayInclude": [],
+			"Name": "Platform",
+			"PublicThirdParty": {},
+			"ThirdParty": ["glfw", "vulkan"],
+			"ThirdPartyFiles": {
+				"vulkan": ["Onyx/Source/Onyx/Platform/Glfw*.cpp", "Onyx/Source/Onyx/Platform/Internal/Window/**", "Onyx/Source/Onyx/Platform/Window*.cpp"]
+			}
+		},
+		{
+			"MayInclude": ["Platform"],
+			"Name": "RHI",
+			"PublicThirdParty": {
+				"**": ["nvrhi"]
+			},
+			"ThirdParty": ["nvrhi", "vulkan"]
+		},
+		{
+			"MayInclude": ["Platform"],
+			"Name": "Asset",
+			"PublicThirdParty": {},
+			"ThirdParty": []
+		},
+		{
+			"MayInclude": ["Asset", "Platform"],
+			"Name": "Scene",
+			"PublicThirdParty": {
+				"EnTT.h": ["entt"]
+			},
+			"ThirdParty": ["entt"]
+		},
+		{
+			"MayInclude": ["Asset", "Platform", "RHI"],
+			"Name": "Renderer",
+			"PublicThirdParty": {
+				"**": ["nvrhi"]
+			},
+			"ThirdParty": ["nvrhi", "stb_truetype"]
+		},
+		{
+			"MayInclude": ["Asset"],
+			"Name": "Physics",
+			"PublicThirdParty": {},
+			"ThirdParty": ["jolt"]
+		},
+		{
+			"MayInclude": ["Asset", "Platform"],
+			"Name": "Audio",
+			"PublicThirdParty": {},
+			"ThirdParty": ["miniaudio"]
+		},
+		{
+			"MayInclude": ["Asset", "Platform", "Scene"],
+			"Name": "Script",
+			"PublicThirdParty": {},
+			"ThirdParty": ["lua", "sol2"]
+		},
+		{
+			"MayInclude": ["Asset", "Audio", "Physics", "Platform", "RHI", "Renderer", "Scene", "Script"],
+			"Name": "Runtime",
+			"PublicThirdParty": {},
+			"ThirdParty": []
+		}
+	],
+	"PlatformConditionals": {
+		"AllowedIn": ["Onyx/Source/Onyx/Platform/**", "Onyx/Source/Onyx/RHI/VulkanLoader*", "OnyxEditor/Source/OnyxEditor/Automation/Transport/**", "Tests/**"],
+		"Macros": ["OX_PLATFORM_*", "TARGET_OS_*", "WIN32", "_WIN32", "_WIN64", "__ANDROID__", "__APPLE__", "__CYGWIN__", "__FreeBSD__", "__MACH__", "__MINGW32__", "__MINGW64__", "__linux", "__linux__", "__unix", "__unix__", "linux", "unix"]
+	},
+	"PrivateHeaders": [
+		{
+			"Owner": "Onyx/Source/Onyx/{Name}",
+			"UnitTests": "Tests/Unit/{Name}"
+		},
+		{
+			"Owner": "OnyxEditor/Source/OnyxEditor/{Name}",
+			"UnitTests": "Tests/Editor/{Name}"
+		},
+		{
+			"Owner": "OnyxTools/Source/OnyxTools/{Name}",
+			"UnitTests": "Tests/Unit/Tools/{Name}"
+		}
+	],
+	"ThirdParty": {
+		"asio": ["asio.hpp", "asio/"],
+		"cgltf": ["cgltf.h", "cgltf_write.h"],
+		"doctest": ["doctest/"],
+		"entt": ["entt/"],
+		"fmt": ["fmt/", "spdlog/fmt/"],
+		"glfw": ["GLFW/"],
+		"glm": ["glm/"],
+		"glslang": ["SPIRV/", "StandAlone/", "glslang/"],
+		"imgui": ["backends/imgui_impl_", "imconfig.h", "imgui", "imstb_", "misc/cpp/imgui_stdlib.h"],
+		"imguizmo": ["ImGuizmo.h"],
+		"jolt": ["Jolt/"],
+		"lua": ["lauxlib.h", "lua.h", "lua.hpp", "lua/", "luaconf.h", "lualib.h"],
+		"mikktspace": ["mikktspace.h"],
+		"miniaudio": ["miniaudio.h"],
+		"nlohmann": ["nlohmann/"],
+		"nvrhi": ["nvrhi/"],
+		"sol2": ["sol/"],
+		"spdlog": ["spdlog/"],
+		"stb_image": ["stb_image.h"],
+		"stb_image_write": ["stb_image_write.h"],
+		"stb_truetype": ["stb_truetype.h"],
+		"stb_vorbis": ["stb_vorbis.c"],
+		"vulkan": ["vk_video/", "vulkan/"]
+	},
+	"Type": "LayeringRules"
+}

@@ -1,0 +1,130 @@
+{
+	"FormatVersion": 1,
+	"Jobs": {
+		"linux-asan": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit", "editor", "gpu", "scenario", "feature", "export", "coverage", "lint", "vendor"],
+					"Preset": "linux-clang-asan"
+				}
+			]
+		},
+		"linux-clang": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit", "editor", "gpu", "scenario", "feature", "export", "coverage", "lint", "vendor"],
+					"Preset": "linux-clang-debug"
+				}
+			]
+		},
+		"linux-gcc13": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit", "lint"],
+					"Preset": "linux-gcc-debug"
+				}
+			]
+		},
+		"macos": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit"],
+					"Preset": "macos-debug"
+				},
+				{
+					"From": "4.1",
+					"Labels": ["editor"],
+					"Preset": "macos-debug"
+				},
+				{
+					"From": "10.4",
+					"Preset": "macos-debug",
+					"Tests": "^FeatureTest: --gpu none run passes$"
+				},
+				{
+					"Command": ["python3", "Scripts/Package.py", "--platform", "macos"],
+					"From": "10.3",
+					"Preset": "macos-debug"
+				},
+				{
+					"Command": ["build/macos-debug/bin/OnyxEditor", "run", "--gpu", "none", "--project", "build/macos-debug/TestOutput/Tmp/ExportSmoke", "--commands", "Tests/Packaging/ExportSmoke.jsonl"],
+					"From": "10.3",
+					"Preset": "macos-debug"
+				}
+			]
+		},
+		"release-linux": {
+			"Steps": [
+				{
+					"Command": ["cmake", "--preset", "linux-gcc-dist", "-DOX_GLFW_WAYLAND=ON"],
+					"From": "10.3",
+					"Preset": "linux-gcc-dist"
+				},
+				{
+					"Command": ["cmake", "--build", "--preset", "linux-gcc-dist"],
+					"From": "10.3",
+					"Preset": "linux-gcc-dist"
+				},
+				{
+					"Command": ["build/linux-gcc-dist/bin/OnyxPlayer", "--version", "--json"],
+					"From": "10.3",
+					"Preset": "linux-gcc-dist"
+				},
+				{
+					"Command": ["python3", "Scripts/Package.py", "--platform", "linux", "--container", "none", "--no-install"],
+					"From": "10.3",
+					"Preset": "linux-gcc-dist"
+				},
+				{
+					"Exclude": "^Packaging\\.Storage: ",
+					"From": "10.3",
+					"Labels": ["packaging"],
+					"Preset": "linux-gcc-release"
+				}
+			]
+		},
+		"windows": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit"],
+					"Preset": "windows-msvc-debug"
+				},
+				{
+					"From": "4.1",
+					"Labels": ["editor"],
+					"Preset": "windows-msvc-debug"
+				},
+				{
+					"From": "10.4",
+					"Preset": "windows-msvc-debug",
+					"Tests": "^FeatureTest: --gpu none run passes$"
+				},
+				{
+					"Command": ["python3", "Scripts/Package.py", "--platform", "windows"],
+					"From": "10.3",
+					"Preset": "windows-msvc-debug"
+				},
+				{
+					"Command": ["build/windows-msvc-debug/bin/OnyxEditor", "run", "--gpu", "none", "--project", "build/windows-msvc-debug/TestOutput/Tmp/ExportSmoke", "--commands", "Tests/Packaging/ExportSmoke.jsonl"],
+					"From": "10.3",
+					"Preset": "windows-msvc-debug"
+				}
+			]
+		},
+		"windows-min": {
+			"Steps": [
+				{
+					"From": "2.3",
+					"Labels": ["unit"],
+					"Preset": "windows-msvc-debug"
+				}
+			]
+		}
+	},
+	"Type": "CiJobs"
+}

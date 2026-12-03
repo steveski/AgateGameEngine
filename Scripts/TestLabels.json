@@ -1,0 +1,84 @@
+{
+	"FormatVersion": 1,
+	"Labels": [
+		{
+			"CreatesDevice": false,
+			"Default": true,
+			"FirstTestWorkPackage": "2.2",
+			"Name": "unit"
+		},
+		{
+			"CreatesDevice": false,
+			"Default": true,
+			"FirstTestWorkPackage": "4.1",
+			"Name": "editor"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": true,
+			"FirstTestWorkPackage": "5.2",
+			"Name": "gpu"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": true,
+			"FirstTestWorkPackage": "5.4",
+			"Name": "golden"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": true,
+			"FirstTestWorkPackage": "4.6",
+			"Name": "scenario"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": true,
+			"FirstTestWorkPackage": "5.6",
+			"Name": "feature"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": true,
+			"FirstTestWorkPackage": "10.2",
+			"Name": "export"
+		},
+		{
+			"CreatesDevice": false,
+			"Default": true,
+			"FirstTestWorkPackage": "4.6",
+			"Name": "coverage"
+		},
+		{
+			"CreatesDevice": false,
+			"Default": true,
+			"FirstTestWorkPackage": "2.3",
+			"Name": "lint"
+		},
+		{
+			"CreatesDevice": false,
+			"Default": true,
+			"FirstTestWorkPackage": "2.1",
+			"Name": "vendor"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": false,
+			"FirstTestWorkPackage": "10.3",
+			"Name": "packaging"
+		},
+		{
+			"CreatesDevice": true,
+			"Default": false,
+			"FirstTestWorkPackage": "7.4",
+			"Name": "perf"
+		},
+		{
+			"CreatesDevice": false,
+			"Default": false,
+			"FirstTestWorkPackage": "2.2",
+			"Name": "fuzz"
+		}
+	],
+	"Type": "TestLabels"
+}

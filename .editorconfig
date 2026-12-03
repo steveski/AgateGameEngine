@@ -21,6 +21,11 @@ indent_size = 4
 indent_style = space
 indent_size = 2
 
+# The clang tools' configurations are YAML too.
+[{.clang-format,.clang-tidy,.clangd}]
+indent_style = space
+indent_size = 2
+
 # Windows command scripts keep CRLF (.gitattributes).
 [*.{bat,cmd,ps1}]
 end_of_line = crlf

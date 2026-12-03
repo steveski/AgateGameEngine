@@ -1,0 +1,639 @@
+{
+	"CommandKeywords": [
+		{
+			"Commands": ["cmake_language"],
+			"SubCommands": ["EXIT"],
+			"Version": "3.29"
+		},
+		{
+			"Commands": ["export"],
+			"SubCommands": ["SETUP"],
+			"Version": "3.29"
+		},
+		{
+			"Commands": ["elseif", "if", "while"],
+			"Keywords": ["IS_EXECUTABLE", "IS_READABLE", "IS_WRITABLE"],
+			"Version": "3.29"
+		},
+		{
+			"Commands": ["try_compile", "try_run"],
+			"Keywords": ["LINKER_LANGUAGE"],
+			"Version": "3.29"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["TLS_VERSION"],
+			"SubCommands": ["DOWNLOAD", "UPLOAD"],
+			"Version": "3.30"
+		},
+		{
+			"Commands": ["add_custom_command"],
+			"Keywords": ["CODEGEN"],
+			"Version": "3.31"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["WORKING_DIRECTORY"],
+			"SubCommands": ["ARCHIVE_CREATE"],
+			"Version": "3.31"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["RESULT"],
+			"SubCommands": ["MAKE_DIRECTORY"],
+			"Version": "3.31"
+		},
+		{
+			"Commands": ["install"],
+			"Keywords": ["LIBEXEC"],
+			"SubCommands": ["DIRECTORY", "FILES"],
+			"Version": "3.31"
+		},
+		{
+			"Commands": ["target_link_libraries"],
+			"Prefixes": ["LINKER:"],
+			"Version": "4.0"
+		},
+		{
+			"Commands": ["project"],
+			"Keywords": ["COMPAT_VERSION"],
+			"Version": "4.1"
+		},
+		{
+			"Commands": ["cmake_language"],
+			"SubCommands": ["TRACE"],
+			"Version": "4.2"
+		},
+		{
+			"Commands": ["set", "unset"],
+			"Prefixes": ["CACHE{"],
+			"Version": "4.2"
+		},
+		{
+			"Commands": ["string"],
+			"Keywords": ["QUOTE"],
+			"SubCommands": ["REGEX"],
+			"Version": "4.2"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["Deflate", "LZMA", "LZMA2", "PPMd", "THREADS"],
+			"SubCommands": ["ARCHIVE_CREATE"],
+			"Version": "4.3"
+		},
+		{
+			"Commands": ["get_property", "set_property"],
+			"Keywords": ["FILE_SET"],
+			"Version": "4.3"
+		},
+		{
+			"Commands": ["string"],
+			"Keywords": ["GET_RAW", "STRING_ENCODE"],
+			"SubCommands": ["JSON"],
+			"Version": "4.3"
+		},
+		{
+			"Commands": ["cmake_host_system_information"],
+			"Keywords": ["LOCALE_CHARSET"],
+			"Version": "4.3"
+		},
+		{
+			"Commands": ["project"],
+			"Keywords": ["SPDX_LICENSE"],
+			"Version": "4.3"
+		},
+		{
+			"Commands": ["block"],
+			"Keywords": ["DIAGNOSTICS"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["cmake_parse_arguments"],
+			"SubCommands": ["PARSE_ARGN"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["execute_process"],
+			"Keywords": ["ENVIRONMENT", "ENVIRONMENT_MODIFICATION"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["ENCODING"],
+			"SubCommands": ["ARCHIVE_CREATE", "ARCHIVE_EXTRACT"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["RESULT"],
+			"SubCommands": ["READ_SYMLINK"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["elseif", "if", "while"],
+			"Keywords": ["DIAGNOSTIC"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["include"],
+			"Keywords": ["NO_DIAGNOSTIC_SCOPE"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["list"],
+			"Keywords": ["PREDICATE"],
+			"SubCommands": ["FILTER"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["list"],
+			"Keywords": ["COMPARATOR"],
+			"SubCommands": ["SORT"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["list"],
+			"Keywords": ["APPLY", "PREDICATE"],
+			"SubCommands": ["TRANSFORM"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["string"],
+			"Keywords": ["PARTIAL_EQUAL"],
+			"SubCommands": ["JSON"],
+			"Version": "4.4"
+		},
+		{
+			"Commands": ["cmake_language"],
+			"SubCommands": ["PRINT_PROPERTIES", "PRINT_TARGETS", "PRINT_VARIABLES"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["file"],
+			"Keywords": ["PATTERNS_EXCLUDE"],
+			"SubCommands": ["ARCHIVE_CREATE", "ARCHIVE_EXTRACT"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["elseif", "if", "while"],
+			"Keywords": ["PATH_IS_PREFIX", "RULE"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["export", "install"],
+			"SubCommands": ["SBOM"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["install"],
+			"Keywords": ["RUNTIME_DEPENDENCY_TARGETS"],
+			"SubCommands": ["TARGETS"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["install"],
+			"Keywords": ["BUILD_DEPENDS"],
+			"SubCommands": ["CODE", "DIRECTORY", "FILES", "PROGRAMS", "SCRIPT"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["math"],
+			"SubCommands": ["DECREMENT", "INCREMENT"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["get_property", "set_property"],
+			"Keywords": ["RULE"],
+			"Version": "4.5"
+		},
+		{
+			"Commands": ["string"],
+			"Keywords": ["ARRAY_SPLIT"],
+			"SubCommands": ["JSON"],
+			"Version": "4.5"
+		}
+	],
+	"Commands": {
+		"add_custom_rule": "4.5",
+		"cmake_diagnostic": "4.4",
+		"cmake_instrumentation": "4.3",
+		"cmake_pkg_config": "3.31",
+		"discover_tests": "4.4",
+		"generate_apple_architecture_selection_file": "3.29",
+		"generate_apple_platform_selection_file": "3.29"
+	},
+	"Description": "CMake features newer than the 3.28 floor (Arch §1, §3.3; Design/Testing.md §9.5 F15), each with the release that added it, compiled from the official CMake 3.29-4.5 release notes and documentation (CMake 4.5.1 documentation, retrieved 2026-12-03). Names may hold placeholders such as <LANG>, <CONFIG> and <PROJECT-NAME>.",
+	"FormatVersion": 1,
+	"GeneratorExpressions": {
+		"ARGS": "4.5",
+		"CUDA_COMPILER_FRONTEND_VARIANT": "3.30",
+		"CUDA_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"CUDA_COMPILER_LINKER_ID": "4.2",
+		"CXX_COMPILER_FRONTEND_VARIANT": "3.30",
+		"CXX_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"CXX_COMPILER_LINKER_ID": "4.2",
+		"C_COMPILER_FRONTEND_VARIANT": "3.30",
+		"C_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"C_COMPILER_LINKER_ID": "4.2",
+		"DIRECTORY_PROPERTY": "4.5",
+		"FILE_SET_EXISTS": "4.3",
+		"FILE_SET_PROPERTY": "4.3",
+		"Fortran_COMPILER_FRONTEND_VARIANT": "3.30",
+		"Fortran_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"Fortran_COMPILER_LINKER_ID": "4.2",
+		"GLOBAL_PROPERTY": "4.5",
+		"HIP_COMPILER_FRONTEND_VARIANT": "3.30",
+		"HIP_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"HIP_COMPILER_LINKER_ID": "4.2",
+		"ISPC_COMPILER_FRONTEND_VARIANT": "3.30",
+		"OBJCXX_COMPILER_FRONTEND_VARIANT": "3.30",
+		"OBJCXX_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"OBJCXX_COMPILER_LINKER_ID": "4.2",
+		"OBJC_COMPILER_FRONTEND_VARIANT": "3.30",
+		"OBJC_COMPILER_LINKER_FRONTEND_VARIANT": "4.2",
+		"OBJC_COMPILER_LINKER_ID": "4.2",
+		"QUOTE": "3.30",
+		"RULE_PROPERTY": "4.5",
+		"SOURCE_EXISTS": "4.3",
+		"SOURCE_PROPERTY": "4.3",
+		"STRGREATER": "4.3",
+		"STRGREATER_EQUAL": "4.3",
+		"STRING": "4.3",
+		"STRLESS": "4.3",
+		"STRLESS_EQUAL": "4.3",
+		"SYCL_COMPILER_LINKER_FRONTEND_VARIANT": "4.5",
+		"SYCL_COMPILER_LINKER_ID": "4.5",
+		"TARGET_INTERMEDIATE_DIR": "4.2",
+		"_0": "4.5",
+		"_1": "4.5"
+	},
+	"MaximumVersion": "3.28",
+	"Policies": {
+		"CMP0156": "3.29",
+		"CMP0157": "3.29",
+		"CMP0158": "3.29",
+		"CMP0159": "3.29",
+		"CMP0160": "3.29",
+		"CMP0161": "3.29",
+		"CMP0162": "3.30",
+		"CMP0163": "3.30",
+		"CMP0164": "3.30",
+		"CMP0165": "3.30",
+		"CMP0166": "3.30",
+		"CMP0167": "3.30",
+		"CMP0168": "3.30",
+		"CMP0169": "3.30",
+		"CMP0170": "3.30",
+		"CMP0171": "3.31",
+		"CMP0172": "3.31",
+		"CMP0173": "3.31",
+		"CMP0174": "3.31",
+		"CMP0175": "3.31",
+		"CMP0176": "3.31",
+		"CMP0177": "3.31",
+		"CMP0178": "3.31",
+		"CMP0179": "3.31",
+		"CMP0180": "3.31",
+		"CMP0181": "4.0",
+		"CMP0182": "4.0",
+		"CMP0183": "4.0",
+		"CMP0184": "4.0",
+		"CMP0185": "4.0",
+		"CMP0186": "4.1",
+		"CMP0187": "4.1",
+		"CMP0188": "4.1",
+		"CMP0189": "4.1",
+		"CMP0190": "4.1",
+		"CMP0191": "4.1",
+		"CMP0192": "4.1",
+		"CMP0193": "4.1",
+		"CMP0194": "4.1",
+		"CMP0195": "4.1",
+		"CMP0196": "4.1",
+		"CMP0197": "4.1",
+		"CMP0198": "4.2",
+		"CMP0199": "4.2",
+		"CMP0200": "4.2",
+		"CMP0201": "4.2",
+		"CMP0202": "4.2",
+		"CMP0203": "4.2",
+		"CMP0204": "4.2",
+		"CMP0205": "4.3",
+		"CMP0206": "4.3",
+		"CMP0207": "4.3",
+		"CMP0208": "4.3",
+		"CMP0209": "4.3",
+		"CMP0210": "4.3",
+		"CMP0211": "4.4",
+		"CMP0212": "4.4",
+		"CMP0213": "4.4",
+		"CMP0214": "4.4",
+		"CMP0215": "4.4",
+		"CMP0216": "4.4",
+		"CMP0217": "4.4",
+		"CMP0218": "4.4",
+		"CMP0219": "4.4",
+		"CMP0220": "4.5",
+		"CMP0221": "4.5",
+		"CMP0222": "4.5",
+		"CMP0223": "4.5",
+		"CMP0224": "4.5",
+		"CMP0225": "4.5",
+		"CMP0226": "4.5"
+	},
+	"PresetFields": [
+		{
+			"Path": "**/$comment",
+			"Version": "3.31"
+		},
+		{
+			"Path": "configurePresets/*/errors/author",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/errors/experimental",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/errors/installAbsoluteDestination",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/errors/nonTargetDirective",
+			"Version": "4.5"
+		},
+		{
+			"Path": "configurePresets/*/errors/policy",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/errors/strict",
+			"Version": "4.5"
+		},
+		{
+			"Path": "configurePresets/*/errors/uninitialized",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/errors/unusedCli",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/graphviz",
+			"Version": "3.31"
+		},
+		{
+			"Path": "configurePresets/*/warnings/author",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/warnings/experimental",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/warnings/installAbsoluteDestination",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/warnings/nonTargetDirective",
+			"Version": "4.5"
+		},
+		{
+			"Path": "configurePresets/*/warnings/policy",
+			"Version": "4.4"
+		},
+		{
+			"Path": "configurePresets/*/warnings/strict",
+			"Version": "4.5"
+		},
+		{
+			"Path": "testPresets/*/execution/jobs",
+			"Value": "",
+			"Version": "4.3"
+		},
+		{
+			"Path": "testPresets/*/execution/testPassthroughArguments",
+			"Version": "4.4"
+		}
+	],
+	"PresetMacros": {
+		"configurePresetName": "4.5"
+	},
+	"PresetSchemaVersions": {
+		"10": "3.31",
+		"11": "4.3",
+		"12": "4.4",
+		"13": "4.5",
+		"9": "3.30"
+	},
+	"Properties": {
+		"<LANG>_ICSTAT": "4.1",
+		"<LANG>_PVS_STUDIO": "4.3",
+		"<RULE>_PATTERNS": "4.5",
+		"AIX_SHARED_LIBRARY_ARCHIVE": "3.31",
+		"AUTOGEN_BETTER_GRAPH_MULTI_CONFIG": "3.29",
+		"AUTOGEN_COMMAND_LINE_LENGTH_MAX": "3.29",
+		"AUTOMOC_INCLUDE_DIRECTORIES": "4.1",
+		"BASE_DIRS": "4.4",
+		"BYPRODUCTS": "4.5",
+		"CMAKE_COMPILE_WRAPPER_<NAME>": "4.5",
+		"CMAKE_HIP_KNOWN_FEATURES": "3.30",
+		"CMAKE_LINK_WRAPPER_<NAME>": "4.5",
+		"CMAKE_SYCL_KNOWN_FEATURES": "4.5",
+		"CMAKE_TEST_BUILD_DEPENDS": "4.5",
+		"COMMAND": "4.5",
+		"COMMAND_<INDEX>": "4.5",
+		"COMMAND_COUNT": "4.5",
+		"COMMAND_EXPAND_LISTS": "4.5",
+		"COMMENT": "4.5",
+		"COMPILE_WRAPPERS": "4.5",
+		"DEBUGGER_WORKING_DIRECTORY": "4.0",
+		"DEPENDS_EXPLICIT_ONLY": "4.5",
+		"DEPFILE": "4.5",
+		"EXPORT_BUILD_DATABASE": "3.31",
+		"FASTBUILD_CACHING": "4.2",
+		"FASTBUILD_DISTRIBUTION": "4.2",
+		"FILE_SETS_<TYPE>": "4.5",
+		"FILE_SET_CONFIGURATORS": "4.5",
+		"FILE_SET_TYPES": "4.5",
+		"FIXTURE_REPEAT_MODE": "4.5",
+		"Fortran_BUILDING_INTRINSIC_MODULES": "4.0",
+		"GLOBAL": "4.5",
+		"INDEPENDENT_FILES": "4.4",
+		"INSTALL_OBJECT_NAME": "4.2",
+		"INSTALL_OBJECT_NAME_STRATEGY": "4.2",
+		"INSTALL_OBJECT_ONLY_USE_DESTINATION": "4.2",
+		"INSTALL_PARALLEL": "3.30",
+		"INTERFACE_COMPILE_WRAPPERS": "4.5",
+		"INTERFACE_FILE_SETS_<TYPE>": "4.5",
+		"INTERFACE_LINK_WRAPPERS": "4.5",
+		"INTERFACE_SOURCE_SETS": "4.4",
+		"JOB_SERVER_AWARE": "4.5",
+		"LINKER_TYPE": "3.29",
+		"LINK_LIBRARIES_STRATEGY": "3.31",
+		"LINK_WARNING_AS_ERROR": "4.0",
+		"LINK_WRAPPERS": "4.5",
+		"MSVC_RUNTIME_CHECKS": "4.0",
+		"OBJECT_NAME": "4.2",
+		"OUTPUT": "4.5",
+		"OUTPUT_FILE_SET": "4.5",
+		"OUTPUT_FILE_SET_BASE_DIRS": "4.5",
+		"PARENT_RULE": "4.5",
+		"PRIVATE_HEADER_SETS_TO_VERIFY": "4.3",
+		"PROPAGATE_TOP_LEVEL_INCLUDES_TO_TRY_COMPILE": "3.30",
+		"RESOURCE_ERROR_ACTION": "4.5",
+		"RULES": "4.5",
+		"RULE_PATTERNS": "4.5",
+		"Rust_EDITION": "4.4",
+		"Rust_EMIT": "4.4",
+		"SCOPE": "4.4",
+		"SOURCE_CONFIGURATORS": "4.5",
+		"SOURCE_DIRS": "4.4",
+		"SOURCE_DIRS_<NAME>": "4.4",
+		"SOURCE_GROUP": "4.5",
+		"SOURCE_SET": "4.4",
+		"SOURCE_SETS": "4.4",
+		"SOURCE_SET_<NAME>": "4.4",
+		"SPDX_LICENSE": "4.1",
+		"SYCL_CXX_STANDARD": "4.5",
+		"SYCL_CXX_STANDARD_REQUIRED": "4.5",
+		"SYCL_DEVICE_TARGETS": "4.5",
+		"SYCL_EXTENSIONS": "4.5",
+		"SYCL_EXTENSION_MODE": "4.5",
+		"SYCL_RESOLVE_DEVICE_SYMBOLS": "4.5",
+		"SYCL_SEPARABLE_COMPILATION": "4.5",
+		"Swift_COMPILATION_MODE": "3.29",
+		"Swift_PACKAGE_NAME": "4.4",
+		"Swift_SEPARATE_MODULE_EMISSION": "4.4",
+		"TEST_LAUNCHER": "3.29",
+		"TRANSITIVE_COMPILE_PROPERTIES": "3.30",
+		"TRANSITIVE_LINK_PROPERTIES": "3.30",
+		"UNITY_BUILD_FILENAME_PREFIX": "4.2",
+		"UNITY_BUILD_RELOCATABLE": "4.0",
+		"USES_TERMINAL": "4.5",
+		"VERBATIM": "4.5",
+		"VERIFY_PRIVATE_HEADER_SETS": "4.3",
+		"VS_CUSTOM_COMMAND_DISABLE_PARALLEL_BUILD": "4.0",
+		"VS_FILTER_PROPS": "3.30",
+		"VS_FRAMEWORK_REFERENCES": "3.31",
+		"VS_SOLUTION_ITEMS": "4.0",
+		"VS_USE_DEBUG_LIBRARIES": "3.30",
+		"XCODE_SCHEME_LLDB_INIT_FILE": "4.0",
+		"XCODE_SCHEME_TEST_CONFIGURATION": "4.0"
+	},
+	"Sources": ["https://cmake.org/cmake/help/latest/release/3.29.html", "https://cmake.org/cmake/help/latest/release/3.30.html", "https://cmake.org/cmake/help/latest/release/3.31.html", "https://cmake.org/cmake/help/latest/release/4.0.html", "https://cmake.org/cmake/help/latest/release/4.1.html", "https://cmake.org/cmake/help/latest/release/4.2.html", "https://cmake.org/cmake/help/latest/release/4.3.html", "https://cmake.org/cmake/help/latest/release/4.4.html", "https://cmake.org/cmake/help/latest/release/4.5.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-commands.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-commands.7.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-generator-expressions.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-generator-expressions.7.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-policies.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-policies.7.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-presets.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-properties.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-properties.7.html", "https://cmake.org/cmake/help/v3.28/manual/cmake-variables.7.html", "https://cmake.org/cmake/help/latest/manual/cmake-variables.7.html", "https://cmake.org/cmake/help/latest/<command|variable|prop_*>/<name>.html (Added in version)"],
+	"Type": "CMakeCompat",
+	"Variables": {
+		"<PROJECT-NAME>_COMPAT_VERSION": "4.3",
+		"<PROJECT-NAME>_SPDX_LICENSE": "4.3",
+		"AIX": "4.0",
+		"ARGNC": "4.5",
+		"CMAKE_<LANG>_ARCHIVER_WRAPPER_FLAG": "4.0",
+		"CMAKE_<LANG>_ARCHIVER_WRAPPER_FLAG_SEP": "4.0",
+		"CMAKE_<LANG>_COMPILER_LINKER": "3.29",
+		"CMAKE_<LANG>_COMPILER_LINKER_FRONTEND_VARIANT": "3.29",
+		"CMAKE_<LANG>_COMPILER_LINKER_ID": "3.29",
+		"CMAKE_<LANG>_COMPILER_LINKER_VERSION": "3.29",
+		"CMAKE_<LANG>_CREATE_SHARED_LIBRARY_ARCHIVE": "3.31",
+		"CMAKE_<LANG>_DEVICE_LINK_MODE": "4.0",
+		"CMAKE_<LANG>_HOST_COMPILER_ID": "3.31",
+		"CMAKE_<LANG>_HOST_COMPILER_VERSION": "3.31",
+		"CMAKE_<LANG>_ICSTAT": "4.1",
+		"CMAKE_<LANG>_LINK_DEF_FILE_FLAG": "4.1",
+		"CMAKE_<LANG>_LINK_FLAGS": "4.3",
+		"CMAKE_<LANG>_LINK_FLAGS_<CONFIG>": "4.3",
+		"CMAKE_<LANG>_LINK_LIBRARY_<FEATURE>_ATTRIBUTES": "3.30",
+		"CMAKE_<LANG>_LINK_MODE": "4.0",
+		"CMAKE_<LANG>_PVS_STUDIO": "4.3",
+		"CMAKE_<LANG>_STANDARD_LATEST": "3.30",
+		"CMAKE_<LANG>_STANDARD_LINK_DIRECTORIES": "3.31",
+		"CMAKE_<LANG>_USING_LINKER_<TYPE>": "3.29",
+		"CMAKE_<LANG>_USING_LINKER_MODE": "3.29",
+		"CMAKE_AIX_SHARED_LIBRARY_ARCHIVE": "3.31",
+		"CMAKE_AUTOGEN_BETTER_GRAPH_MULTI_CONFIG": "3.29",
+		"CMAKE_AUTOGEN_COMMAND_LINE_LENGTH_MAX": "3.29",
+		"CMAKE_AUTOGEN_INTERMEDIATE_DIR_STRATEGY": "4.2",
+		"CMAKE_AUTOMOC_INCLUDE_DIRECTORIES": "4.1",
+		"CMAKE_CXX_STDLIB_MODULES_JSON": "4.5",
+		"CMAKE_DEBUGGER_WORKING_DIRECTORY": "4.0",
+		"CMAKE_EXECUTE_PROCESS_COMMAND_ERROR_IS_FATAL": "4.0",
+		"CMAKE_EXPORT_BUILD_DATABASE": "3.31",
+		"CMAKE_EXPORT_SARIF": "4.0",
+		"CMAKE_FASTBUILD_ALLOW_RESPONSE_FILE": "4.2",
+		"CMAKE_FASTBUILD_CACHE_PATH": "4.2",
+		"CMAKE_FASTBUILD_CAPTURE_SYSTEM_ENV": "4.2",
+		"CMAKE_FASTBUILD_CLANG_GCC_UPDATE_XLANG_ARG": "4.2",
+		"CMAKE_FASTBUILD_CLANG_REWRITE_INCLUDES": "4.2",
+		"CMAKE_FASTBUILD_COMPILER_EXTRA_FILES": "4.2",
+		"CMAKE_FASTBUILD_ENV_OVERRIDES": "4.2",
+		"CMAKE_FASTBUILD_FORCE_RESPONSE_FILE": "4.2",
+		"CMAKE_FASTBUILD_IDE_ARGS": "4.2",
+		"CMAKE_FASTBUILD_SOURCE_MAPPING": "4.2",
+		"CMAKE_FASTBUILD_TRACK_BYPRODUCTS_AS_OUTPUT": "4.2",
+		"CMAKE_FASTBUILD_USE_DETERMINISTIC_PATHS": "4.2",
+		"CMAKE_FASTBUILD_USE_LIGHTCACHE": "4.2",
+		"CMAKE_FASTBUILD_USE_RELATIVE_PATHS": "4.2",
+		"CMAKE_FASTBUILD_VERBOSE_GENERATOR": "4.2",
+		"CMAKE_FIND_DEBUG_MODE_NO_IMPLICIT_CONFIGURE_LOG": "4.1",
+		"CMAKE_FIND_REQUIRED": "4.1",
+		"CMAKE_HOST_AIX": "4.0",
+		"CMAKE_HOST_EXECUTABLE_SUFFIX": "3.31",
+		"CMAKE_INSTALL_EXPORTS_AS_PACKAGE_INFO": "4.3",
+		"CMAKE_INSTALL_OBJECT_NAME_STRATEGY": "4.2",
+		"CMAKE_INSTALL_OBJECT_ONLY_USE_DESTINATION": "4.2",
+		"CMAKE_INSTALL_SBOM_FORMATS": "4.5",
+		"CMAKE_INTERMEDIATE_DIR_STRATEGY": "4.2",
+		"CMAKE_LINKER_TYPE": "3.29",
+		"CMAKE_LINK_LIBRARIES_STRATEGY": "3.31",
+		"CMAKE_LINK_LIBRARY_<FEATURE>_ATTRIBUTES": "3.30",
+		"CMAKE_LINK_WARNING_AS_ERROR": "4.0",
+		"CMAKE_LIST_FILE_NAME": "4.0",
+		"CMAKE_MSVC_RUNTIME_CHECKS": "4.0",
+		"CMAKE_PKG_CONFIG_DISABLE_UNINSTALLED": "4.0",
+		"CMAKE_PKG_CONFIG_PC_LIB_DIRS": "4.0",
+		"CMAKE_PKG_CONFIG_PC_PATH": "4.0",
+		"CMAKE_PKG_CONFIG_SYSROOT_DIR": "4.0",
+		"CMAKE_PKG_CONFIG_TOP_BUILD_DIR": "4.0",
+		"CMAKE_POLICY_VERSION_MINIMUM": "4.0",
+		"CMAKE_PROJECT_COMPAT_VERSION": "4.3",
+		"CMAKE_PROJECT_SPDX_LICENSE": "4.3",
+		"CMAKE_Rust_EDITION": "4.4",
+		"CMAKE_SHARED_LIBRARY_ARCHIVE_SUFFIX": "3.31",
+		"CMAKE_SKIP_INSTALL_PREP_TARGETS": "4.5",
+		"CMAKE_SKIP_LINTING": "4.2",
+		"CMAKE_SKIP_TEST_ALL_DEPENDENCY": "3.29",
+		"CMAKE_SKIP_TEST_PREP_TARGETS": "4.5",
+		"CMAKE_SYCL_COMPILE_FEATURES": "4.5",
+		"CMAKE_SYCL_CXX_STANDARD": "4.5",
+		"CMAKE_SYCL_CXX_STANDARD_REQUIRED": "4.5",
+		"CMAKE_SYCL_DEVICE_TARGETS": "4.5",
+		"CMAKE_SYCL_EXTENSIONS": "4.5",
+		"CMAKE_SYCL_RESOLVE_DEVICE_SYMBOLS": "4.5",
+		"CMAKE_SYCL_SEPARABLE_COMPILATION": "4.5",
+		"CMAKE_Swift_COMPILATION_MODE": "3.29",
+		"CMAKE_Swift_SEPARATE_MODULE_EMISSION": "4.4",
+		"CMAKE_TEST_BUILD_DEPENDS": "4.4",
+		"CMAKE_TEST_LAUNCHER": "3.29",
+		"CMAKE_TLS_VERSION": "3.30",
+		"CMAKE_UNITY_BUILD_RELOCATABLE": "4.0",
+		"CMAKE_VERIFY_PRIVATE_HEADER_SETS": "4.3",
+		"CMAKE_VS_PLATFORM_TOOLSET_FORTRAN": "3.29",
+		"CMAKE_VS_USE_DEBUG_LIBRARIES": "3.30",
+		"CMAKE_WINDOWS_KMDF_VERSION": "3.31",
+		"CMAKE_XCODE_SCHEME_LLDB_INIT_FILE": "4.0",
+		"CMAKE_XCODE_SCHEME_TEST_CONFIGURATION": "4.0",
+		"CTEST_BUILD_PRESET": "4.4",
+		"CTEST_CONFIGURE_PRESET": "4.4",
+		"CTEST_PRESET": "4.4",
+		"CTEST_PRESETS_FILE": "4.4",
+		"CTEST_RESOURCE_ERROR_ACTION": "4.5",
+		"CTEST_SUBMIT_PARTS": "4.4",
+		"CTEST_TEST_COVERAGE_TOOL": "4.4",
+		"CTEST_TEST_PRESET": "4.4",
+		"CTEST_TLS_VERIFY": "3.30",
+		"CTEST_TLS_VERSION": "3.30",
+		"PROJECT_COMPAT_VERSION": "4.3",
+		"PROJECT_SPDX_LICENSE": "4.3",
+		"WASI": "3.31"
+	}
+}

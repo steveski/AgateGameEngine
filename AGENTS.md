@@ -51,8 +51,8 @@ Run them from the repository or worktree root. Scratch files go to `$TMP`, which
 - Owned paths inside a WP worktree: `python3 Scripts/NewWorkPackage.py check`.
 - The pre-commit hook's checks against `main`, without staging: `python3 Scripts/PreCommit.py check --base main`.
 - Vendored trees: `python3 Scripts/Vendor.py verify`; `sync` and `update` only as skill `onyx-vendor-update` says.
-- Every script prints its usage with `--help` and proves its checks with `--self-test`. The tools above other than
-  `Scripts/Vendor.py` arrive with WP 2.3; until it merges, the CMake workflows are the check.
+- Every script prints its usage with `--help` and proves its checks with `--self-test`; skill `onyx-build-test` covers
+  presets, labels, gates and CI.
 - Manual and demo runs export `XDG_CACHE_HOME=$TMP/Cache`, `MESA_SHADER_CACHE_DIR=$TMP/Cache/Mesa` and
   `VK_LOADER_LAYERS_DISABLE=~implicit~`, plus `ONYX_SETTINGS_DIR=$TMP/Settings` for GUI and windowed runs (D110).
 
@@ -194,5 +194,5 @@ and known-issue files (D67) updated; review verdict "approve" (Arch §17.5).
 - `docs/Decisions.md`: the decision log, newest first. `docs/KnownIssues/`: one `KI-<WP>-<n>.md` per issue; its
   `README.md` gives the format.
 - Later: `docs/Performance.md` (WP 7.4), `docs/Guides/` and `README.md` (WP 12.4).
-- Skills (procedures in `.claude/skills/<name>/SKILL.md`): `onyx-work-package`, `onyx-review`, `onyx-phase-gate`; later
-  WPs add `onyx-build-test`, `onyx-code-style`, `onyx-vendor-update` and the rest of Arch §17.2.
+- Skills (procedures in `.claude/skills/<name>/SKILL.md`): `onyx-work-package`, `onyx-review`, `onyx-phase-gate`,
+  `onyx-build-test`, `onyx-code-style`; later WPs add `onyx-vendor-update` and the rest of Arch §17.2.

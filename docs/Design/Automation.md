@@ -969,7 +969,7 @@ namespace Onyx {
 | `Project.oxproj` | `ProjectSettings` defaults, `Name`, `StartScene` = `Main.oxscene` | Kept |
 | `Assets/Scenes/Main.oxscene` | `Camera` (Primary, (0, 5, 12), Rotation (−20, 0, 0)), `Sun` (`DirectionalLight`, Rotation (−50, −30, 0)), `Environment` (Studio) | Kept |
 | `.gitignore`, `.gitattributes` | `.onyx/`, `Exports/`, `.claude/settings.local.json`; `* text=auto eol=lf` plus `binary` for glTF, `.bin`, images, `.hdr`, audio, fonts (Assets.md §11) | Kept |
-| `AGENTS.md` (≤ 120 lines; its own headings, checked by `Lint: AgentDocs`, never the engine's hard rules) | Purpose; MCP-only workflow (§11.3); conventions (PascalCase, sRGB, units, IDs); layout; never hand-edit `.meta` or `.onyx/`; verify with `play_step` and `player_run`; `Test.Case`s run only in harness sessions (`play_start`, `player_run`), never when a person plays (Arch D90) | Omitted |
+| `AGENTS.md` (≤ 120 lines; its own headings `Purpose`, `Workflow`, `Conventions`, `Project layout` and `Verification`, which `Scripts/AgentDocsRules.json` lists and `Lint: AgentDocs` checks, never the engine's hard rules) | Purpose; MCP-only workflow (§11.3); conventions (PascalCase, sRGB, units, IDs); layout; never hand-edit `.meta` or `.onyx/`; verify with `play_step` and `player_run`; `Test.Case`s run only in harness sessions (`play_start`, `player_run`), never when a person plays (Arch D90) | Omitted |
 | `CLAUDE.md` | `@AGENTS.md` + the `onyx` server, `/onyx-make-game`, the `ONYX_EDITOR` fallback | Omitted |
 | `.mcp.json` | `{"mcpServers": {"onyx": {"type": "stdio", "command": "${ONYX_EDITOR:-OnyxEditor}", "args": ["mcp"]}}}` | Omitted |
 | `.claude/settings.json` | `{"enabledMcpjsonServers": ["onyx"], "permissions": {"allow": ["mcp__onyx__*"]}}` | Omitted |

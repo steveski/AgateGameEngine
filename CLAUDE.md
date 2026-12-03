@@ -9,10 +9,11 @@ The line above imports `AGENTS.md`, the canonical guide; these notes add what on
   `CLAUDE.local.md` may add private notes beside this file, but it never replaces this file and is never committed.
 - **Skills** live in `.claude/skills/<name>/SKILL.md`; Claude loads one when its description matches the task, or you
   type `/<name>`. Use `onyx-work-package` as a WP agent before the first edit and again before the handoff,
-  `onyx-review` as a fresh-context reviewer, and `onyx-phase-gate` as the orchestrator at a phase end. Later WPs add
-  `onyx-build-test` and `onyx-code-style` (2.3), `onyx-vendor-update` (2.1; `disable-model-invocation: true`, so only
-  a typed `/onyx-vendor-update` runs it), `onyx-add-component` (3.4), `onyx-add-command` (4.1), `onyx-make-game` (4.3),
-  `onyx-gpu-testing` (5.4), `onyx-render-feature` (6.0), `onyx-debug` (8.4) and `onyx-add-script-api` (9.0).
+  `onyx-review` as a fresh-context reviewer, `onyx-phase-gate` as the orchestrator at a phase end and
+  `onyx-build-test` to build and test; `onyx-code-style` loads with C, C++ and GLSL sources. Later WPs add
+  `onyx-vendor-update` (2.1; `disable-model-invocation: true`, so only a typed `/onyx-vendor-update` runs it),
+  `onyx-add-component` (3.4), `onyx-add-command` (4.1), `onyx-make-game` (4.3), `onyx-gpu-testing` (5.4),
+  `onyx-render-feature` (6.0), `onyx-debug` (8.4) and `onyx-add-script-api` (9.0).
 - **The `onyx` MCP server** (from Phase 4): `.mcp.json` starts `OnyxEditor mcp` with the command
   `${ONYX_EDITOR:-OnyxEditor}`. Its tools carry the server prefix, as in `mcp__onyx__editor_get_status`, and load on
   demand through tool search (D97). Relative project paths resolve against the session's project

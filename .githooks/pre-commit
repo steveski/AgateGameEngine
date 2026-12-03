@@ -1,0 +1,13 @@
+#!/bin/sh
+# Onyx pre-commit hook (docs/Architecture.md §17.3, D47; docs/Design/Testing.md §10.3): runs the commit gate's file
+# checks on the staged files. Every checkout that commits sets 'git config core.hooksPath .githooks', and nobody
+# commits with --no-verify (AGENTS.md).
+root=$(git rev-parse --show-toplevel) || {
+	echo "pre-commit: cannot find the repository root" >&2
+	exit 1
+}
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "pre-commit: python3 was not found on PATH; the Onyx commit hooks need Python 3.12 or newer" >&2
+	exit 1
+fi
+exec python3 "$root/Scripts/PreCommit.py" check --staged

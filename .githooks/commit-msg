@@ -1,0 +1,13 @@
+#!/bin/sh
+# Onyx commit-msg hook (docs/Architecture.md §17.3, §17.5, D47, D76, D113; docs/Design/Testing.md §10.3): checks the
+# subject and the Phase: and Work-Package: trailers, requires a passed wp GateRecord for the staged tree and an approve
+# ReviewRecord for the staged patch, then writes the Tests: and Reviewed-by: trailers into the message file ($1).
+root=$(git rev-parse --show-toplevel) || {
+	echo "commit-msg: cannot find the repository root" >&2
+	exit 1
+}
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "commit-msg: python3 was not found on PATH; the Onyx commit hooks need Python 3.12 or newer" >&2
+	exit 1
+fi
+exec python3 "$root/Scripts/PreCommit.py" commit-msg "$1"

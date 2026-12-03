@@ -101,6 +101,7 @@ Run the record command last, from the root of the checkout under review. The sco
 trailer (`N.k`, `N.amend-<k>`, `N.gate` or `env-<YYYY-MM-DD>`), and `<name>` identifies the reviewing agent. The
 command stages the checkout into a temporary index (the real index stays untouched) and writes a `ReviewRecord` with
 the patch-id under the git common directory. The `commit-msg` hook accepts the commit only with an `approve` record
-whose patch-id and scope match, so any later change to the patch needs a new review and a new record.
+whose patch-id and scope match, so any later change to the patch needs a new review and a new record. The newest
+verdict on a scope and patch counts: recording one removes the other verdict's records of that scope and patch.
 
 `python3 Scripts/PreCommit.py record-review --verdict approve|changes --reviewer <name> --scope <Work-Package value>`

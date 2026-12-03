@@ -1,0 +1,161 @@
+{
+	"Agents": {
+		"HardRules": ["Never look outside the repository root on this machine: no other folders or projects, no `~/` dotfiles, no system headers or sources as reference.", "Use the internet only for official documentation and specifications, the GitHub sources of the pinned dependencies, the Hazel repository for style, the download hosts the user approved at a gate (Dependencies §1) and the CI remote the user created (U4); anything downloaded goes under `.cache/` inside the repository.", "Pins are locked: adding or changing a dependency, pin or third-party data file needs the user's approval at a gate.", "`Vendor/` changes only through `Vendor.py`.", "Edit only owned paths and leave unrelated code alone (the Hazel code-ownership rule).", "WP agents never commit or change git state; only the orchestrator commits, through the hooks (D47), never with `--no-verify`.", "No `TODO` without a known-issue file (D67).", "Stop at phase gates until the user says to continue.", "Code style matches Hazel; docs/CodeStyle.md is authoritative.", "Production-grade only: no hacks, no shortcuts; every change is tested."],
+		"HardRulesHeading": "Hard rules",
+		"MaximumLines": 200,
+		"Path": "AGENTS.md",
+		"RequiredHeadings": ["Hard rules", "Repository map", "Commands", "Style digest", "Layering", "Error, threading and determinism rules", "Testing and coverage policy", "Automation entry points", "Git workflow", "Review checklist", "Definition of Done", "Docs index"]
+	},
+	"Claude": {
+		"Path": "CLAUDE.md",
+		"RequiredLine": "@AGENTS.md"
+	},
+	"FormatVersion": 1,
+	"PlannedCommands": {
+		"asset.clear_cache": "4.5",
+		"asset.create_folder": "4.5",
+		"asset.delete": "4.5",
+		"asset.find_references": "4.5",
+		"asset.get": "4.5",
+		"asset.import": "4.5",
+		"asset.list": "4.5",
+		"asset.move": "4.5",
+		"asset.refresh": "4.5",
+		"asset.set_import_settings": "4.5",
+		"audio.get_state": "8.4",
+		"component.list_types": "4.4",
+		"docs.export": "4.4",
+		"docs.get": "4.4",
+		"editor.get_history": "4.4",
+		"editor.get_journal": "4.4",
+		"editor.get_selection": "4.4",
+		"editor.get_stats": "4.4",
+		"editor.get_status": "4.4",
+		"editor.redo": "4.4",
+		"editor.select": "4.4",
+		"editor.shutdown": "4.4",
+		"editor.undo": "4.4",
+		"input.inject": "8.4",
+		"job.cancel": "4.4",
+		"job.list": "4.4",
+		"job.wait": "4.4",
+		"log.read": "4.4",
+		"material.create": "4.5",
+		"material.get": "4.5",
+		"material.set": "4.5",
+		"physics.get_body": "8.4",
+		"play.get_state": "8.4",
+		"play.load_scene": "8.4",
+		"play.pause": "8.4",
+		"play.resume": "8.4",
+		"play.start": "8.4",
+		"play.step": "8.4",
+		"play.stop": "8.4",
+		"player.run": "10.3",
+		"prefab.create": "4.5",
+		"project.create": "4.4",
+		"project.export": "10.1",
+		"project.get_settings": "4.4",
+		"project.list_files": "4.4",
+		"project.open": "4.4",
+		"project.read_file": "4.4",
+		"project.set_settings": "4.4",
+		"project.validate": "4.4",
+		"project.write_file": "4.4",
+		"renderer.get_stats": "6.5",
+		"renderer.set_debug_view": "7.4",
+		"scene.batch": "4.5",
+		"scene.create_entity": "4.5",
+		"scene.destroy_entity": "4.5",
+		"scene.duplicate": "4.5",
+		"scene.get_entity": "4.5",
+		"scene.get_hierarchy": "4.5",
+		"scene.instantiate": "4.5",
+		"scene.new": "4.5",
+		"scene.open": "4.5",
+		"scene.query": "4.5",
+		"scene.save": "4.5",
+		"scene.save_as": "4.5",
+		"scene.set_components": "4.5",
+		"scene.set_parent": "4.5",
+		"schema.get": "4.4",
+		"script.check": "9.4",
+		"script.create": "9.4",
+		"script.eval": "9.4",
+		"script.get_api": "9.4",
+		"script.get_api_coverage": "9.4",
+		"script.get_errors": "9.4",
+		"script.get_properties": "9.4",
+		"viewport.focus": "6.5",
+		"viewport.get_camera": "6.5",
+		"viewport.pick": "11.2",
+		"viewport.screenshot": "6.5",
+		"viewport.set_camera": "6.5"
+	},
+	"PlannedScripts": {
+		"Scripts/AgentRun.py": "4.6",
+		"Scripts/CheckCoverage.py": "4.6",
+		"Scripts/CheckGlibc.py": "10.3",
+		"Scripts/Package.py": "10.3"
+	},
+	"Skills": {
+		"Directory": ".claude/skills",
+		"LinesBelow": 150,
+		"RequiredKeys": ["description", "name"],
+		"Table": {
+			"onyx-add-command": {
+				"WorkPackage": "4.1"
+			},
+			"onyx-add-component": {
+				"WorkPackage": "3.4"
+			},
+			"onyx-add-script-api": {
+				"WorkPackage": "9.0"
+			},
+			"onyx-build-test": {
+				"WorkPackage": "2.3"
+			},
+			"onyx-code-style": {
+				"RequiredKeys": ["paths"],
+				"WorkPackage": "2.3"
+			},
+			"onyx-debug": {
+				"WorkPackage": "8.4"
+			},
+			"onyx-gpu-testing": {
+				"WorkPackage": "5.4"
+			},
+			"onyx-make-game": {
+				"WorkPackage": "4.3"
+			},
+			"onyx-phase-gate": {
+				"WorkPackage": "2.0"
+			},
+			"onyx-render-feature": {
+				"WorkPackage": "6.0"
+			},
+			"onyx-review": {
+				"WorkPackage": "2.0"
+			},
+			"onyx-vendor-update": {
+				"RequiredValues": {
+					"disable-model-invocation": true
+				},
+				"WorkPackage": "2.1"
+			},
+			"onyx-work-package": {
+				"WorkPackage": "2.0"
+			}
+		}
+	},
+	"Template": {
+		"AgentsPath": "OnyxEditor/Resources/ProjectTemplate/AGENTS.md",
+		"ClaudePath": "OnyxEditor/Resources/ProjectTemplate/CLAUDE.md",
+		"Directory": "OnyxEditor/Resources/ProjectTemplate",
+		"ForbiddenSkill": "onyx-make-game",
+		"MaximumLines": 120,
+		"RequiredHeadings": ["Purpose", "Workflow", "Conventions", "Project layout", "Verification"],
+		"RequiredLine": "@AGENTS.md"
+	},
+	"Type": "AgentDocsRules"
+}
