@@ -5,10 +5,13 @@ ox_add_library(OnyxTools STATIC
 	INCLUDE_ROOT Source
 	PRECOMPILED_HEADER)
 
-# stb_image decodes imported images, and OnyxStbRuntime's stb_truetype validates fonts at import (Arch §3.1).
+# cgltf parses imported glTF files, stb_image decodes imported images, MikkTSpace generates tangents, and
+# OnyxStbRuntime's stb_truetype validates fonts at import (Arch §3.1); none of them appears in an OnyxTools header.
 target_link_libraries(OnyxTools
 	PUBLIC
 		Onyx
 	PRIVATE
+		OnyxCgltf
 		OnyxStbImage
+		OnyxMikkTSpace
 		OnyxStbRuntime)

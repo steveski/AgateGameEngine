@@ -1,0 +1,8 @@
+Name: FontLicenses
+Version: a3ce071
+Commit: a3ce071dcb9e6fee84b92523b8064a9eee8742ad
+Source: VulkanHeaders archive, member LICENSES/Apache-2.0.txt
+SHA256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+Source: https://raw.githubusercontent.com/google/fonts/a3ce071dcb9e6fee84b92523b8064a9eee8742ad/ofl/cousine/OFL.txt
+SHA256: b81c4d4dc0a9f72c9155e78187316e016e2012a8102468804173dc61468b906d
+TreeSHA256: 28b8912dd1fc46cf273bdc966ab9d9eff3376c3d065629333946f948f6fbe897

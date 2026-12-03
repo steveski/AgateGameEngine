@@ -5,10 +5,15 @@ ox_add_library(OnyxEditorLib STATIC
 	INCLUDE_ROOT Source
 	PRECOMPILED_HEADER)
 
+# OnyxImGui (Dear ImGui with docking, ImGuizmo, the GLFW backend and imgui_stdlib) is PUBLIC, because editor headers
+# use ImGui and ImGuizmo types (Arch §4); asio stays inside Automation/TCPTransport.cpp (Arch D27).
 target_link_libraries(OnyxEditorLib
 	PUBLIC
 		Onyx
-		OnyxTools)
+		OnyxTools
+		OnyxImGui
+	PRIVATE
+		OnyxAsio)
 
 ox_add_executable(OnyxEditor
 	SOURCE_GLOBS Source/*.cpp Source/*.h)

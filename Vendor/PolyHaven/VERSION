@@ -1,0 +1,8 @@
+Name: PolyHaven
+Version: 2k
+Commit: none
+Source: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr
+SHA256: 36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f
+Source: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr
+SHA256: 5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198
+TreeSHA256: 1fce2b9450d931e7d0af9667ee8efd6a11ceb78f78d57115b674583d308e357a

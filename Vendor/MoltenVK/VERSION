@@ -1,0 +1,6 @@
+Name: MoltenVK
+Version: 1.4.2
+Commit: none
+Source: https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar
+SHA256: f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
+TreeSHA256: 36e59727e4becdcf339ede73e9466827be44364fdcafca0590ec44ff5edc660e

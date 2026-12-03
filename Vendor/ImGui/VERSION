@@ -1,0 +1,6 @@
+Name: ImGui
+Version: 1.93.1-docking
+Commit: 144727fad6ded3055d388dadc4072c9c25ee1891
+Source: https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz
+SHA256: 055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961
+TreeSHA256: 2a8444855266fde70de791cc0c3dcf927a7df1367448502b23263188a487b709

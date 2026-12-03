@@ -31,10 +31,12 @@ target_link_libraries(OnyxTestSupport
 
 # unit: CPU tests of every module and of OnyxTools, the robustness corpora runners, the fuzz entries and the CPU
 # benchmark helpers of Tests/Perf/<Module>/; never Tests/Tools/, whose stand-in executables carry their own Tests.cmake
-# (Testing.md §2.1).
+# (Testing.md §2.1). Like OnyxGPUTests, it compiles with Onyx's Vulkan dispatcher configuration, because the RHI and
+# Platform unit tests include their modules' Internal/ headers, which include the Vulkan headers (Arch §3.2).
 ox_add_test_executable(OnyxUnitTests LABEL unit
 	SOURCE_DIRS Unit Fuzz/Entries Perf/*
-	SOURCE_GLOBS Robustness/*.cpp)
+	SOURCE_GLOBS Robustness/*.cpp
+	COMPILE_DEFINITIONS VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VK_NO_PROTOTYPES)
 ox_add_test_executable(OnyxEditorTests LABEL editor
 	SOURCE_DIRS Editor
 	COVERAGE_PRODUCER)
@@ -48,6 +50,39 @@ ox_add_system_tests(
 	FEATURE_SPEC "FeatureTest:*,Parity:*,PlayerShell:*,Shell:*"
 	EXPORT_SPEC "Export*,Player:*,Trifall:*,Readme:*"
 	REQUIRES_INPUT "Trifall:*" "Examples/Trifall/Project.oxproj")
+
+# The third-party edges of the test executables (Arch §3.1, D28; Testing.md §3), each set once its executable exists.
+# The unit tests of a module include its Internal/ headers and link that module's third-party targets: Platform's GLFW
+# and Vulkan headers, RHI's NVRHI Vulkan backend, Physics' Jolt, Script's Lua and sol2, Audio's miniaudio, Core's and
+# Renderer's stb_image_write and stb_truetype, the importers' cgltf (the Asset and OnyxTools tests write synthetic glTF
+# files with cgltf_write and compare URI decoding with cgltf_decode_uri, Assets.md §13) and MikkTSpace, and
+# OnyxShaderTools, which has no Onyx dependency, for the ShaderCompiler cases of Tests/Unit/Shaders/ (RHI.md §15). EnTT
+# and NVRHI come with Onyx, stb_image with OnyxTestSupport. The GPU tests include the Vulkan and NVRHI Vulkan headers,
+# drive windows on GLFW Null and recompile every shader with reflection through OnyxShaderTools (ShaderBindings,
+# BindingProbes; RHI.md §15).
+if(TARGET OnyxUnitTests)
+	target_link_libraries(OnyxUnitTests
+		PRIVATE
+			glfw
+			Vulkan::Headers
+			nvrhi_vk
+			Jolt::Jolt
+			OnyxLua
+			OnyxSol2
+			OnyxMiniaudio
+			OnyxStbRuntime
+			OnyxCgltf
+			OnyxMikkTSpace
+			OnyxShaderTools)
+endif()
+if(TARGET OnyxGPUTests)
+	target_link_libraries(OnyxGPUTests
+		PRIVATE
+			glfw
+			Vulkan::Headers
+			nvrhi_vk
+			OnyxShaderTools)
+endif()
 
 file(GLOB_RECURSE oxTestRegistrations LIST_DIRECTORIES false CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/Tests.cmake")

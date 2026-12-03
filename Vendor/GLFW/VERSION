@@ -1,0 +1,6 @@
+Name: GLFW
+Version: 3.5.1
+Commit: d9d6f0f1f967807ffade6598ea9a631ebaf37a56
+Source: https://github.com/glfw/glfw/archive/refs/tags/3.5.1.tar.gz
+SHA256: 5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20
+TreeSHA256: 57923d4722bcfa688b1fbd08ba9ed1818a6b38ec13d549bea584ae21de8507d4

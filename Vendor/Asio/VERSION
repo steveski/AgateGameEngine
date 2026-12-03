@@ -1,0 +1,6 @@
+Name: Asio
+Version: 1.39.0
+Commit: 190a8d8daf1cc62909b4e0c72ff491ba264ca98e
+Source: https://github.com/chriskohlhoff/asio/archive/190a8d8daf1cc62909b4e0c72ff491ba264ca98e.tar.gz
+SHA256: 4360b3334e8aace1f07b0bec09704ccd44f854a09caaebcadc3ecc8dfb674447
+TreeSHA256: 6869a8bfa6ec5384a11b1a0046c67979b91170409d58f0e371bf6957d698ad04

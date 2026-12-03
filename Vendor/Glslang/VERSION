@@ -1,0 +1,6 @@
+Name: Glslang
+Version: 16.6.0
+Commit: e1b562a8bed273a02f30b59b66a5d499793cede5
+Source: https://github.com/KhronosGroup/glslang/archive/refs/tags/16.6.0.tar.gz
+SHA256: 9c09b901149c729df745057dafa815278aaa101b84d2b6e14f16a42de52f97f2
+TreeSHA256: 67d3a0ec1b770954022025516117f0684b96cceeae0e8828d9b16a9dc09fa3ab

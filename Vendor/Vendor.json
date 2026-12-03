@@ -2,6 +2,50 @@
 	"ApprovedHosts": ["codeload.github.com", "dl.polyhaven.org", "github.com", "objects.githubusercontent.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "www.lua.org"],
 	"Dependencies": [
 		{
+			"Commit": "190a8d8daf1cc62909b4e0c72ff491ba264ca98e",
+			"Distribution": "Editor",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE_1_0.txt",
+				"Spdx": "BSL-1.0"
+			},
+			"Name": "Asio",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["include/asio.hpp", "include/asio/**", "LICENSE_1_0.txt", "COPYING"],
+					"SHA256": "4360b3334e8aace1f07b0bec09704ccd44f854a09caaebcadc3ecc8dfb674447",
+					"StripComponents": 1,
+					"URL": "https://github.com/chriskohlhoff/asio/archive/190a8d8daf1cc62909b4e0c72ff491ba264ca98e.tar.gz"
+				}
+			],
+			"TreeSHA256": "6869a8bfa6ec5384a11b1a0046c67979b91170409d58f0e371bf6957d698ad04",
+			"Version": "1.39.0"
+		},
+		{
+			"Commit": "360db1a95480fe102ae9c69b27c5d101167ff5ba",
+			"Distribution": "Editor",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "MIT"
+			},
+			"Name": "Cgltf",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["cgltf.h", "cgltf_write.h", "LICENSE"],
+					"SHA256": "84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a",
+					"StripComponents": 1,
+					"URL": "https://github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.tar.gz"
+				}
+			],
+			"TreeSHA256": "d07dbe171fe18d140d2a66a41a37317fe117aacc10575a801be83cf2441a05a1",
+			"Version": "1.15"
+		},
+		{
 			"Commit": "2d0a9359a60c51affe2a9bebb1be1dca47868151",
 			"Distribution": "Test",
 			"Kind": "Source",
@@ -22,6 +66,75 @@
 			],
 			"TreeSHA256": "fd748c1f1d3bfa389fd29aaa33063db524d47b1a805ef4b25b9955537c502f64",
 			"Version": "2.5.3"
+		},
+		{
+			"Commit": "b4e58bdd364ad72246c123a0c28538eab3252672",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "MIT"
+			},
+			"Name": "EnTT",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["src/entt/**", "LICENSE"],
+					"SHA256": "7d7b4037b737992342049ffab14f22fa10243e01664f8c3a0657aa247ac52f71",
+					"StripComponents": 1,
+					"URL": "https://github.com/skypjack/entt/archive/refs/tags/v3.16.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "0a11f0d51825471e931117c749ae412ca57cecaad53935b75d977a1e5492606b",
+			"Version": "3.16.0"
+		},
+		{
+			"Commit": "a3ce071dcb9e6fee84b92523b8064a9eee8742ad",
+			"Distribution": "Player",
+			"Kind": "File",
+			"License": {
+				"Files": ["Apache-2.0.txt", "OFL.txt"],
+				"Spdx": "Apache-2.0 AND OFL-1.1"
+			},
+			"Name": "FontLicenses",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Archive": "VulkanHeaders",
+					"As": "Apache-2.0.txt",
+					"Member": "LICENSES/Apache-2.0.txt",
+					"SHA256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+				},
+				{
+					"SHA256": "b81c4d4dc0a9f72c9155e78187316e016e2012a8102468804173dc61468b906d",
+					"URL": "https://raw.githubusercontent.com/google/fonts/a3ce071dcb9e6fee84b92523b8064a9eee8742ad/ofl/cousine/OFL.txt"
+				}
+			],
+			"TreeSHA256": "28b8912dd1fc46cf273bdc966ab9d9eff3376c3d065629333946f948f6fbe897",
+			"Version": "a3ce071"
+		},
+		{
+			"Commit": "d9d6f0f1f967807ffade6598ea9a631ebaf37a56",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.md",
+				"Spdx": "Zlib"
+			},
+			"Name": "GLFW",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["CMakeLists.txt", "CMake/**", "include/**", "src/**", "deps/wayland/**", "LICENSE.md"],
+					"SHA256": "5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20",
+					"StripComponents": 1,
+					"URL": "https://github.com/glfw/glfw/archive/refs/tags/3.5.1.tar.gz"
+				}
+			],
+			"TreeSHA256": "57923d4722bcfa688b1fbd08ba9ed1818a6b38ec13d549bea584ae21de8507d4",
+			"Version": "3.5.1"
 		},
 		{
 			"Commit": "8d1fd52e5ab5590e2c81768ace50c72bae28f2ed",
@@ -46,6 +159,514 @@
 			"Version": "1.0.3"
 		},
 		{
+			"Commit": "e1b562a8bed273a02f30b59b66a5d499793cede5",
+			"Distribution": "Build",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.txt",
+				"Spdx": "BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache-2.0 AND GPL-3.0-or-later WITH Bison-exception-2.2 AND AML-glslang AND MIT-Khronos-old"
+			},
+			"Name": "Glslang",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": ["glslang/HLSL/**", "glslang/OSDependent/Web/**", "glslang/ExtensionHeaders/**"],
+					"Keep": ["CMakeLists.txt", "parse_version.cmake", "build_info.h.tmpl", "CHANGES.md", "LICENSE.txt", "LICENSES/**", "SPIRV/**", "glslang/**", "StandAlone/DirStackFileIncluder.h"],
+					"SHA256": "9c09b901149c729df745057dafa815278aaa101b84d2b6e14f16a42de52f97f2",
+					"StripComponents": 1,
+					"URL": "https://github.com/KhronosGroup/glslang/archive/refs/tags/16.6.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "67d3a0ec1b770954022025516117f0684b96cceeae0e8828d9b16a9dc09fa3ab",
+			"Version": "16.6.0"
+		},
+		{
+			"Commit": "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
+			"Distribution": "Test",
+			"Kind": "File",
+			"License": {
+				"Files": ["Models/AlphaBlendModeTest/LICENSE.md", "Models/EmissiveStrengthTest/LICENSE.md", "Models/LightsPunctualLamp/LICENSE.md", "Models/MetalRoughSpheres/LICENSE.md", "Models/NormalTangentMirrorTest/LICENSE.md", "Models/NormalTangentTest/LICENSE.md", "Models/TextureTransformTest/LICENSE.md"],
+				"Spdx": "CC0-1.0 AND CC-BY-4.0"
+			},
+			"Name": "GltfSampleAssets",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"As": "Models/AlphaBlendModeTest/LICENSE.md",
+					"SHA256": "9f7fca74f2c1da063520099e41854e237cd0874a7a0bcfb5b93f1d0e6d9ce268",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/LICENSE.md"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/AlphaBlendLabels.png",
+					"SHA256": "19c705f7e207384ca1ab01e0665601c051ca33c5848c03ce4fffad625b416b53",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/AlphaBlendLabels.png"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/AlphaBlendModeTest.bin",
+					"SHA256": "bb89ab8d9ac0cfbc168e5d552e3ec2fe1285fd01bacb65c863d838b3db025c85",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/AlphaBlendModeTest.bin"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/AlphaBlendModeTest.gltf",
+					"SHA256": "49e06672900df95593040d35bbc7a2ee5921ae8d46edc44b64ccf2df65e64849",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/AlphaBlendModeTest.gltf"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/MatBed_baseColor.jpg",
+					"SHA256": "71571cce0d86c7c5ed4ac73d852ec34e72e7234a2f905f2758e118519c950bcf",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/MatBed_baseColor.jpg"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/MatBed_normal.jpg",
+					"SHA256": "d8891a9c08e375507ac8f1fb260577bda5e90506e79db92ebbfb5caa9216be49",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/MatBed_normal.jpg"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/glTF/MatBed_occlusionRoughnessMetallic.jpg",
+					"SHA256": "e1472454ad6be574c3a418985f06a8ba36877108a94f61590f01e118804379b4",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/glTF/MatBed_occlusionRoughnessMetallic.jpg"
+				},
+				{
+					"As": "Models/AlphaBlendModeTest/metadata.json",
+					"SHA256": "f4e4724b0d62c9e0663dc6f341026ac74fcc9471714bbb217a409c0b6448a1d2",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/AlphaBlendModeTest/metadata.json"
+				},
+				{
+					"As": "Models/EmissiveStrengthTest/LICENSE.md",
+					"SHA256": "9c35d0375eb3052e456ecbd63f3725f2cfd194602ba2387e28213e74a83dedf6",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/EmissiveStrengthTest/LICENSE.md"
+				},
+				{
+					"As": "Models/EmissiveStrengthTest/glTF/EmissiveStrengthTest.bin",
+					"SHA256": "54ba759d776228b52a256bb7b739581ad3081ac77677ee905b4920e869ceccf5",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/EmissiveStrengthTest/glTF/EmissiveStrengthTest.bin"
+				},
+				{
+					"As": "Models/EmissiveStrengthTest/glTF/EmissiveStrengthTest.gltf",
+					"SHA256": "84264f4300d2618aa2be39e90448f1716df8f1946d0d172476773bc9a4a99f65",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/EmissiveStrengthTest/glTF/EmissiveStrengthTest.gltf"
+				},
+				{
+					"As": "Models/EmissiveStrengthTest/glTF/PlainGrid.png",
+					"SHA256": "c67b0411f4f8d2c940c7e4583ce6c7607cc6c45779c88c3c16f2d2892fb9c411",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/EmissiveStrengthTest/glTF/PlainGrid.png"
+				},
+				{
+					"As": "Models/EmissiveStrengthTest/metadata.json",
+					"SHA256": "eca4bb70f70c57785d9e61108b8923ad9f4121cdc731fd348e22764891e19eda",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/EmissiveStrengthTest/metadata.json"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/LICENSE.md",
+					"SHA256": "5c86cf5fda539fceeec9eaaa1e0527defc00704d8c1a12d6122fcc39dbaedac3",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/LICENSE.md"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/LightsPunctualLamp.data.bin",
+					"SHA256": "817275cb2c1e2efa74432ef64b5f05313f8a28c1132a6d2a96fb6cb8f344fca9",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/LightsPunctualLamp.data.bin"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/LightsPunctualLamp.gltf",
+					"SHA256": "282d05dfaf47e80b9bff502a45527d380a979cde9ecf3ffb2bc459342456423c",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/LightsPunctualLamp.gltf"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material0_basecolor.jpeg",
+					"SHA256": "ab3fb0fefa6892b6c040f0399b7603e69a2703c42f85968bb053c96e666fecce",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material0_basecolor.jpeg"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material0_emissive.jpeg",
+					"SHA256": "d9b74e2dfb8999e3dff0b552b678347bec22bd5d936e1ce24d0545921774c0f8",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material0_emissive.jpeg"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material0_metallic_roughness.jpeg",
+					"SHA256": "6078c0286d7e7f9e6c749c4e386cc61313b7740d1333af3f284cfe1de6c2df92",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material0_metallic_roughness.jpeg"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material0_normal.png",
+					"SHA256": "3da4ac573bd4701a199906428dd01230786e99b0abfd044553985cd3d7e134dd",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material0_normal.png"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material1_basecolor.png",
+					"SHA256": "cb2f264bd18cea43607016bf979d9e2051c46cd24cb48eed8812212b75825210",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material1_basecolor.png"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material1_normal.png",
+					"SHA256": "9b831eecebcf3e71b4c4b2dfee99fe231e1d02661eeae2c61bdfdc693f1ec1f6",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material1_normal.png"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/glTF/material2_transmission.jpeg",
+					"SHA256": "bce8b14403e58446a8d1cd3fb8a881a51f211494f923241f8533919e5578e14b",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/glTF/material2_transmission.jpeg"
+				},
+				{
+					"As": "Models/LightsPunctualLamp/metadata.json",
+					"SHA256": "6e489fce8fd96eca57669d760550becc84973de9a1f9c765d301537502c8e0aa",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/LightsPunctualLamp/metadata.json"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/LICENSE.md",
+					"SHA256": "3fb5f670bda1b4a02382c61a92cfd3f85ff744dffa3cd203ec0fc734ab8623fc",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/LICENSE.md"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/glTF/MetalRoughSpheres.gltf",
+					"SHA256": "a24fd6fd24b2baef80a5d56b465a55635f7ec79039414e25c341d1402cc28048",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/glTF/MetalRoughSpheres.gltf"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/glTF/MetalRoughSpheres0.bin",
+					"SHA256": "f35a1caf37837b2987e24859d812a23e40ca37e1f741782e2a754961250e8c36",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/glTF/MetalRoughSpheres0.bin"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/glTF/Spheres_BaseColor.png",
+					"SHA256": "7327b8de2ce91d0ca4fdefcf28fdc58cb555e885a8e5f3b3cfab867c3f349efc",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/glTF/Spheres_BaseColor.png"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/glTF/Spheres_MetalRough.png",
+					"SHA256": "7b352787106705789df0e025a8ea2209074569cd87029369bc66080dfca78e5a",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/glTF/Spheres_MetalRough.png"
+				},
+				{
+					"As": "Models/MetalRoughSpheres/metadata.json",
+					"SHA256": "4b92b82e4c4f386b13a35f0dea8e01e99474ec022d37e88617d81f825c760df2",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/MetalRoughSpheres/metadata.json"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/LICENSE.md",
+					"SHA256": "048b704438cc7ece1920d7593931b6742bd8796ca97dd27a8a848e97e9d90eb5",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/LICENSE.md"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest.bin",
+					"SHA256": "4cc94ba24a39bdf34f5db6c1b38a8423ff4bd33a5b2d6f52db7959c6021273b7",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest.bin"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest.gltf",
+					"SHA256": "2da070d2036a51cf645c40a2ded94c1c72cc38de94039a321257610bfdd2e163",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest.gltf"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_BaseColor.png",
+					"SHA256": "879c6296d80189e4d1a871d8cbf788e087d2f6b1a822647b449348dc1734934f",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_BaseColor.png"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_Normal.png",
+					"SHA256": "95b14c4a91309fc5834e30030dfb8898297b96754a05733d37e6c04f2e45a6fb",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_Normal.png"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_OcclusionRoughnessMetallic.png",
+					"SHA256": "4edb5c336d3d7b2c131d6aee925b967c2ae15ca8c011823bb17551c75d060ee8",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/glTF/NormalTangentMirrorTest_OcclusionRoughnessMetallic.png"
+				},
+				{
+					"As": "Models/NormalTangentMirrorTest/metadata.json",
+					"SHA256": "215567fa03a44fbfc094abf597eede9ff6b5c2d346bf8226d3afe19f3d1c3848",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentMirrorTest/metadata.json"
+				},
+				{
+					"As": "Models/NormalTangentTest/LICENSE.md",
+					"SHA256": "21f3c4f839c4d50b2a27170f9ada1bb66fd16a08d6a6176f4d8e9d8686d4084d",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/LICENSE.md"
+				},
+				{
+					"As": "Models/NormalTangentTest/glTF/NormalTangentTest.gltf",
+					"SHA256": "ef2b152063304ebb0314646d3d1610cdc680e131d2cbfef10972dc6120d4dd18",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/glTF/NormalTangentTest.gltf"
+				},
+				{
+					"As": "Models/NormalTangentTest/glTF/NormalTangentTest0.bin",
+					"SHA256": "2d0fc6d43cb11b61a746bc80218b5e9e6c60dcc40f86d4a3f4fdbf11909cd990",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/glTF/NormalTangentTest0.bin"
+				},
+				{
+					"As": "Models/NormalTangentTest/glTF/NormalTangentTest_BaseColor.png",
+					"SHA256": "4182902c6dc833b48c0325568c2c5bd3e2d5fc04e27a8dc1917ced2818e1fac1",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/glTF/NormalTangentTest_BaseColor.png"
+				},
+				{
+					"As": "Models/NormalTangentTest/glTF/NormalTangentTest_Normal.png",
+					"SHA256": "9cebea6c513ddfb1f5f5c761c08bca1468d2283a3cd9772bba3a57e484862ead",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/glTF/NormalTangentTest_Normal.png"
+				},
+				{
+					"As": "Models/NormalTangentTest/glTF/NormalTangentTest_OcclusionRoughnessMetallic.png",
+					"SHA256": "3fff511720bea1fd8590ddb7b62090700e812e39ca71dd3200493093ad704399",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/glTF/NormalTangentTest_OcclusionRoughnessMetallic.png"
+				},
+				{
+					"As": "Models/NormalTangentTest/metadata.json",
+					"SHA256": "d8a79e96e8d555f50b4ea8a8e280ba6b8ae50304eb498431c310a27803f2726c",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/NormalTangentTest/metadata.json"
+				},
+				{
+					"As": "Models/TextureTransformTest/LICENSE.md",
+					"SHA256": "93e698e0f4c7bca4f51e71a3b989acc488be5e069ed724074ae58947ced3ff83",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/LICENSE.md"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/Arrow.png",
+					"SHA256": "5df5b251fed0ac306cf859a30b59a4953d152483a4bed2b84e5bba1c667a1e64",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/Arrow.png"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/Correct.png",
+					"SHA256": "3a14b12635ebbcee3ea427fbdb4d20da73e4740ec7a51683d700a2d6b4b7861a",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/Correct.png"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/Error.png",
+					"SHA256": "8d1032ef535a5c379bf78f9f565d3180ee3fc2d1cfef6892dee6e567728b619c",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/Error.png"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/NotSupported.png",
+					"SHA256": "1fbdeca7e5c105d677a39578e4bab82b89c8aa9f406ee681ede05635ea0f8c74",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/NotSupported.png"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/TextureTransformTest.bin",
+					"SHA256": "d0cdd23f2fa0996a0db99d4932fb9912a51a34e27c8bf832d072dc856ee9a7af",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/TextureTransformTest.bin"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/TextureTransformTest.gltf",
+					"SHA256": "c22c8c6c96c0ea4bcbb9b47ea245a093c5ef59acc5fd425effa4c00da4cdf164",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/TextureTransformTest.gltf"
+				},
+				{
+					"As": "Models/TextureTransformTest/glTF/UV.png",
+					"SHA256": "ac37ff52fe06a4c8c35ad4e1e7e8da039dfa8afc9b629d40a44ca8b8cfe9d03d",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/glTF/UV.png"
+				},
+				{
+					"As": "Models/TextureTransformTest/metadata.json",
+					"SHA256": "4f72fabbb7ac82a01375edfa3fce0a70e68e05ab905752af18d4566dc0f12f51",
+					"URL": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/TextureTransformTest/metadata.json"
+				}
+			],
+			"TreeSHA256": "9bfc9afa090159513b8ba1e5b655a698a6dda693bfc9f72eb333900085fad7af",
+			"Version": "e124e8d"
+		},
+		{
+			"Commit": "144727fad6ded3055d388dadc4072c9c25ee1891",
+			"Distribution": "Editor",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.txt",
+				"Spdx": "MIT"
+			},
+			"Name": "ImGui",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["imgui*.cpp", "imgui*.h", "imconfig.h", "imstb_*.h", "backends/imgui_impl_glfw.*", "misc/cpp/imgui_stdlib.*", "misc/debuggers/imgui.natvis", "misc/fonts/Roboto-Medium.ttf", "misc/fonts/Cousine-Regular.ttf", "LICENSE.txt"],
+					"SHA256": "055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961",
+					"StripComponents": 1,
+					"URL": "https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz"
+				}
+			],
+			"TreeSHA256": "2a8444855266fde70de791cc0c3dcf927a7df1367448502b23263188a487b709",
+			"Version": "1.93.1-docking"
+		},
+		{
+			"Commit": "5b473bc30438dc128520b90b688745bca85c4a91",
+			"Distribution": "Editor",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "MIT"
+			},
+			"Name": "ImGuizmo",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["src/ImGuizmo.cpp", "src/ImGuizmo.h", "LICENSE"],
+					"SHA256": "a266af89749e7098a5c54c93da2ef03631963bf1f6bd5cb4433e39f5dd0fd17c",
+					"StripComponents": 1,
+					"URL": "https://github.com/CedricGuillemet/ImGuizmo/archive/5b473bc30438dc128520b90b688745bca85c4a91.tar.gz"
+				}
+			],
+			"TreeSHA256": "79b1a7c804e45742f0ae94874f00e52f73d836c033e9214688ad333fba2d025f",
+			"Version": "5b473bc"
+		},
+		{
+			"Commit": "cf16769bb0ede9c45d57d06068ff0689e9702f5c",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "MIT"
+			},
+			"Name": "JoltPhysics",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["Build/CMakeLists.txt", "Jolt/**", "LICENSE"],
+					"SHA256": "9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc",
+					"StripComponents": 1,
+					"URL": "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "f6ec539cd46af27adda39bdd37501444bf47ecd2b8df8598bf7c92ed09c77636",
+			"Version": "5.7.0"
+		},
+		{
+			"Commit": null,
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"Extract": {
+					"Begin": "* Copyright (C) 1994-",
+					"End": "SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
+					"File": "src/lua.h"
+				},
+				"Spdx": "MIT"
+			},
+			"Name": "Lua",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": ["src/lua.c", "src/luac.c"],
+					"Keep": ["src/*.c", "src/*.h", "src/lua.hpp"],
+					"SHA256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+					"StripComponents": 1,
+					"URL": "https://www.lua.org/ftp/lua-5.4.9.tar.gz"
+				}
+			],
+			"TreeSHA256": "efc92940620f320ba97ecbef4de34e96b19069818f9fe36bd5e6326b71e9f155",
+			"Version": "5.4.9"
+		},
+		{
+			"Commit": "3e895b49d05ea07e4c2133156cfa94369e19e409",
+			"Distribution": "Editor",
+			"Kind": "Source",
+			"License": {
+				"Extract": {
+					"Begin": "Copyright (C) 2011 by Morten S. Mikkelsen",
+					"End": "3. This notice may not be removed or altered from any source distribution.",
+					"File": "mikktspace.h"
+				},
+				"Spdx": "Zlib"
+			},
+			"Name": "MikkTSpace",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["mikktspace.c", "mikktspace.h"],
+					"SHA256": "aeba65ddee85a679133d510d71d00b108f603752f90b15b9ecf7777033f6e351",
+					"StripComponents": 1,
+					"URL": "https://github.com/mmikk/MikkTSpace/archive/3e895b49d05ea07e4c2133156cfa94369e19e409.tar.gz"
+				}
+			],
+			"TreeSHA256": "dd2a910a6dbc0844c01624ed74f0054114469f3d41faf3766805dd95a8746d16",
+			"Version": "3e895b4"
+		},
+		{
+			"Commit": "877ea4a7c2601c7b0f2a44e83dfac42e6470fea6",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE",
+				"Spdx": "Unlicense OR MIT-0"
+			},
+			"Name": "Miniaudio",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["miniaudio.h", "miniaudio.c", "LICENSE"],
+					"SHA256": "838ba55a21c9142adf7b76bdc4351e5cd8b7ae128f46b25ec25f94ae9969c600",
+					"StripComponents": 1,
+					"URL": "https://github.com/mackron/miniaudio/archive/refs/tags/0.11.26.tar.gz"
+				}
+			],
+			"TreeSHA256": "298c08304714485a5b468754159040e3c23b31135644e589000dd451b657dc4f",
+			"Version": "0.11.26"
+		},
+		{
+			"Commit": "877ea4a7c2601c7b0f2a44e83dfac42e6470fea6",
+			"Distribution": "Test",
+			"Kind": "Source",
+			"License": {
+				"File": "data/README",
+				"Spdx": "LicenseRef-PublicDomain"
+			},
+			"Name": "MiniaudioTestData",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["data/48000-stereo.ogg", "data/16-44100-stereo.flac", "data/README"],
+					"SHA256": "838ba55a21c9142adf7b76bdc4351e5cd8b7ae128f46b25ec25f94ae9969c600",
+					"StripComponents": 1,
+					"URL": "https://github.com/mackron/miniaudio/archive/refs/tags/0.11.26.tar.gz"
+				}
+			],
+			"TreeSHA256": "050d3d7c836020a60984148a92f59feab35e26fd8f6e0bb11539a4ebcfe990e8",
+			"Version": "0.11.26"
+		},
+		{
+			"Commit": null,
+			"Distribution": "Player",
+			"Kind": "Binary",
+			"License": {
+				"File": "MoltenVK/LICENSE",
+				"Spdx": "Apache-2.0"
+			},
+			"Name": "MoltenVK",
+			"Platforms": ["macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib", "MoltenVK/MoltenVK/dynamic/dylib/macOS/MoltenVK_icd.json", "MoltenVK/LICENSE"],
+					"SHA256": "f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e",
+					"StripComponents": 0,
+					"URL": "https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar"
+				}
+			],
+			"TreeSHA256": "36e59727e4becdcf339ede73e9466827be44364fdcafca0590ec44ff5edc660e",
+			"Version": "1.4.2"
+		},
+		{
+			"Commit": "648f745142a929a1a61c91799a3be1f6969bbcf8",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"Files": ["LICENSE.txt", "ThirdPartyLicenses.txt"],
+				"Spdx": "MIT"
+			},
+			"Name": "NVRHI",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": ["src/d3d12/**", "include/nvrhi/d3d12.h"],
+					"Keep": ["CMakeLists.txt", "cmake/**", "include/**", "src/**", "tools/nvrhi.natvis", "LICENSE.txt", "ThirdPartyLicenses.txt"],
+					"SHA256": "acde87c5a72199eae1335df8c2e421c3ca59cebbf240dd86282274d0e758a9ce",
+					"StripComponents": 1,
+					"URL": "https://github.com/NVIDIA-RTX/NVRHI/archive/648f745142a929a1a61c91799a3be1f6969bbcf8.tar.gz"
+				}
+			],
+			"TreeSHA256": "16cbd4740d234c09ecee7da0fa1ea152d9ab91d227d7c464b6636f2c21d039a8",
+			"Version": "648f745"
+		},
+		{
 			"Commit": "55f93686c01528224f448c19128836e7df245f72",
 			"Distribution": "Player",
 			"Kind": "Source",
@@ -66,6 +687,51 @@
 			],
 			"TreeSHA256": "eb6a3af54d1b34ee8a5345a94ebb4a26f98e0df35aa26245d579c3361fa1b0d6",
 			"Version": "3.12.0"
+		},
+		{
+			"Commit": null,
+			"Distribution": "Player",
+			"Kind": "File",
+			"License": {
+				"Spdx": "CC0-1.0",
+				"Text": "The HDRIs studio_small_09 and kloofendal_48d_partly_cloudy_puresky are from Poly Haven (https://polyhaven.com/hdris), released under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/): no rights reserved.\nhttps://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr\nhttps://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr\n"
+			},
+			"Name": "PolyHaven",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"SHA256": "36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f",
+					"URL": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr"
+				},
+				{
+					"SHA256": "5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198",
+					"URL": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+				}
+			],
+			"TreeSHA256": "1fce2b9450d931e7d0af9667ee8efd6a11ceb78f78d57115b674583d308e357a",
+			"Version": "2k"
+		},
+		{
+			"Commit": "9190880c593dfb018ccf5cc9729ab87739709862",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"File": "LICENSE.txt",
+				"Spdx": "MIT"
+			},
+			"Name": "Sol2",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["include/**", "LICENSE.txt"],
+					"SHA256": "86c0f6d2836b184a250fc2907091c076bf53c9603dd291eaebade36cc342e13c",
+					"StripComponents": 1,
+					"URL": "https://github.com/ThePhD/sol2/archive/refs/tags/v3.5.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "e7646e8ddda98607032c9a0840125ec80f446b077e10d62aee715988b55cad61",
+			"Version": "3.5.0"
 		},
 		{
 			"Commit": "79524ddd08a4ec981b7fea76afd08ee05f83755d",
@@ -110,6 +776,28 @@
 			],
 			"TreeSHA256": "fbfa0c1f98b4aa2c31b96f67151433e8c1519ccc83d3061f123ffa75bc06c49b",
 			"Version": "6b5799b"
+		},
+		{
+			"Commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+			"Distribution": "Player",
+			"Kind": "Source",
+			"License": {
+				"Files": ["LICENSE.md", "LICENSES/Apache-2.0.txt", "LICENSES/MIT.txt"],
+				"Spdx": "Apache-2.0 OR MIT"
+			},
+			"Name": "VulkanHeaders",
+			"Platforms": ["Linux", "Windows", "macOS"],
+			"Sources": [
+				{
+					"Exclude": [],
+					"Keep": ["include/vulkan/**", "include/vk_video/**", "LICENSE.md", "LICENSES/**"],
+					"SHA256": "4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e",
+					"StripComponents": 1,
+					"URL": "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz"
+				}
+			],
+			"TreeSHA256": "52a63c76b111a404fb82236d33f5be9e1325d880a5b43a398a70713892150c5d",
+			"Version": "1.4.363.0"
 		}
 	],
 	"FormatVersion": 1,

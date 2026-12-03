@@ -1,0 +1,6 @@
+Name: Miniaudio
+Version: 0.11.26
+Commit: 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6
+Source: https://github.com/mackron/miniaudio/archive/refs/tags/0.11.26.tar.gz
+SHA256: 838ba55a21c9142adf7b76bdc4351e5cd8b7ae128f46b25ec25f94ae9969c600
+TreeSHA256: 298c08304714485a5b468754159040e3c23b31135644e589000dd451b657dc4f
