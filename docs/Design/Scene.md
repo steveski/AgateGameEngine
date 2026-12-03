@@ -404,7 +404,8 @@ namespace Onyx {
   ID, Name = "Entity", Parent = null}`; `ID` is required (it has no meaningful default). A prefab has exactly one root
   and its `Name` is the root's name.
 - **Writing** is canonical via `JSONWriter` (sorted keys, every field, tabs, LF, one-line scalar arrays, shortest
-  float32 form): entities in scene order, components keyed by descriptor name; derived data is never written.
+  float32 digits, Core.md §2.5): entities in scene order, components keyed by descriptor name; derived data is never
+  written.
 - **Reading** is strict and collects errors (`{Message, Pointer, Hint}`, RFC 6901 pointers, messages prefixed with the
   source name) up to 50, in passes: (1) depth pre-scan, non-throwing parse (Auto §8), `MigrateDocument` (Core's runner,
   §6.4); (2) unknown root or entity keys fail with a "did you mean" suggestion, wrong JSON types fail; (3) IDs are
@@ -458,8 +459,9 @@ namespace Onyx {
 
 ### 6.3 Example (`Assets/Scenes/Main.oxscene`, canonical bytes)
 
-fmt prints the shortest float32 form (`1`, not `1.0`). `0000000000000001` stands for a built-in mesh handle whose value
-`Design/Assets.md` assigns. A prefab file has the same shape with `"Type": "Prefab"` and one root.
+The writer prints the shortest float32 digits (`1`, not `1.0`; Core.md §2.5). `0000000000000001` stands for a built-in
+mesh handle whose value `Design/Assets.md` assigns. A prefab file has the same shape with `"Type": "Prefab"` and one
+root.
 
 ```json
 {
@@ -727,7 +729,7 @@ seeds, in `Tests/Unit/Scene/Core/` (3.3), `Tests/Unit/Scene/Serialization/` (3.4
 | Test cases | Prove |
 |---|---|
 | `Scene: CreateEntity adds the core components and appends a root`; `Scene: DestroyEntity destroys the subtree children first` | Creation and destruction contracts, observer order |
-| `Hierarchy: SetParent rejects cycles and foreign entities; inserts and reorders by sibling index`; `Hierarchy: scene order is depth-first pre-order in sibling order` | Relationship rules, scene order |
+| `Hierarchy: SetParent rejects cycles and foreign entities, and inserts and reorders by sibling index`; `Hierarchy: scene order is depth-first pre-order in sibling order` | Relationship rules, scene order |
 | `Hierarchy: a 100,000-deep chain is updated, serialized and destroyed` | Iterative traversals (ASan) |
 | `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz·Ry·Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: EulerFromQuaternion equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
 | `TransformMath: shear is detected and dropped`; `Hierarchy: SetParent keeps the world transform`; `TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform` | Keep-world path, world math |

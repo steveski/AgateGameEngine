@@ -55,7 +55,7 @@ runs without one.
 | D36 | Script-visible audio state (voice state, position, end) comes from an Onyx audio clock advanced by the unscaled frame delta in every mode; only Offline-mode PCM is bit-exact | A process-wide engine cannot switch modes under a live world, yet the GUI editor's `play.step` must match headless hashes (§14) |
 | D37 | Document migrations: a generic runner in Core (`Core/Migrations.h`), per-type step tables in the owning modules | Asset documents (`.meta`, `.oxmat`) migrate without including Scene |
 | D38 | User data: the editor and tools use `<OS config dir>/Onyx/`; OnyxPlayer uses `<OS config dir>/<GameName>/` (settings and, for pak runs, logs); headless runs read and write neither (§8.1) | Players do not know the engine's name; installs may be read-only |
-| D39 | The JSON Schema subset adds `exclusiveMinimum`, `minLength`, `maxLength` and `uniqueItems`; string lengths count Unicode code points; a generated schema accepts exactly what the reader accepts except cross-field, reference and project-dependent rules, which its `description` states | Agents can trust a schema; lengths mean what JSON Schema says |
+| D39 | The JSON Schema subset adds `exclusiveMinimum`, `minLength`, `maxLength` and `uniqueItems`; string lengths count Unicode code points; a generated schema accepts exactly what the reader accepts except cross-field, reference and project-dependent rules, which its `description` states, and float values that round to the same float32 as a bound, which the reader judges after rounding to float32 (KI-2.2-1) | Agents can trust a schema; lengths mean what JSON Schema says |
 | D40 | The build ID is computed at build time (`<12-hex commit>[-dirty]`, else `unknown`); the cache variable `OX_BUILD_ID` overrides it | A configure-time ID goes stale after commits, and containers cannot read worktree `.git` files |
 | D41 | The GPU floor adds `R16G16B16A16_UNORM` with sampled-image and linear-filter support (§1) | 16-bit linear PNGs upload unchanged; lavapipe, desktop GPUs and MoltenVK support it; no conversion path |
 | D42 | v1 audio clips are WAV, OGG Vorbis and FLAC; MP3 is not imported and its decoder is compiled out (`MA_NO_MP3`) | No redistributable MP3 test fixture exists, and every supported format must be tested |
@@ -599,11 +599,14 @@ namespace Onyx {
   also accept `"#RRGGBB[AA]"`); angles in degrees, distances in metres, time in seconds, mass in kilograms; string
   lengths count Unicode code points (D39).
 - **Writing is canonical:** `JSONWriter` emits sorted keys, every field including defaults, tabs, LF, one-line scalar
-  arrays, multi-line non-empty objects, and numbers exactly representable as float32 in the shortest form that
-  round-trips the float32 (fmt `{}`: `0.1f` → `0.1`, not nlohmann's `0.10000000149011612`). `-0` is written as `0`
-  (nlohmann reads `-0` as the integer 0); the one float32 magnitude whose shortest form fails decimal → double → float
-  (`0x15AE43FD`, 7.038531e-26, found by an exhaustive sweep) is written with 9 significant digits. The same data always
-  gives the same bytes. Python tools write the same layout through `Scripts/OnyxJSON.py`.
+  arrays, multi-line non-empty objects, and numbers exactly representable as float32 with the shortest digits that
+  round-trip the float32 (fmt `{}`: `0.1f` → `0.1`, not nlohmann's `0.10000000149011612`), other numbers with the
+  shortest digits of the double. Both forms use fmt's notation for a double, fixed for decimal exponents −4 to 15
+  (`1e7f` → `10000000` and `123456792f` → `123456790`, not fmt's float forms `1e+07` and `1.2345679e+08`), so
+  canonical text that is read and written again keeps its bytes. `-0` is written as `0` (nlohmann reads `-0` as the
+  integer 0); the one float32 magnitude whose shortest form fails decimal → double → float (`0x15AE43FD`,
+  7.038531e-26, found by an exhaustive sweep) is written with 9 significant digits. The same data always gives the same
+  bytes. Python tools write the same layout through `Scripts/OnyxJSON.py`.
 - **Reading is strict about names, lenient about presence:** an unknown key is an error with a JSON Pointer and a
   suggestion drawn from the field names and each field's suggestion-only `Synonyms` (`Transform has no field 'Postion';
   did you mean 'Translation'?`, through the synonym `Position`); a repeated key in one object is an error (nlohmann
@@ -1743,8 +1746,9 @@ rule), then the Phase 1 consistency review (WP 1.5), whose decisions are integra
 name), followed by design revision rounds 1 (D45–D67), 2 (D68–D89) and 3 (D90–D105), verification fix rounds 1
 (D106–D115) and 2 (D116), the user's Phase 1 gate answers (D117, D118), the WP 2.0 bootstrap entry (no new Arch
 decision: D109, D110, D115, §2, §3 and §7 refined as building and reviewing the skeleton required; orchestrator
-decisions D-a–D-e) and the WP 2.3 bootstrap entry (no new Arch decision: D47, D74, §1, §2, §8.2, §16.6, §16.7, §17.3
-and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d).
+decisions D-a–D-e), the WP 2.3 bootstrap entry (no new Arch decision: D47, D74, §1, §2, §8.2, §16.6, §16.7, §17.3
+and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d) and the WP 2.2 entry (no new
+Arch decision: D39 and §8.2 refined as building Core required; orchestrator decisions F-a and F-b).
 
 ## 18. Risks and open items
 

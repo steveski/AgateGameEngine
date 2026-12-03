@@ -104,8 +104,8 @@ description: Configure, build and test Onyx with the CMake presets and Scripts/R
 ## Registering tests
 
 - Test files mirror their sources (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases
-  `"<Type>: <behaviour>"`, unique and free of `*` and `?`); the executables glob their directories, so a new file
-  needs no edit.
+  `"<Type>: <behaviour>"`, unique and free of `*`, `?` and `;`, Testing.md §2.4); the executables glob their
+  directories, so a new file needs no edit.
 - Other tests go into the directory's `Tests.cmake` (sorted glob): `ox_add_script_test`, `ox_add_helper_test`, or
   `add_test` followed by `ox_apply_test_label`, which gives the label's properties and environment (Testing.md §2.2).
   List-valued properties never pass through `doctest_discover_tests` (D82); `Lint: DoctestProperties` proves it.

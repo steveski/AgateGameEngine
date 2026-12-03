@@ -10,12 +10,15 @@ JSONWriter (docs/Architecture.md §8.2, docs/Design/Core.md §2.5):
 - Layout: one tab per nesting level; members and multi-line elements end with "," except the last; LF line endings
   and exactly one LF after the root value.
 - Integers: decimal, verbatim (-12, 18446744073709551615).
-- Floats: a value that is exactly a float32 is written in the shortest form that round-trips the float32 (fmt "{}" of
-  a float: 0.1 for 0.1f, fixed notation for decimal exponents -4..6, else exponent notation such as 1e+07); any
-  other value in the shortest form that round-trips the double (fmt "{}" of a double: fixed for exponents -4..15).
-  Neither form keeps a trailing ".0" (1.0 is written as 1). -0 is written as 0. The one float32 magnitude whose
-  shortest form fails decimal -> double -> float32 (bits 0x15AE43FD) is written with 9 significant digits
-  (7.03853069e-26). NaN and infinities are errors.
+- Floats: a value that is exactly a float32 is written with the shortest digits that round-trip the float32 (the
+  digits of fmt "{}" of a float: 0.1 for 0.1f), any other value with the shortest digits that round-trip the double
+  (fmt "{}" of a double). Both take fixed notation for decimal exponents -4..15 and exponent notation otherwise
+  (1.5e-05, 1e+16), as fmt writes a double, so a float32 from 1e7 to 1e16 in magnitude, an integer, is its digits
+  followed by zeros (10000000 for 1e7f and 123456790 for 123456792f, where fmt writes the float as 1e+07 and
+  1.2345679e+08), and loads() followed by dumps() gives the same text for every number. Neither form keeps a trailing
+  ".0" (1.0 is written as 1). -0 is written as 0. The one float32 magnitude whose shortest form fails decimal ->
+  double -> float32 (bits 0x15AE43FD) is written with 9 significant digits (7.03853069e-26). NaN and infinities are
+  errors.
 - Strings: UTF-8 verbatim; escapes \\" \\\\ \\b \\f \\n \\r \\t, the other U+0000..U+001F as \\u00xx (lowercase
   hex); "/", U+007F and non-ASCII characters unescaped. A lone surrogate is an error.
 
@@ -76,14 +79,16 @@ MAX_DEPTH: Final = 64
 _SCRIPT_PATH: Final = Path(__file__).resolve()
 _REPOSITORY_ROOT: Final = _SCRIPT_PATH.parent.parent
 
-# Float32 layout and the formatting thresholds of fmt's "{}" (exponent notation below 1e-4 and from 1e7 for a float,
-# from 1e16 for a double; fmt's exp_upper is min(16, digits10 + 1)).
+# Float32 layout and the notation of both number forms: fixed for decimal exponents from _FIXED_LOWER to
+# _FIXED_UPPER - 1, else exponent notation, the thresholds of fmt's "{}" for a double (its exp_upper is
+# min(16, digits10 + 1)). fmt's "{}" of a float would switch at 1e7 already (digits10 = 6), and a float32 text such
+# as 1.2345679e+08 reads back as a double that is no float32 value and whose shortest form differs (123456790); with
+# fixed notation up to 1e16, every text reads back as an integer or a double that is written as the same text.
 _FLOAT32_FRACTION_BITS: Final = 23
 _FLOAT32_EXPONENT_BIAS: Final = 127
 _FLOAT32_MAX_DIGITS: Final = 9
-_FLOAT32_FIXED_UPPER: Final = 7
-_DOUBLE_FIXED_UPPER: Final = 16
 _FIXED_LOWER: Final = -4
+_FIXED_UPPER: Final = 16
 # The float32 magnitude whose shortest decimal form does not survive decimal -> double -> float32 (Arch §8.2).
 _DOUBLE_ROUNDING_FLOAT32_BITS: Final = 0x15AE43FD
 _DOUBLE_ROUNDING_DIGITS: Final = 9
@@ -301,12 +306,12 @@ def _decimal_from_text(text: str) -> tuple[int, int]:
     return _strip_trailing_zeros(int(whole + fraction), exponent10)
 
 
-def _format_decimal(digits: int, exponent10: int, fixed_upper: int) -> str:
-    """Formats the positive decimal digits * 10**exponent10 as fmt's "{}" does: fixed notation for decimal exponents
-    from -4 to fixed_upper - 1, otherwise d.ddde+XX with at least two exponent digits."""
+def _format_decimal(digits: int, exponent10: int) -> str:
+    """Formats the positive decimal digits * 10**exponent10 as fmt's "{}" formats a double: fixed notation for decimal
+    exponents from -4 to 15, otherwise d.ddde+XX with at least two exponent digits."""
     text = str(digits)
     scientific = exponent10 + len(text) - 1
-    if scientific < _FIXED_LOWER or scientific >= fixed_upper:
+    if scientific < _FIXED_LOWER or scientific >= _FIXED_UPPER:
         mantissa = text[0] + ("." + text[1:] if len(text) > 1 else "")
         return f"{mantissa}e{'-' if scientific < 0 else '+'}{abs(scientific):02d}"
     if exponent10 >= 0:
@@ -328,12 +333,14 @@ def _format_float(value: float, pointer: str) -> str:
     if bits is None:
         # Not a float32: Python's repr() is the shortest round-trip form of the double.
         digits, exponent10 = _decimal_from_text(repr(magnitude))
-        return sign + _format_decimal(digits, exponent10, _DOUBLE_FIXED_UPPER)
+        return sign + _format_decimal(digits, exponent10)
     if bits == _DOUBLE_ROUNDING_FLOAT32_BITS:
         digits, exponent10 = _decimal_from_text(f"{magnitude:.{_DOUBLE_ROUNDING_DIGITS - 1}e}")
     else:
         digits, exponent10 = _shortest_float32(bits)
-    return sign + _format_decimal(digits, exponent10, _FLOAT32_FIXED_UPPER)
+    # The float32 digits in the notation of a double: from 1e7 to 1e16 every float32 is an integer, written as its
+    # digits followed by zeros (123456790 for 123456792f), which read back as a number with the same canonical text.
+    return sign + _format_decimal(digits, exponent10)
 
 
 def format_number(value: int | float, pointer: str = "") -> str:
@@ -673,15 +680,20 @@ def write_file(path: str | os.PathLike[str], value: JSONValue) -> None:
 # ----------------------------------------------------------------------------------------------------------------------
 # Self-test
 
-# Expected canonical text of float32 bit patterns: the docs/Design/Core.md §2.5 examples, then values printed by the
-# fmt 12.1.0 bundled with the pinned spdlog (Vendor/Spdlog/include/spdlog/fmt/bundled): subnormals, the normal range
-# limits, two ties broken to the even digit (2097152.25 and 2097152.75), the switch to exponent notation at 1e7, and
-# the neighbours of the double-rounding magnitude, which keep their shortest form.
+# Expected canonical text of float32 bit patterns: the docs/Design/Core.md §2.5 examples, then values with the digits
+# that the fmt 12.1.0 bundled with the pinned spdlog (Vendor/Spdlog/include/spdlog/fmt/bundled) prints: subnormals,
+# the normal range limits, two ties broken to the even digit (2097152.25 and 2097152.75), the neighbours of the
+# double-rounding magnitude, which keep their shortest form, and fixed notation from 1e7 up to the switch to exponent
+# notation at 1e16, where fmt writes a float in exponent notation from 1e7 on: 1e7 and its neighbours, 2^24 and the
+# float32 below it, 123456792 and its negative, 1e8, 1e10 and the next float32, 1e15, and the float32 values below,
+# nearest to and above 1e16.
 _FLOAT32_VECTORS: Final[tuple[tuple[int, str], ...]] = (
     (0x3DCCCCCD, "0.1"),
     (0x3F800000, "1"),
     (0x47C35000, "100000"),
-    (0x4B189680, "1e+07"),
+    (0x4B189680, "10000000"),
+    (0x4CEB79A3, "123456790"),
+    (0x5A0E1BCA, "1e+16"),
     (0x377BA882, "1.5e-05"),
     (0x3EAAAAAB, "0.33333334"),
     (0x15AE43FD, "7.03853069e-26"),
@@ -695,24 +707,32 @@ _FLOAT32_VECTORS: Final[tuple[tuple[int, str], ...]] = (
     (0xFF7FFFFF, "-3.4028235e+38"),
     (0x4A000001, "2097152.2"),
     (0x4A000003, "2097152.8"),
-    (0x4B800000, "1.6777216e+07"),
-    (0x4B7FFFFF, "1.6777215e+07"),
+    (0x4B800000, "16777216"),
+    (0x4B7FFFFF, "16777215"),
     (0x3F800001, "1.0000001"),
     (0x3F7FFFFF, "0.99999994"),
     (0x3E4CCCCD, "0.2"),
     (0x38D1B717, "0.0001"),
     (0x38D1B716, "9.999999e-05"),
-    (0x501502F9, "1e+10"),
+    (0x501502F9, "10000000000"),
     (0x2EDBE6FF, "1e-10"),
     (0x15AE43FC, "7.03853e-26"),
     (0x15AE43FE, "7.0385313e-26"),
     (0x42F6E979, "123.456"),
     (0xC2F6E979, "-123.456"),
-    (0x4CBEBC20, "1e+08"),
+    (0x4CBEBC20, "100000000"),
     (0x461C4000, "10000"),
+    (0x4B18967F, "9999999"),
+    (0x4B189681, "10000001"),
+    (0xCCEB79A3, "-123456790"),
+    (0x501502FA, "10000001000"),
+    (0x58635FA9, "1000000000000000"),
+    (0x5A0E1BC9, "9999999000000000"),
+    (0x5A0E1BCB, "1.0000001e+16"),
 )
 
-# Expected output for doubles that are not float32 values (Core.md §2.5 examples first).
+# Expected output for doubles that are not float32 values (Core.md §2.5 examples first); the last two are the texts of
+# 123456792f and of the float32 below 1e16 read as doubles, which keep those texts.
 _DOUBLE_VECTORS: Final[tuple[tuple[float, str], ...]] = (
     (0.1 + 0.2, "0.30000000000000004"),
     (1e16, "1e+16"),
@@ -726,6 +746,8 @@ _DOUBLE_VECTORS: Final[tuple[tuple[float, str], ...]] = (
     (123456789012.0, "123456789012"),
     (0.00012345678901, "0.00012345678901"),
     (1.2345678901e-5, "1.2345678901e-05"),
+    (123456790.0, "123456790"),
+    (9999999000000000.0, "9999999000000000"),
 )
 
 
@@ -874,6 +896,33 @@ def _case_float32_round_trip() -> None:
         _expect(len(str(digits)) <= _FLOAT32_MAX_DIGITS, f"{text} has more than 9 significant digits")
 
 
+def _case_rewrite_keeps_text() -> None:
+    # Core.md §4 invariant 2: the text of a number, read and written again, stays the same, and a float32 text reads
+    # back as the same float32 (-0 as 0). Random patterns of both signs, values from 1e7 to 1e16, where a float32 text
+    # is an integer, and the five float32 values around each power of ten from 1e7 to 1e16.
+    generator = random.Random(1236)
+    patterns = [generator.getrandbits(32) for _ in range(20000)]
+    patterns += [generator.randrange(0x4B189680, 0x5A0E1BCA) for _ in range(10000)]
+    for exponent in range(7, 17):
+        center = struct.unpack("<I", struct.pack("<f", 10.0**exponent))[0]
+        patterns += [bits | sign for bits in range(center - 2, center + 3) for sign in (0, 0x80000000)]
+    for bits in patterns:
+        if (bits >> 23) & 0xFF == 0xFF:
+            continue
+        value = _float32_from_bits(bits)
+        text = format_number(value)
+        _expect_equal(dumps_compact(loads(text)), text, f"rewrite of float32 0x{bits:08X}")
+        read = _float32_bits(_round_to_float32(float(loads(text))))
+        _expect_equal(read, bits if value != 0.0 else 0, f"float32 that {text} reads back as")
+    for _ in range(10000):
+        value = struct.unpack("<d", generator.getrandbits(64).to_bytes(8, "little"))[0]
+        if not math.isfinite(value) or _float32_bits(abs(value)) is not None:
+            continue
+        text = format_number(value)
+        _expect_equal(dumps_compact(loads(text)), text, f"rewrite of double {value!r}")
+        _expect_equal(float(loads(text)), value, f"double that {text} reads back as")
+
+
 def _case_read_strict() -> None:
     _expect_json_error(lambda: loads('{"A": 1, "A": 2}'), "/A", "repeated key 'A'")
     _expect_json_error(lambda: loads('{"L": [{"K": 1, "B": 2, "K": 3}]}'), "/L/0/K", "repeated key 'K'")
@@ -984,13 +1033,14 @@ def _run_self_test() -> int:
         ("Core.md example: canonical and compact text", _case_core_example),
         ("layout: nesting, empty containers, one-line scalar arrays", _case_layout),
         ("object keys in UTF-8 byte order", _case_key_order),
-        ("float32 values in fmt's shortest form", _case_float32_vectors),
+        ("float32 values in fmt's shortest digits, fixed notation up to 1e16", _case_float32_vectors),
         ("doubles in fmt's shortest form", _case_double_vectors),
         ("-0, integers, booleans, null; NaN and infinities rejected", _case_special_numbers),
         ("string escapes; lone surrogates rejected", _case_strings),
         ("JSON Pointer escaping in errors", _case_pointer_escaping),
         ("shortest-digit search equals repr() for 20000 random doubles", _case_shortest_matches_repr),
         ("float32 text survives decimal -> double -> float32", _case_float32_round_trip),
+        ("a rewrite keeps the text of every number", _case_rewrite_keeps_text),
         ("strict reading: duplicates, non-finite numbers, syntax, BOM", _case_read_strict),
         ("nesting depth limit", _case_depth),
         ("canonical text round-trips byte-identically", _case_round_trip),
