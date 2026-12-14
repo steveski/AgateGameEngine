@@ -38,12 +38,12 @@ namespace Onyx {
 			std::string_view Text = {};
 		};
 
-		// Scripts/OnyxJSON.py's self-test vectors in its order: Core.md §2.5's examples, then values with the digits that
-		// fmt 12.1.0 prints: subnormals, the normal range limits, two ties broken to the even digit (2097152.25 and
-		// 2097152.75), the neighbours of the double-rounding magnitude, which keep their shortest form, and fixed
-		// notation from 1e7 up to the switch to exponent notation at 1e16, where fmt writes a float in exponent notation
-		// from 1e7 on: 1e7 and its neighbours, 2^24 and the float32 below it, 123456792 and its negative, 1e8, 1e10 and
-		// the next float32, 1e15, and the float32 values below, nearest to and above 1e16
+		// Scripts/OnyxJSON.py's self-test vectors in its order: Core.md §2.5's examples, then values with the digits
+		// that fmt 12.1.0 prints: subnormals, the normal range limits, two ties broken to the even digit (2097152.25
+		// and 2097152.75), the neighbours of the double-rounding magnitude, which keep their shortest form, and fixed
+		// notation from 1e7 up to the switch to exponent notation at 1e16, where fmt writes a float in exponent
+		// notation from 1e7 on: 1e7 and its neighbours, 2^24 and the float32 below it, 123456792 and its negative, 1e8,
+		// 1e10 and the next float32, 1e15, and the float32 values below, nearest to and above 1e16
 		constexpr std::array<Float32Vector, 41> Float32Vectors = { {
 			{ 0x3DCCCCCD, "0.1" },
 			{ 0x3F800000, "1" },
@@ -180,8 +180,8 @@ namespace Onyx {
 			return value == 0.0f ? 0u : std::bit_cast<uint32_t>(value);
 		}
 
-		// True for a value that is exactly a float32, which the writer gives the float32 form; false for NaN, infinities
-		// and every other double
+		// True for a value that is exactly a float32, which the writer gives the float32 form; false for NaN,
+		// infinities and every other double
 		bool IsFloat32(double value)
 		{
 			return std::fabs(value) <= static_cast<double>(std::numeric_limits<float>::max())
@@ -326,11 +326,12 @@ namespace Onyx {
 		TEST_CASE("JSONWriter: a rewrite keeps the text of every number")
 		{
 			// Core.md §4 invariant 2, WriteJSON(ParseJSON(WriteJSON(x))) = WriteJSON(x), for every number without
-			// exception; the text of a float32 value also reads back as the same float32 (-0 as +0) and that of any other
-			// double as the same double. From 1e7 up to 1e16 a float32 is written as its shortest digits followed by
-			// zeros (Core/JSONWriter.h), which ParseJSON reads as an integer that the writer copies and a Float field
-			// reads as the same float32 again. fmt's exponent form of the float, 1.2345679e+08 for 123456792f, would read
-			// back as the double 123456790, which is no float32 value, so the next write would give 123456790.
+			// exception; the text of a float32 value also reads back as the same float32 (-0 as +0) and that of any
+			// other double as the same double. From 1e7 up to 1e16 a float32 is written as its shortest digits followed
+			// by zeros (Core/JSONWriter.h), which ParseJSON reads as an integer that the writer copies and a Float
+			// field reads as the same float32 again. fmt's exponent form of the float, 1.2345679e+08 for 123456792f,
+			// would read back as the double 123456790, which is no float32 value, so the next write would give
+			// 123456790.
 			CHECK(WriteCompact(JSON(123456792.0)) == "123456790");
 			CHECK(Reread("123456790").Text == "123456790");
 			CHECK(static_cast<float>(Reread("123456790").Value) == 123456792.0f);

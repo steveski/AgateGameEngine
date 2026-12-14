@@ -9,8 +9,8 @@
 
 // Type-erased access to reflected members and their numeric bounds (Core.md §2.5, §2.6), shared by Core's reflected
 // JSON reader, writer and schema generator. The float and integer limits (FloatRangeLimit, MaxSafeInteger) and the
-// float bound check (IsWithinFloatBounds) come from Internal/JSONNumber.h, which JSONObjectReader shares. Module-private
-// (Arch D28). Thread-safe: pure functions.
+// float bound check (IsWithinFloatBounds) come from Internal/JSONNumber.h, which JSONObjectReader shares.
+// Module-private (Arch D28). Thread-safe: pure functions.
 namespace Onyx::Utils {
 
 	// The kind of the value that field stores: OptionalKind for an Optional field, else Kind

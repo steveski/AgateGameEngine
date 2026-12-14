@@ -357,7 +357,12 @@ add_custom_command(OUTPUT <bin>/Resources/Shaders/Pbr.frag.spv
 ### 6.1 Common
 
 - **`.oxpak` layout:** Header: magic `OXPAK`, version, TOC offset/size and TOC CRC-32. TOC: sorted, normalized UTF-8 `/` paths, each with `{ Offset, Size, Crc32 }`. Data: 16-byte aligned, little-endian, uncompressed in v1.
-- **`.oxpak` rules:** Output is byte-identical per project, which makes a golden export test possible. Paths that collide case-insensitively are rejected. CRC-32 covers corruption. Any future content cache uses SHA-256 checked against NIST test vectors.
+- **`.oxpak` rules:** Output is byte-identical per project, which makes a golden export test possible. Paths that
+  collide case-insensitively, also through a directory (`textures/B.png` beside `Textures/A.png`, decision H-b of WP
+  2.4), are rejected. CRC-32 covers corruption. The byte layout, its validation and the writer's choices where the
+  format leaves room (the TOC at the next 16-byte boundary, contiguous paths in entry order, zero-size entries sharing
+  an offset) are recorded in Design/Core.md §3.2. Any future content cache uses SHA-256 checked against NIST test
+  vectors.
 - **Player startup:** never rely on the CWD. On macOS, GLFW `chdir`s into `Contents/Resources` (`glfw/src/cocoa_init.m:69`), so set `GLFW_COCOA_CHDIR_RESOURCES = GLFW_FALSE`. Find the executable with `GetModuleFileNameW`, `/proc/self/exe` or `_NSGetExecutablePath`+`realpath`, then load the first match: (1) `--project <dir|.oxpak>`; (2) `<exeDir>/<ExeStem>.oxpak` (macOS: `<bundle>/Contents/Resources/Game.oxpak`); (3) otherwise report an error and exit with a non-zero code.
 - **Export:** the editor copies the prebuilt `OnyxPlayer` from its `bin/` (renamed), writes the `.oxpak`, and collects every `Vendor/<Name>/LICENSE` into `LICENSES/`. v1 exports for the host platform only.
 

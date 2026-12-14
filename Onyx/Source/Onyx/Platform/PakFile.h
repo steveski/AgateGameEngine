@@ -22,9 +22,6 @@
 //   TOC, last (TocOffset + TocSize = FileSize): EntryCount entries of 32 bytes in path byte order (0 u64 Offset;
 //     8 u64 Size, Offset + Size <= TocOffset; 16 u32 CRC32 of the data; 20 u32 PathOffset and 24 u32 PathLength into
 //     the path table, UTF-8 without a terminator; 28 u32 0), then the path table.
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then every function that returns a Result
-// returns Unsupported and Find returns nullptr.
 namespace Onyx {
 
 	// One file of a pak
@@ -48,10 +45,10 @@ namespace Onyx {
 		static constexpr uint64_t DataAlignment = 16; // Of every entry's Offset
 
 		// Opens and validates the pak at path: ParseError for a bad magic, header CRC or TOC CRC, a FileSize that is
-		// not the file's size, unsorted or duplicate paths, paths that fail ValidateProjectPath or collide (as
-		// ProjectPathSet), and overlapping, misaligned or out-of-range entries (checked arithmetic); VersionTooNew for
-		// a FormatVersion above 1; NotFound or IOError from the file system. Entry data is checked by Read, OpenStream
-		// and VerifyAll.
+		// not the file's size, a FormatVersion of 0, nonzero reserved bytes, unsorted or duplicate paths, paths that
+		// fail ValidateProjectPath or collide (as ProjectPathSet), a file that is also the directory of another entry,
+		// and overlapping, misaligned or out-of-range entries (checked arithmetic); VersionTooNew for a FormatVersion
+		// above 1; NotFound or IOError from the file system. Entry data is checked by Read, OpenStream and VerifyAll.
 		static Result<Ref<PakFile>> Open(std::string_view path);
 		~PakFile() = default;
 

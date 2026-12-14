@@ -25,8 +25,8 @@ namespace Onyx {
 
 	namespace {
 
-		// The code points of text with ASCII letters lowercased (did-you-mean ignores ASCII case); an ill-formed byte is
-		// one unit of its own, outside the Unicode range
+		// The code points of text with ASCII letters lowercased (did-you-mean ignores ASCII case); an ill-formed byte
+		// is one unit of its own, outside the Unicode range
 		std::vector<char32_t> GetFoldedCodePoints(std::string_view text)
 		{
 			std::vector<char32_t> codePoints;

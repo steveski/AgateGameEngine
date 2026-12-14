@@ -15,14 +15,13 @@
 #include <vector>
 
 // Files and project paths (Core.md §3.1, Arch §8.1). Paths are UTF-8 strings with '/' on every OS ("C:\x" input becomes
-// "C:/x"). Only FileSystem.cpp builds std::filesystem::path (through std::u8string, always with the std::error_code
-// overloads), so nothing here throws; Windows converts absolute paths to the "\\?\" extended-length form before every
-// OS call (Core.md §6). Errors name the path, and IOError carries the OS message. Every function and every reading
-// member is thread-safe unless its comment says otherwise. Never setlocale (Assets A1).
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then every function that returns a Result
-// returns Unsupported, Exists and Contains return false, FindEquivalent returns nullopt and the path helpers return
-// empty strings.
+// "C:/x"). No Platform file builds a std::filesystem::path: FileSystem.cpp holds the rules that every OS shares, and
+// Platform/Posix/FileSystemPosix.cpp and Platform/Windows/FileSystemWindows.cpp make the OS calls, the latter with
+// every path in its "\\?\" extended-length form (Core.md §6), so nothing here throws. Errors name the path, and IOError
+// carries the OS message. GetInfo, Exists, ListDirectory, Remove, RemoveAll and Move act on the entry that a path
+// names: a trailing '/' is ignored ("Link/" names the link, which only ListDirectory follows), and a path whose last
+// segment is "." or ".." names no entry of its own and fails with InvalidArgument on every OS (Exists is false). Every
+// function and every reading member is thread-safe unless its comment says otherwise. Never setlocale (Assets A1).
 namespace Onyx {
 
 	// Permissions of a file Onyx creates
@@ -68,33 +67,42 @@ namespace Onyx {
 
 		// Replaces the file at path with data atomically (Core.md §3.1): a temporary file ".<name>.<pid>-<counter>.tmp"
 		// beside it (dot-prefixed, so scanners skip it) is created with permissions, written, flushed and renamed over
-		// path, and the rename is made durable (fsync of the directory; MoveFileExW with MOVEFILE_WRITE_THROUGH).
-		// Readers and crashes see the old or the new bytes, never a mix; on failure the temporary file is removed and
-		// the old file is untouched. The parent directory must exist. Bytes are written as given (Onyx writes LF).
-		// Windows retries the rename 20 times 50 ms apart on sharing, access and lock violations (indexers, antivirus),
-		// then fails with IOError.
+		// path, and the rename is made durable (fsync of the directory; on Windows the rename writes through). Readers
+		// and crashes see the old or the new bytes, never a mix, and a reader that holds the old file open, sharing
+		// deletion as every Onyx reader does, keeps reading it: Windows renames by handle with POSIX semantics
+		// (SetFileInformationByHandle, FileRenameInfoEx), and on a volume without them (FAT32) it falls back to
+		// MoveFileExW, so replacing a file that a reader holds open fails there with IOError after the retries
+		// (KI-2.4-4). A failure before the rename removes the temporary file and leaves the old file untouched; when
+		// only making the rename durable fails, path already holds the new bytes and the error is returned. The parent
+		// directory must exist. Bytes are written as given (Onyx writes LF). Windows retries the rename 20 times 50 ms
+		// apart on sharing, access and lock violations (indexers, antivirus), then fails with IOError.
 		Result<void> WriteFileAtomic(std::string_view path, std::span<const std::byte> data,
 			FilePermissions permissions = FilePermissions::Default);
 
-		// The entries of the directory at path, sorted by Path bytes. recursive also lists the contents of
-		// subdirectories, never through a symbolic link, which is listed as Symlink.
+		// The entries of the directory at path, sorted by Path bytes; a symbolic link at path itself is followed.
+		// recursive also lists the contents of subdirectories, never through a symbolic link, which is listed as
+		// Symlink, nor through a directory that another process swaps for a link during the listing (on Windows only
+		// one that the listing has not entered yet, KI-2.4-6).
 		Result<std::vector<DirectoryEntry>> ListDirectory(std::string_view path, bool recursive);
 
 		// The metadata of path itself; a symbolic link is reported, not followed. NotFound when nothing is there.
 		Result<FileInfo> GetInfo(std::string_view path);
 		// True when anything is at path, a dangling symbolic link included; nothing is followed
 		bool Exists(std::string_view path);
-		// Creates the directory at path and its missing parents. An existing directory succeeds; an existing entry of
-		// another type fails with IOError.
+		// Creates the directory at path and its missing parents. An existing directory, or a symbolic link to one (as
+		// mkdir -p accepts it), succeeds; any other existing entry fails with IOError.
 		Result<void> CreateDirectories(std::string_view path);
 		// Removes the file, symbolic link (never its target) or empty directory at path; NotFound when nothing is there
 		Result<void> Remove(std::string_view path);
 		// Removes path and, for a directory, everything below it, never following a symbolic link (the link is removed,
 		// its target is kept). Nothing at path succeeds. Windows retries each removal 20 times 50 ms apart on sharing,
-		// access and lock violations, then fails with IOError.
+		// access and lock violations, then fails with IOError, also while a reader holds a file below path open, whose
+		// deletion waits for the reader (KI-2.4-7).
 		Result<void> RemoveAll(std::string_view path);
-		// Renames from to to on one volume: a file replaces a file at to atomically; a directory needs to to be absent.
-		// Windows retries 20 times 50 ms apart on sharing, access and lock violations (a running game holding files,
+		// Renames from to to on one volume: a file replaces a file at to atomically, as WriteFileAtomic replaces its
+		// target, so a reader that holds to open keeps the old file (on a Windows volume without POSIX rename semantics
+		// that replace fails with IOError after the retries, KI-2.4-4); a directory needs to to be absent. Windows
+		// retries 20 times 50 ms apart on sharing, access and lock violations (a running game holding files,
 		// Export.md §2.1), then fails with IOError.
 		Result<void> Move(std::string_view from, std::string_view to);
 		// Copies the regular file from to to, atomically as WriteFileAtomic does and with permissions (the source's
@@ -128,24 +136,27 @@ namespace Onyx {
 
 	// Writes one file atomically in steps (Core.md §3.1): Create opens a temporary file beside path as WriteFileAtomic
 	// does, Write appends to it, and Commit flushes it, renames it over path and makes the rename durable. Destroyed
-	// without a successful Commit it removes the temporary file, so path keeps its old bytes. One owning thread.
+	// before Commit has renamed the temporary file, it removes that file, so path keeps its old bytes. One owning
+	// thread.
 	class AtomicFileWriter
 	{
 	public:
 		// Creates the temporary file; the parent directory of path must exist
 		static Result<Scope<AtomicFileWriter>> Create(
 			std::string_view path, FilePermissions permissions = FilePermissions::Default);
-		// Removes the temporary file unless Commit succeeded
+		// Removes the temporary file unless Commit has renamed it
 		~AtomicFileWriter();
 
 		AtomicFileWriter(const AtomicFileWriter&) = delete;
 		AtomicFileWriter& operator=(const AtomicFileWriter&) = delete;
 
-		// Appends data to the temporary file. After any failure, Write and Commit return that first error; destroying
-		// the writer then removes the temporary file.
+		// Appends data to the temporary file. After any failure, Write and Commit return that first error, and
+		// destroying the writer removes the temporary file unless Commit has renamed it.
 		Result<void> Write(std::span<const std::byte> data);
-		// Flushes, replaces path (with WriteFileAtomic's Windows retries) and makes the rename durable; called at most
-		// once (asserted)
+		// Flushes, replaces path as WriteFileAtomic does (a reader that holds path keeps the old file; the Windows
+		// retries) and makes the rename durable; called at most once (asserted). A failure before the rename leaves
+		// path untouched; when only making the rename durable fails, path already holds the new bytes and the error is
+		// returned.
 		Result<void> Commit();
 
 		// The target path
@@ -191,32 +202,43 @@ namespace Onyx {
 		Scope<Implementation> m_Implementation;
 	};
 
-	// A set of project paths that refuses case collisions (Core.md C11): two paths collide when they are equal after
-	// folding upper case to lower case in ASCII, Latin-1 Supplement, Greek (U+0391-U+03A9) and Cyrillic
+	// A set of project paths that refuses case collisions (Core.md C11): two spellings collide when they differ but are
+	// equal after folding upper case to lower case in ASCII, Latin-1 Supplement, Greek (U+0391-U+03A9) and Cyrillic
 	// (U+0400-U+042F), as NTFS and APFS compare names by default, so a project made on Linux opens on Windows and
-	// macOS. A value type; thread-compatible.
+	// macOS. Every directory of an inserted path takes part in the comparison ("Textures" of "Textures/A.png"), since
+	// such a volume holds one directory for both spellings: "textures/B.png" collides with "Textures/A.png" there,
+	// while "Textures/B.png" does not. A path spelled exactly like a directory of the set passes: whether a path may
+	// also be the directory of another is the caller's to decide (PakFile::Open, MountMemory and PakWriter refuse it).
+	// A value type; thread-compatible.
 	class ProjectPathSet
 	{
 	public:
-		// Adds path, which must pass ValidateProjectPath (its error is returned). A path already in the set, or one
-		// that folds equal to a path in it, fails with Conflict naming both ("Assets/A.lua" and "assets/a.LUA").
+		// Adds path, which must pass ValidateProjectPath (its error is returned). A path inserted before fails with
+		// Conflict, and so does a path that, or a directory of which, folds equal to a different spelling of an
+		// inserted path or of one of its directories; the error names both spellings ("Assets/A.lua" and
+		// "assets/a.LUA"; the directories "Textures" and "textures"). A failed Insert adds nothing.
 		Result<void> Insert(std::string_view path);
-		// True when path itself, byte for byte, is in the set
+		// True when path itself, byte for byte, was inserted; a directory of an inserted path is not
 		bool Contains(std::string_view path) const;
-		// The path of the set that path folds equal to (path itself when it is in the set), else nullopt; the view
-		// stays valid while the set is unchanged
+		// How the set spells path itself, as an inserted path or a directory of one (path itself when the spellings
+		// agree); else how it spells the longest directory of path that it holds in either way, when that spelling
+		// differs: the directory that collides ("Textures" for "textures/B.png" beside "Textures/A.png"); else nullopt,
+		// also for a path that fails ValidateProjectPath. The view stays valid while the set is unchanged.
 		std::optional<std::string_view> FindEquivalent(std::string_view path) const;
 	private:
-		std::map<std::string, std::string, std::less<>> m_Paths; // Folded path → path as inserted
+		// Folded path → path as inserted; folded directory with a '/' appended → the directory as spelled in the set
+		std::map<std::string, std::string, std::less<>> m_Paths;
 	};
 
 	// Checks one project path (Core.md §3.1): relative, with no leading '/', drive ("C:") or "//" and no "." or ".."
 	// segment (PathOutsideProject); non-empty, at most 1,024 bytes, segments of at most 255 bytes, '/' as the only
 	// separator, no empty segment or trailing '/', well-formed UTF-8 without U+0000-U+001F, U+007F or < > : " | ? *, no
-	// segment ending in '.' or ' ', no device name (CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9 in any case and with any
-	// extension) (InvalidArgument). The errors name the path and the rule.
+	// segment ending in '.' or ' ', no device name (CON, PRN, AUX, NUL, COM1-COM9, COM¹-COM³, LPT1-LPT9 and LPT¹-LPT³
+	// in any case and with any extension) (InvalidArgument). The errors name the path and the rule.
 	Result<void> ValidateProjectPath(std::string_view path);
-	// ValidateProjectPath, plus Conflict when path folds equal to a different path of paths (Core.md C11)
+	// ValidateProjectPath, plus Conflict when path, or a directory of it, folds equal to a different spelling of a path
+	// of paths or of one of its directories, naming both spellings (Core.md C11); a path that paths holds byte for
+	// byte, as an inserted path or a directory of one, passes
 	Result<void> ValidateProjectPath(std::string_view path, const ProjectPathSet& paths);
 
 #ifndef OX_DIST
@@ -234,8 +256,9 @@ namespace Onyx {
 		};
 
 		// Test-only fault injection (Core.md §3.1, §9; absent in Dist): runs before each step of every atomic write on
-		// every OS. Returning true fails that step with IOError, which removes the temporary file; a helper child may
-		// call std::_Exit inside it to interrupt the write as a crash would.
+		// every OS. Returning true fails that step with IOError: a step before the rename then removes the temporary
+		// file, while a failed SyncDirectory step leaves the new bytes at the target. A helper child may call
+		// std::_Exit inside it to interrupt the write as a crash would.
 		using AtomicWriteFaultHook = bool (*)(AtomicWriteStep step);
 
 		// Installs hook (nullptr removes it) for every later atomic write of the process. Set it while no other thread

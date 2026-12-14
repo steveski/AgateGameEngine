@@ -114,7 +114,7 @@ and a suggestion), and migrated by Arch §8.2 rules with fixtures in `Tests/Data
 | `AssetType` disagrees with the extension | Rewritten with the new type and default settings, handle kept; warning | Error |
 | Duplicate handle (a copied file + `.meta`) | The byte-smaller path keeps it, so every clone of a repository decides alike (file times never decide); every other path gets a new handle and regenerated sub-asset handles; warning naming both paths | Error for the byte-larger path |
 | Handle `0` or `< 0x10000` | Re-keyed; warning | Error |
-| Paths equal under Platform's `ProjectPathSet` folding (ASCII, Latin-1 Supplement, Greek, Cyrillic; Core.md §3.1, Arch §9.1) | The second one in byte order is rejected (error) | Same |
+| Paths that collide under Platform's `ProjectPathSet` folding (ASCII, Latin-1 Supplement, Greek, Cyrillic), also through a directory (`textures/B.png` beside `Textures/A.png`; Core.md §3.1, C11, Arch §9.1) | The second one in byte order is rejected (error) | Same |
 
 Commands that create files under `Assets/` (`asset.import`, `material.create`, `prefab.create`) write the `.meta` in the
 same operation, so their results carry the handle.
@@ -611,7 +611,7 @@ ASan robustness corpora run in Phase 3; libFuzzer targets (glTF importer, cooked
 
 | Topic | Rule |
 |---|---|
-| Paths | Project paths only; `std::filesystem` conversion only in Platform (Arch §8.1); collisions under `ProjectPathSet` folding (ASCII, Latin-1, Greek, Cyrillic) rejected, the same rule as Platform (NTFS and APFS default to case-insensitive) |
+| Paths | Project paths only; OS calls on paths only in Platform, which never builds a `std::filesystem::path` (Arch §8.1); collisions under `ProjectPathSet` folding (ASCII, Latin-1, Greek, Cyrillic), of directories too, rejected, the same rule as Platform (NTFS and APFS default to case-insensitive) |
 | Unicode | macOS may return decomposed (NFD) names; the registry compares bytes, so `project.validate` warns on non-ASCII asset paths |
 | Timestamps | FAT has 2 s, NTFS 100 ns, ext4 and APFS ns granularity; the racy-clean rule (§6) keeps refresh exact |
 | Windows | A read can fail while another program writes the file (`IOError`, retried); existing cache entries are never replaced (§5), so an entry held open by a running player never blocks a cook |

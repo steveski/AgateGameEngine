@@ -8,9 +8,6 @@
 
 // The executable's location and the per-user configuration directory (Core.md §3.3, §6; Arch §8.1, D38). Paths are
 // absolute UTF-8 strings with '/' on every OS. Thread-safe while no thread writes the environment.
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then every function that returns a Result
-// returns Unsupported and DisableUserConfig records nothing.
 namespace Onyx::Paths {
 
 	// The environment variable that replaces the OS configuration directory (Arch §3.2, §8.1): CTest sets it for every
@@ -18,8 +15,8 @@ namespace Onyx::Paths {
 	inline constexpr std::string_view SettingsDirectoryVariable = "ONYX_SETTINGS_DIR";
 
 	// The absolute path of the running executable with symbolic links resolved, never derived from the working
-	// directory (Assets §6.1): readlink("/proc/self/exe"), GetModuleFileNameW with a growing buffer,
-	// _NSGetExecutablePath + realpath
+	// directory (Assets §6.1): readlink("/proc/self/exe"), GetModuleFileNameW with a growing buffer and then
+	// GetFinalPathNameByHandleW, _NSGetExecutablePath + realpath
 	Result<std::string> GetExecutablePath();
 	// The directory of GetExecutablePath(), which holds Resources/ beside every dev and runtime executable (Arch §8.1)
 	Result<std::string> GetExecutableDirectory();

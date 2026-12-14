@@ -12,7 +12,7 @@ in `namespace Onyx`, and write a plain struct's fields as `{A, B}`.
 
 | # | Decision | Rationale |
 |---|---|---|
-| C1 | Core includes no Platform header. Its OS needs (debugger detection and break, opening a UTF-8 log file) are declared in `Core/PlatformHooks.h` and defined in `Platform/{Linux,Windows,MacOS}/` (Arch D29); WP 2.0 ships stub definitions there so Core links before WP 2.4 replaces them | Platform `#if`s stay in `Platform/` (Arch §4); no `main` must remember to install anything |
+| C1 | Core includes no Platform header. Its OS needs (debugger detection and break, opening a UTF-8 log file) are declared in `Core/PlatformHooks.h` and defined in `Platform/{Linux,Windows,MacOS}/`, with the log file that Linux and macOS share in `Platform/Posix/` (Arch D29); WP 2.0's stub definitions let Core link until WP 2.4 replaced them | Platform `#if`s stay in `Platform/` (Arch §4); no `main` must remember to install anything |
 | C2 | `UUID()` is null and generation is explicit (`UUIDGenerator`). One xoshiro256** (`Random`, SplitMix64 seeding) serves the session RNG, UUID generators and Lua `math.random`; `Integer()` is Lua 5.4's `project` rejection (`lmathlib.c`) | Null-by-default references and no hidden RNG draws (Arch §14); `math.random(m, n)` equals `Random.Integer(m, n)` on one state |
 | C3 | Loggers `Onyx`, `App`, `Script` share stderr, `LogRing` and a swappable file slot (`dist_sink_mt`); structured context rides a thread-local; repeated script errors are rate-limited by count, never by time | The editor opens the project log late; spdlog is synchronous (Arch §7), so the ring sink runs on the caller's thread; error counts must match in editor and player (Arch §14) |
 | C4 | `ParseJSON`: size check → pre-scan (depth ≤ 64, duplicate keys) → `parse(s, nullptr, false)` → on failure a SAX pass for line and column | Non-throwing (Auto §8 #2); nlohmann silently keeps the last duplicate |
@@ -22,7 +22,7 @@ in `namespace Onyx`, and write a plain struct's fields as `{A, B}`.
 | C8 | Did-you-mean: optimal-string-alignment distance ≤ 2 on ASCII-lowercased names over field names plus suggestion-only `Synonyms` | Arch §8.2's `Postion` → `Translation` is distance 6; the synonym `Position` reaches it without accepting aliases |
 | C9 | Schemas use the Arch D39 subset (Auto §4.1 plus `exclusiveMinimum`, `minLength`, `maxLength`, `uniqueItems`) and accept exactly what the reader accepts, except cross-field, reference and project-dependent rules, which `description` states, and float values that round to the same float32 as a bound, which the reader judges after rounding to float32 (`KI-2.2-1`) | Agents can trust a schema; string lengths count code points, as JSON Schema does |
 | C10 | `Core/KeyCodes.h` defines `KeyCode`, `MouseButton` and their name tables (Arch D30); Platform keeps only the GLFW mapping | Hazel's `Core/KeyCodes.h`; events, reflection and Lua use the names without a back-edge |
-| C11 | Project paths are a portable subset; collision folding covers ASCII, Latin-1, basic Greek and Cyrillic; VFS lookups are exact-case on every mount | A project made on Linux opens on Windows and macOS; directory and pak mounts behave identically |
+| C11 | Project paths are a portable subset; collision folding covers ASCII, Latin-1, basic Greek and Cyrillic and every directory of a path (`textures/B.png` collides with `Textures/A.png`, decision H-b of `docs/Decisions.md`, WP 2.4); VFS lookups are exact-case on every mount | A project made on Linux opens on Windows and macOS, whose case-insensitive volumes hold one file, or one directory, for two spellings; directory and pak mounts behave identically |
 | C12 | `Process` pumps pipes on the calling thread (`poll`; overlapped named pipes on Windows) | No new threads (Arch §6); draining both pipes while waiting prevents deadlock |
 | C13 | `InputState` ORs OS and injected levels, records every transition as an edge and applies an injected event immediately (`ApplyInjected`); Runtime's `InputPlayback` owns the frame queue and expands a `Tap` into a press at F and a release at F + HoldFrames (≥ 1) (Arch D86); positions are logical game-viewport pixels, origin top-left, mapped from framebuffer pixels by `SetViewport` (Arch D50, D89) | Press and release in one frame give both edges; one queue owner for the attach rule of Arch D52; scripts see the same coordinates in every host |
 | C14 | Pak v1: header CRC, 16-byte aligned data, TOC last, per-entry CRC checked on read | Assets §6.1; detects truncation and corruption; byte-identical output |
@@ -83,11 +83,10 @@ using Scope = std::unique_ptr<T>; // CreateScope<T>(args...) wraps std::make_uni
 	#define OX_ASSERT(condition, ...) static_cast<void>(sizeof(!(condition)))      // unused warnings
 	#define OX_CORE_VERIFY(condition, ...) static_cast<void>(condition)            // Evaluated, unchecked
 #endif
-// Core/PlatformHooks.h (Onyx::Detail), defined in Platform/{Linux,Windows,MacOS}/PlatformHooks*.cpp: the only
-// Core → Platform edge, at link time (Arch D29). WP 2.0 ships stubs (false, nothing, Unsupported) that WP 2.4
-// replaces. Thread-safe. OpenFileForAppend: UTF-8, parents created, binary, close-on-exec; a file already at or above
-// rolloverBytes (0 = never) is first renamed to "<path>.old", replacing an older one, so Core's log rollover needs no
-// OS call of its own.
+// Core/PlatformHooks.h (Onyx::Detail), defined in Platform/{Linux,Windows,MacOS,Posix}/PlatformHooks*.cpp: the only
+// Core → Platform edge, at link time (Arch D29). Thread-safe. OpenFileForAppend: UTF-8, parents created, binary,
+// close-on-exec; a file already at or above rolloverBytes (0 = never) is first renamed to "<path>.old", replacing an
+// older one, so Core's log rollover needs no OS call of its own.
 bool IsDebuggerAttached();
 void BreakIntoDebugger();
 // FileHandle = std::unique_ptr<std::FILE, FileCloser>
@@ -152,6 +151,10 @@ public:
   Arch §7 location (D38: `<project>/.onyx/Logs/<ExeStem>.log`, or `<OS config dir>/<GameName>/Logs/<ExeStem>.log` for
   interactive pak runs, none for headless players) or `--log-file`. Format strings are compile-time checked; data goes
   in as `"{}"`.
+- **Rollover** (WP 2.4). The hook rolls over through Platform's `FileSystem` (`CreateDirectories`, `GetInfo`, `Move`),
+  so a symbolic link at the log path is never rolled over, and a `NotFound` from the rename means that another process
+  rolled the file over first. Two processes that open one log at the same moment may still both roll it over, which
+  loses the first `.old` (`Core/PlatformHooks.h`); an inode-checked rollover was judged not worth its cost.
 - **Ring reads.** `since` is "the next `Seq` to read" (`log.read Since`); 0 means 1; one beyond `GetNextSeq()` is
   clamped (restarted editor). `Read` returns entries with `Seq ≥ since`, `Level ≥ minimumLevel` and the requested
   logger, at most `limit`; `NextCursor` = last returned `Seq` + 1 when the limit stopped the scan, else `GetNextSeq()`;
@@ -473,23 +476,53 @@ a public header and WP 2.0's stubs carry no raw handle member, which clang 23 re
 (`-Wunused-private-field`). `File`, `AtomicFileWriter`, `DynamicLibrary`, `Process` and `PakFile` keep their default
 constructor private, so only their static factory (`OpenRead`, `Create`, `Open`, `Start`, `Open`) creates one; the
 factory makes it as `Scope<T>(new T())` or `Ref<PakFile>(new PakFile())`, because `std::make_unique` and
-`std::make_shared` cannot reach a private constructor (CodeStyle §4). Until WP 2.4 replaces the stubs (Arch D109),
-every function that returns a `Result` returns `Unsupported` and the others return neutral values: `false` (`Exists`,
-`Contains`, `IsProcessAlive`), `nullopt`, `nullptr`, 0 (`GetCurrentProcessID`), empty strings (the pure `/` path
-helpers, `GetMathLibraryVersion`), `true` from `Process::Pump`, and `void` functions do nothing; each header states
-its stub values.
+`std::make_shared` cannot reach a private constructor (CodeStyle §4). WP 2.0's stubs (Arch D109) returned
+`Unsupported` from every function that returns a `Result` and neutral values from the others until WP 2.4 replaced
+them. The rules that every OS shares, and Windows' extended-length path rules, live in OS-independent code, so the Linux
+tests prove them for Windows and macOS too: the files `FileSystem.cpp`, `Paths.cpp`, `Process.cpp`, `SecureRandom.cpp`,
+`VirtualFileSystem.cpp` and `PakFile.cpp` and the module-private `ProcessOutput`, `ExtendedLengthPath` and `VFS/` of
+`Platform/Internal/` (Arch D28). That code reaches the OS behind module-private interfaces
+(`Internal/NativeFileSystem.h`, `NativePaths.h`, and `ProcessPosix.h` for what Linux and macOS do differently); the OS
+calls live in `Platform/{Linux,Windows,MacOS}/` and in `Platform/Posix/`, which Linux and macOS share (Arch D88).
+Windows code calls the explicit `…W` functions and converts between UTF-8 and UTF-16 in one helper, `Windows/UTF16.h`.
 
 ### 3.1 Files and project paths (Arch §8.1)
 
-Paths are UTF-8 strings with `/` on every OS (`C:\x` input becomes `C:/x`). Only `FileSystem.cpp` builds
-`std::filesystem::path` (via `std::u8string`), always with `std::error_code` overloads. Never `setlocale` (Assets A1).
+Paths are UTF-8 strings with `/` on every OS (`C:\x` input becomes `C:/x`). No Platform file builds a
+`std::filesystem::path` (WP 2.4): `FileSystem.cpp` holds the rules that every OS shares, and `Posix/FileSystemPosix.cpp`
+and `Windows/FileSystemWindows.cpp` make single native calls behind `Internal/NativeFileSystem.h` (POSIX calls; the `…W`
+functions on `\\?\` paths, §6), because never following a link needs `lstat`, `O_NOFOLLOW` and reparse tags, timestamps
+count nanoseconds from 1970 (`directory_entry::last_write_time` follows a link, so a dangling one fails, and libstdc++'s
+`file_clock` is 6,437,664,000 s off the Unix epoch), messages carry the OS's text and Windows retries. The functions
+that act on the entry at a path itself (`GetInfo`, `Exists`, `ListDirectory`, `Remove`, `RemoveAll`, `Move`) ignore a
+trailing `/`, as `CreateDirectories` does, so `Link/` names the link, and they refuse a path whose last segment is `.`
+or `..`, alone or before a trailing `/`, with `InvalidArgument` on every OS, as `rm` refuses it (`Exists` is false):
+such a segment names a directory by an alias that the OSes resolve differently, POSIX through a link before it (`Link/.`
+is the link's target, `Link/..` the target's parent) and Windows as text (`Link/.` is the link, `Link/..` its parent),
+so `RemoveAll` could empty a link's target. A `.` or `..` before the last segment is still resolved by the OS. Never
+`setlocale` (Assets A1).
 
 | `ValidateProjectPath` rule | Rejected | Code |
 |---|---|---|
 | Relative: no leading `/`, drive (`C:`) or `//`; no `.` or `..` segment | `/etc/passwd`, `C:/x`, `Assets/../x` | `PathOutsideProject` |
 | Non-empty, ≤ 1,024 bytes, segments ≤ 255 bytes; `/` only; no empty segment or trailing `/`; well-formed UTF-8 without U+0000–U+001F, U+007F or `< > : " \| ? *` | `Assets\A.lua`, `a//b`, `Assets/`, `a:b` | `InvalidArgument` |
-| No segment ending in `.` or space; no device names (CON PRN AUX NUL COM1–9 LPT1–9, any case, any extension) | `nul.txt`, `a.` | `InvalidArgument` |
-| Unique under folding within a `ProjectPathSet` (ASCII, Latin-1 Supplement, Greek U+0391–U+03A9, Cyrillic U+0400–U+042F) | `assets/a.lua` beside `Assets/A.lua` | `Conflict` |
+| No segment ending in `.` or space; no device names (CON PRN AUX NUL COM1–9 COM¹–³ LPT1–9 LPT¹–³, any case, any extension; Microsoft's "Naming Files, Paths, and Namespaces", updated 2025-04-11) | `nul.txt`, `a.`, `COM¹.txt` | `InvalidArgument` |
+| Unique under folding within a `ProjectPathSet` (ASCII, Latin-1 Supplement, Greek U+0391–U+03A9, Cyrillic U+0400–U+042F), every directory of the paths included (decision H-b) | `assets/a.lua` beside `Assets/A.lua`; `textures/B.png` beside `Textures/A.png` | `Conflict` |
+
+The rules apply in the table's order: empty, then root, drive, `.` and `..`, the 1,024 bytes, the characters, the
+segments. A drive is a letter and `:` alone or before a separator, so `C:` and `C:/x` are `PathOutsideProject` while
+`a:b` is `InvalidArgument` for its `:`; a leading `\` is absolute; a device name matches with spaces before its first
+`.` ignored (`nul .txt`), and the superscript digits ¹, ² and ³ (U+00B9, U+00B2, U+00B3) are COM and LPT digits too,
+while `COM0`, `LPT0` and `COM⁴` name no device. Folding skips U+00D7 and the unassigned U+03A2 and keeps every
+sequence's length. A `ProjectPathSet` also holds each directory of its paths, under its folded form with `/` appended,
+in the one spelling that the set allows: `Insert` and `ValidateProjectPath(path, set)` fail with `Conflict` naming both
+spellings, of the path or of its directory, a file and a directory that differ only in case included, while a path
+spelled exactly like a directory of the set passes (whether a path may also be a directory is the caller's to decide:
+`PakFile::Open`, `MountMemory` and `PakWriter` refuse it); `Contains` stays exact for inserted paths, and
+`FindEquivalent` returns the set's spelling of the path itself (a path or a directory of one), else that of the longest
+directory of the path that the set holds when it is spelled otherwise there, and `nullopt` for a path that fails
+`ValidateProjectPath`. Messages quote a path with its control characters and ill-formed bytes as `\xNN`, cut at 4,096
+bytes.
 
 ```cpp
 // Thread-safe free functions that never throw; errors name the path, and IOError carries the OS message
@@ -505,30 +538,65 @@ namespace FileSystem {
 	Result<std::vector<DirectoryEntry>> ListDirectory(std::string_view path, bool recursive); // Sorted by Path bytes
 	// Also GetInfo and Exists (never follow symlinks), CreateDirectories, Remove (NotFound when nothing is there),
 	// RemoveAll (never follows symlinks; nothing at the path succeeds), Move, Copy (one regular file, atomically as
-	// WriteFileAtomic, with the given permissions), MakeAbsolute (CLI arguments only; data lookup never uses the CWD)
+	// WriteFileAtomic, with the given permissions), MakeAbsolute (CLI arguments only; data lookup never uses the CWD).
+	// GetInfo, Exists, ListDirectory, Remove, RemoveAll and Move ignore a trailing '/' ("Link/" is the link) and refuse
+	// a last segment "." or ".." with InvalidArgument on every OS; a recursive listing opens each subdirectory relative
+	// to its open parent (openat with O_NOFOLLOW; by its path on Windows, KI-2.4-6)
 }
 // FilePermissions {Default (0644), OwnerOnly (0600 / owner-only DACL), Executable (0755; no-op on Windows)}.
 // Move and RemoveAll retry Windows sharing, access and lock violations like atomic writes (20 × 50 ms), then IOError.
-class AtomicFileWriter; // Create(path, permissions), Write(span), Commit(); destroyed without Commit → temp removed
+class AtomicFileWriter; // Create(path, permissions), Write(span), Commit(); destroyed before the rename → temp removed
 class File;             // OpenRead(path) → Result<Scope<File>>; ReadAt(offset, span) is thread-safe (pread, OVERLAPPED)
-class ProjectPathSet;   // Case-folded index; Insert(path) fails with Conflict naming both paths; Contains is exact
-// ProjectPathSet::FindEquivalent(path): the set's path that path folds equal to (itself when present), else nullopt
+class ProjectPathSet;   // Case-folded index of paths and their directories; Insert(path): Conflict naming spellings
+// ProjectPathSet::FindEquivalent(path): the set's spelling of path (a path or a directory of one; itself when alike),
+// else of the longest directory of path that the set holds, when spelled otherwise, else nullopt (also for an invalid
+// path); Contains is exact for inserted paths
 Result<void> ValidateProjectPath(std::string_view path); // Overload (path, const ProjectPathSet&) adds collisions
 // Pure '/' string helpers: JoinPath, GetParentPath, GetFileName, GetExtension, GetStem
 ```
 
 **Atomic writes** create `.<name>.<pid>-<counter>.tmp` beside the target (dot-prefixed, so scanners skip it), flush,
-rename and make the rename durable; a failure removes the temp file and leaves the old file untouched. Bytes are written
-as given (LF). A test-only fault hook, `Detail::SetAtomicWriteFaultHook(bool (*)(AtomicWriteStep))`, declared only
-without `OX_DIST`, runs before each step (`Create`, `Write`, `Flush`, `Replace`, `SyncDirectory`) of every atomic write
-(`WriteFileAtomic`, `AtomicFileWriter`, `Copy`): returning true fails the step with `IOError`, and a helper child may
-`_Exit` inside it.
+rename and make the rename durable; a failure before the rename removes the temp file and leaves the old file untouched.
+Bytes are written as given (LF). A test-only fault hook, `Detail::SetAtomicWriteFaultHook(bool (*)(AtomicWriteStep))`,
+declared only without `OX_DIST`, runs before each step (`Create`, `Write`, `Flush`, `Replace`, `SyncDirectory`) of every
+atomic write (`WriteFileAtomic`, `AtomicFileWriter`, `Copy`): returning true fails the step with `IOError`, and a helper
+child may `_Exit` inside it. Its `Write` step runs before every `AtomicFileWriter::Write`, once for `WriteFileAtomic`
+and before each 1 MiB block of `Copy`, which copies the size its source had when it was opened and fails with `IOError`
+if the source shrinks. A temporary name carries at most 200 bytes of the target's name, cut at a UTF-8 boundary, and a
+taken one (a stale file of an earlier process with the same ID) moves on to the next counter, at most 100 times. When
+only making the rename durable fails (`SyncDirectory`), the target already holds the new bytes and the error is
+returned. A reader that holds the old file open keeps reading the old bytes, on Windows too (decision H-a), where every
+Onyx reader shares deletion.
 
 | Step | Linux, macOS | Windows |
 |---|---|---|
-| Create | `open(O_CREAT \| O_EXCL \| O_WRONLY \| O_CLOEXEC)`, mode 0644 or 0600 | `CreateFileW(CREATE_NEW)`; owner-only DACL for `OwnerOnly` |
+| Create | `open(O_CREAT \| O_EXCL \| O_WRONLY \| O_CLOEXEC)`, mode 0644, 0600 or 0755 less the umask | `CreateFileW(CREATE_NEW)`, shared for reading only; owner-only DACL for `OwnerOnly` |
 | Flush | `fsync` (on macOS not `F_FULLFSYNC`: the contract covers process and OS crashes, not power loss) | `FlushFileBuffers` |
-| Replace, make durable | `rename`, then `fsync` of the directory (`EINVAL`, `ENOTSUP` ignored) | `MoveFileExW(REPLACE_EXISTING \| WRITE_THROUGH)`; up to 20 retries 50 ms apart on sharing, access or lock violations (indexers, antivirus) |
+| Replace, make durable | `rename`, then `fsync` of the directory (`EINVAL`, `ENOTSUP` ignored) | `SetFileInformationByHandle(FileRenameInfoEx)` with `FILE_RENAME_FLAG_REPLACE_IF_EXISTS \| FILE_RENAME_FLAG_POSIX_SEMANTICS` on the temporary file (for `Move`, the source file or file link) opened with `DELETE` access, `FILE_FLAG_OPEN_REPARSE_POINT` (a link itself is renamed) and `FILE_FLAG_WRITE_THROUGH`, which replaces a target that readers hold open with `FILE_SHARE_DELETE` and makes the rename durable: a write-through request "also causes NTFS to flush any metadata changes, such as a time stamp update or a rename operation" (CreateFileW, "Caching Behavior"); only when that call refuses POSIX semantics (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED`: FAT32) does it fall back to `MoveFileExW(REPLACE_EXISTING \| WRITE_THROUGH)`, with retries of its own, which cannot replace a target that another handle holds open (`KI-2.4-4`); a directory or directory link moves with `MoveFileExW(WRITE_THROUGH)` to an absent target; up to 20 retries 50 ms apart on sharing, access or lock violations (indexers, antivirus) |
+
+**Errors, links and removal** (WP 2.4). `NotFound` means that nothing is at the path (for a removal only `ENOENT` and,
+on Windows, the not-found errors, so a failed `rmdir` is never taken for "already gone"); writes and OS refusals are
+`IOError`, a path holding U+0000 and `MakeAbsolute("")` `InvalidArgument`. The empty path is `NotFound` for reads and
+`IOError` for writes, `RemoveAll("")` succeeds and `Exists("")` is false. `CreateDirectories` accepts an existing link
+to a directory, as `mkdir -p` does, and makes directories with mode 0755 less the umask. `ListDirectory` follows a link
+that is the listed path itself, never one inside, and skips entries that vanish meanwhile. A recursive listing walks
+depth first and holds open every directory from the listed one down to the current one
+(`NativeFileSystem::OpenDirectory`, `OpenSubdirectory`, `ReadOpenedDirectory`): POSIX opens each subdirectory relative
+to its open parent (`openat(O_DIRECTORY | O_NOFOLLOW)`), so no directory that another process swaps for a link is listed
+through, before or after the listing entered it; Win32 opens nothing relative to a handle, so Windows opens each
+subdirectory by its path with `FILE_FLAG_OPEN_REPARSE_POINT`, which guards only the subdirectory's own name, and a
+directory above it that is swapped for a link after the listing entered it is followed (`KI-2.4-6`). A subdirectory that
+is gone, or has become anything but a directory, when the listing reaches it is skipped. `RemoveAll` walks the tree
+through open directories (`NativeFileSystem::RemoveTree`): POSIX opens each with `openat(O_DIRECTORY | O_NOFOLLOW)`,
+lists it once with `fstatat(AT_SYMLINK_NOFOLLOW)` and removes its entries with `unlinkat`; Windows holds each directory
+open without `FILE_SHARE_DELETE`, enumerates it with `GetFileInformationByHandleEx(FileFullDirectoryInfo)` and deletes
+each entry by handle (`FILE_FLAG_OPEN_REPARSE_POINT`; `FileDispositionInfo` after clearing `FILE_ATTRIBUTE_READONLY`),
+retrying `ERROR_DIR_NOT_EMPTY` of delete-pending entries too. A link is thus removed and never followed, also one that
+replaces a directory during the removal. The test-only hook `NativeFileSystem::SetTreeWalkHook` (module-private, absent
+in Dist) runs after `RemoveTree` or a recursive `ListDirectory` has listed a directory and before the work below it. On
+Windows a file that a reader holds open stays delete-pending until the reader closes it, so its directory cannot be
+removed meanwhile (`KI-2.4-7`). FIFOs and devices are refused without blocking (`O_NONBLOCK`); `File::OpenRead` and
+`ReadFile` follow links, and only `Copy` refuses a link at its source.
 
 ### 3.2 VFS and pak (Arch §8.1, Assets §6.1)
 
@@ -562,12 +630,35 @@ public:
 	Result<Scope<VFSFile>> OpenStream(const PakEntry& entry) const; // CRC checked once, then random access
 	Result<void> VerifyAll() const;                      // Every CRC and every padding byte
 };
-// OnyxTools/Pak/PakWriter.h: AddFile(path, Buffer) (validated; duplicate or collision → Conflict), Write(outputPath)
+// OnyxTools/Pak/PakWriter.h: AddFile(path, Buffer) (validated; Conflict for a duplicate, a case collision or a file
+// that is also a directory, InvalidArgument beyond 2^32 − 1 entries or 4 GiB of path bytes; a failed call leaves the
+// writer unchanged), Write(outputPath) const (through AtomicFileWriter), GetFileCount()
 ```
 
 Directory mounts resolve each segment against a cached listing revalidated by the directory's modification time, so
-`assets/a.lua` is `NotFound` on every OS (with a hint) and symlinks are refused (`PathOutsideProject`). Pak format v1,
-little-endian, data from offset 64, zero padding, no timestamps:
+`assets/a.lua` is `NotFound` on every OS (with a hint) and symlinks are refused (`PathOutsideProject`).
+
+**VFS details** (WP 2.4). A cached listing is trusted only when it began at least `SettleTime` (2 s, Assets.md §6's
+racy-clean value) after the directory's modification time, since a change within one tick of a coarse file-system clock
+keeps that time; otherwise the directory is listed again. The time of a listing comes from `std::chrono::system_clock`:
+it decides only whether a cached listing is reused, never what a lookup returns, and no simulation reads it (Arch §14);
+the case on it sets the directory's time an hour into the past or the future, so it reads no clock. A directory mount
+lists only regular files and directories whose virtual paths pass `ValidateProjectPath`; a lookup through a link is
+`PathOutsideProject`, and devices, sockets and pipes are `NotFound`. It opens a file without following a link at its own
+name (`OpenForReading` with `O_NOFOLLOW`; `FILE_FLAG_OPEN_REPARSE_POINT`), so a file that another process replaces with
+a link after the lookup is `PathOutsideProject`, while a directory on the path that is swapped for a link between the
+lookup and the open is still followed (`KI-2.4-6`). `List` reads a fresh listing, whose sizes the cache does not hold.
+`MountDirectory` of a link is `PathOutsideProject` and of something that is no directory `NotFound`, passes on the other
+errors of `FileSystem::GetInfo` (`InvalidArgument` for a directory whose last segment is `.` or `..`, §3.1), and a
+relative directory asserts; `MountPak` and `MountMemory` validate each `<root>/<path>` (`InvalidArgument` beyond 1,024
+bytes), and `MountMemory` refuses a file that is also a directory (`Conflict`). Reading a directory, and listing a file,
+is `NotFound`; `Exists(root)` is true; an unknown root is `NotFound` with a hint naming the mounted roots; case hints
+come from `ProjectPathSet::FindEquivalent` and name only a whole path that the lookup folds equal to (a pak or memory
+mount drops the colliding directory that it reports for a deeper path, decision H-b), so they read the same on every
+mount kind. `GetModificationTime` also answers for directories, and pak and memory mounts return `Unsupported` without
+checking the path.
+
+Pak format v1, little-endian, data from offset 64, zero padding, no timestamps:
 
 | Header (64 bytes) | Content | | TOC entry (32 bytes), then the path table | Content |
 |---|---|---|---|---|
@@ -577,36 +668,43 @@ little-endian, data from offset 64, zero padding, no timestamps:
 | 32 `u32 TocCRC32`, 36 `u32` 0 | CRC-32 of the TOC and path table | | 20 `u32 PathOffset`, 24 `u32 PathLength` | UTF-8 in the path table, no terminator |
 | 40 `u64 FileSize`, 48 `u8[12]` 0, 60 `u32 HeaderCRC32` | truncation check; CRC-32 of bytes 0–59 | | 28 `u32` | 0 |
 
-`Open` fails with `ParseError` on bad magic or CRCs, a size mismatch, unsorted or duplicate paths, invalid project
-paths, case collisions, and overlapping or out-of-range entries (checked arithmetic).
+`Open` fails with `ParseError` on bad magic or CRCs, a size mismatch, a `FormatVersion` of 0, nonzero reserved bytes
+(header bytes 36–39 and 48–59, entry bytes 28–31), unsorted or duplicate paths, invalid project paths, case collisions
+(of directories too), a file that is also another entry's directory, and overlapping, misaligned or out-of-range
+entries (checked arithmetic). It checks the version before the header CRC, so a newer layout reads as `VersionTooNew`.
+`VerifyAll` reads the header again; `Read` and `OpenStream` assert by address that an entry is the pak's own. Where the
+format leaves room (WP 2.4), `PakWriter` stores the paths contiguously in entry order and puts the TOC at the next
+16-byte boundary after the last entry's data (an empty pak is the header with its TOC at 64); the reader accepts any
+TOC offset at or after the last entry's end, checks only that each path lies inside the path table and lets zero-size
+entries share an offset, and `VerifyAll` checks that every gap, the one before the TOC included, is zero.
 
 ### 3.3 Directories, CSPRNG, libraries, processes
 
 | Declarations (abridged) | Contract |
 |---|---|
-| `Paths::GetExecutablePath()`, `GetExecutableDirectory()` → `Result<std::string>`; `ReadEnvironmentVariable(name)` → `std::optional<std::string>` (`Process.h`) | Absolute, symlinks resolved, never from the CWD (Assets §6.1); environment values are UTF-8 on every OS. Never named `GetEnvironmentVariable`: `<windows.h>` defines that name as a macro (A/W), which is active in every Windows Platform TU and in every RHI TU that includes `vulkan.h` (NVRHI's PUBLIC `VK_USE_PLATFORM_WIN32_KHR`), so the declaration would be renamed (Arch D62, lint L9) |
-| `WriteEnvironmentVariable(name, std::optional<std::string_view> value)` → `Result<void>`; `uint32_t GetCurrentProcessID()` (both `Process.h`) | Sets `name` (non-empty, without `=`; asserted) to `value` in this process's environment, or removes it for `nullopt`, so children started later inherit it; main thread, before other threads start (the environment is process-wide and unsynchronized). TestMain gives each doctest process its own `ONYX_SETTINGS_DIR`, `TestOutput/Settings/<pid>`, through it (Testing.md §2.3). Never named `SetEnvironmentVariable`, a Win32 A/W macro (Arch D62). The process ID fills `CoverageDump` and session-file `Pid` fields and per-process `TestOutput` names (`Settings/<pid>`, `TempDirectory`) |
-| `Paths::GetUserConfigDirectory(applicationName)`, `Paths::DisableUserConfig()`, `Paths::SettingsDirectoryVariable` (`"ONYX_SETTINGS_DIR"`) | `<base>/<applicationName>`, with `<base>` = `ONYX_SETTINGS_DIR` (absolute) if set, else the OS config directory (§6); `applicationName` is `Onyx` for the editor and tools and the sanitized game name for OnyxPlayer (Arch D38); not created. A relative `ONYX_SETTINGS_DIR` fails with `InvalidArgument` and a missing OS config directory with `NotFound`; after `DisableUserConfig` (headless modes, Arch §8.1) it returns `Unsupported` |
+| `Paths::GetExecutablePath()`, `GetExecutableDirectory()` → `Result<std::string>`; `ReadEnvironmentVariable(name)` → `std::optional<std::string>` (`Process.h`) | Absolute, symlinks resolved, never from the CWD (Assets §6.1); environment values are UTF-8 on every OS, and a name that cannot exist (empty, or holding `=` or U+0000) reads as `nullopt`. Never named `GetEnvironmentVariable`: `<windows.h>` defines that name as a macro (A/W), which is active in every Windows Platform TU and in every RHI TU that includes `vulkan.h` (NVRHI's PUBLIC `VK_USE_PLATFORM_WIN32_KHR`), so the declaration would be renamed (Arch D62, lint L9) |
+| `WriteEnvironmentVariable(name, std::optional<std::string_view> value)` → `Result<void>`; `uint32_t GetCurrentProcessID()` (both `Process.h`) | Sets `name` (non-empty, without `=` or U+0000; asserted) to `value` in this process's environment, or removes it for `nullopt`, so children started later inherit it; main thread, before other threads start (the environment is process-wide and unsynchronized). A value holding U+0000 (on Windows also a name or value that is not well-formed UTF-8) is `InvalidArgument`, and a change that the C library or the OS refuses is `IOError`; Windows writes `_wputenv_s` and then `SetEnvironmentVariableW`, so an empty value stays set for children. TestMain gives each doctest process its own `ONYX_SETTINGS_DIR`, `TestOutput/Settings/<pid>`, through it (Testing.md §2.3). Never named `SetEnvironmentVariable`, a Win32 A/W macro (Arch D62). The process ID fills `CoverageDump` and session-file `Pid` fields and per-process `TestOutput` names (`Settings/<pid>`, `TempDirectory`) |
+| `Paths::GetUserConfigDirectory(applicationName)`, `Paths::DisableUserConfig()`, `Paths::SettingsDirectoryVariable` (`"ONYX_SETTINGS_DIR"`) | `<base>/<applicationName>`, with `<base>` = `ONYX_SETTINGS_DIR` (absolute) if set, else the OS config directory (§6); `applicationName` is `Onyx` for the editor and tools and the sanitized game name for OnyxPlayer (Arch D38); not created. A relative `ONYX_SETTINGS_DIR` fails with `InvalidArgument`, an empty one too, so tests never fall back to the user's directory, and a missing OS config directory with `NotFound` (a relative `XDG_CONFIG_HOME` is ignored, as the XDG specification says, and a missing or relative `HOME` is `NotFound`); `applicationName` must be one valid path segment (asserted); after `DisableUserConfig` (headless modes, Arch §8.1) it returns `Unsupported` |
 | `SecureRandom::Fill(span)` → `Result<void>`, `SecureRandom::GenerateRandomState()` → `Result<RandomState>` | OS CSPRNG, thread-safe, never a PRNG fallback (a failure is `IOError`); states are redrawn if all zero |
-| `DynamicLibrary::Open(nameOrPath, LibrarySearch {ExactPath, System})`, `void* GetSymbol(name)`, destructor | `System` = System32 only on Windows (RHI §7); `GetSymbol` returns nullptr when absent, and callers cast the address to the symbol's type; the destructor unloads |
-| `bool IsProcessAlive(uint32_t pid)` (`Process.h`) | `kill(pid, 0)` (`EPERM` = alive); Windows `OpenProcess` + `STILL_ACTIVE`. Session-file liveness (Automation.md §10.3) |
-| `std::string GetMathLibraryVersion()` (`Process.h`) | The C math library the process runs on, the last part of a recorded hash's environment (Arch D94): Linux `glibc <gnu_get_libc_version()>` (a non-glibc libc reports its name and `unknown`), macOS `macOS <kern.osproductversion>` (libSystem ships with the OS), Windows `UCRT <Windows SDK version>` (with `/MT[d]`, Arch D20, the math functions come from the static UCRT, `libucrt.lib`, of the Windows SDK the build used, not from the compiler; CMake records the SDK version of the developer environment at configure time) |
-| `Console::DetachIfSoleOwner()`, `Console::AttachToParent()` (`Console.h`) | Windows: `FreeConsole` when the process is its console's only one (the GUI editor launched from Explorer, Auto §5). `AttachToParent` first checks stdin, stdout and stderr: a stream is absent when `GetStdHandle` returns null or `INVALID_HANDLE_VALUE` or `GetFileType` returns `FILE_TYPE_UNKNOWN`. Only if one is absent does it call `AttachConsole(ATTACH_PARENT_PROCESS)` and reopen exactly the absent streams on `CONIN$`/`CONOUT$`; a redirected handle (a pipe from the exporter's `--version --json` probe or `player.run`, a file) is never touched, so a `WIN32_EXECUTABLE` player prints `--version`, `--help` and usage to a parent console and still to pipes. No-ops elsewhere |
-| `Termination::Install(std::vector<std::string> filesToRemove, int exitCode)` → `Result<void>` (`Termination.h`) | SIGINT, SIGTERM and SIGHUP (POSIX) or console control events (Windows) remove the given files (async-signal-safe `unlink`, precomputed paths) and exit with `exitCode` at once; no other shutdown work (Claude Code escalates after 100 + 400 ms, Auto §2.2). The editor passes its session file. `IOError` when the handlers cannot be installed; a later call replaces the files and the code |
-| `ShowErrorDialog(std::string_view title, std::string_view message)` (`ErrorDialog.h`) | Modal native message box for startup failures before a device exists (Arch §15): `MessageBoxW` on Windows, `CFUserNotificationDisplayAlert` on macOS, nothing on Linux (stderr and the log carry it); main thread; returns when dismissed |
+| `DynamicLibrary::Open(nameOrPath, LibrarySearch {ExactPath, System})`, `void* GetSymbol(name)`, destructor | `System` = System32 only on Windows (RHI §7); `ExactPath` takes an absolute path and `System` a bare name (both asserted), and Windows loads an `ExactPath` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR \| LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` under `SetThreadErrorMode(SEM_FAILCRITICALERRORS)`; `GetSymbol` returns nullptr when absent, and callers cast the address to the symbol's type; the destructor unloads |
+| `bool IsProcessAlive(uint32_t pid)` (`Process.h`) | `kill(pid, 0)` (`EPERM` = alive; false for 0 and for pids above `INT_MAX`); Windows `OpenProcess` + `STILL_ACTIVE`, confirmed with a zero wait, and `ERROR_ACCESS_DENIED` counts as alive. Session-file liveness (Automation.md §10.3) |
+| `std::string GetMathLibraryVersion()` (`Process.h`) | The C math library the process runs on, the last part of a recorded hash's environment (Arch D94): Linux `glibc <gnu_get_libc_version()>` (Platform's Linux code needs glibc 2.34 and Arch §1's floor is 2.39, so no other libc applies), macOS `macOS <kern.osproductversion>` (libSystem ships with the OS; `macOS unknown` when the `sysctl` fails), Windows `UCRT <Windows SDK version>` (with `/MT[d]`, Arch D20, the math functions come from the static UCRT, `libucrt.lib`, of the Windows SDK the build used, not from the compiler: `Onyx/CMakeLists.txt` defines `OX_WINDOWS_SDK_VERSION` from the `UCRTVersion` that `vcvarsall.bat` sets, and configure fails outside a Visual Studio developer environment and, naming the value, when `UCRTVersion` is no version number such as `10.0.22621.0`) |
+| `Console::DetachIfSoleOwner()`, `Console::AttachToParent()` (`Console.h`) | Windows: `FreeConsole` when the process is its console's only one (the GUI editor launched from Explorer, Auto §5). `AttachToParent` first checks stdin, stdout and stderr: a stream is absent when `GetStdHandle` returns null or `INVALID_HANDLE_VALUE` or `GetFileType` returns `FILE_TYPE_UNKNOWN`. Only if one is absent does it call `AttachConsole(ATTACH_PARENT_PROCESS)` and reopen exactly the absent streams on `CONIN$`/`CONOUT$`; a redirected handle (a pipe from the exporter's `--version --json` probe or `player.run`, a file) is never touched, so a `WIN32_EXECUTABLE` player prints `--version`, `--help` and usage to a parent console and still to pipes. `ERROR_ACCESS_DENIED` from `AttachConsole` (a console exists already) still reopens the absent streams, and a reopen updates the C stream, its descriptor (0, 1 or 2) and the Win32 handle. No-ops elsewhere |
+| `Termination::Install(std::vector<std::string> filesToRemove, int exitCode)` → `Result<void>` (`Termination.h`) | SIGINT, SIGTERM and SIGHUP (POSIX) or console control events (Windows) remove the given files (async-signal-safe `unlink`, precomputed paths) and exit with `exitCode` at once; no other shutdown work (Claude Code escalates after 100 + 400 ms, Auto §2.2). The editor passes its session file. `IOError` when the handlers cannot be installed; a later call replaces the files and the code. POSIX takes over SIGINT, SIGTERM and SIGHUP also when one was inherited as ignored and keeps every installed state until exit; Windows also calls `SetConsoleCtrlHandler(nullptr, FALSE)`, since a process started with `CREATE_NEW_PROCESS_GROUP` ignores Ctrl+C until it says otherwise, and ends the process with `TerminateProcess`, so no DLL detach or CRT shutdown runs |
+| `ShowErrorDialog(std::string_view title, std::string_view message)` (`ErrorDialog.h`) | Modal native message box for startup failures before a device exists (Arch §15): `MessageBoxW` on Windows, `CFUserNotificationDisplayAlert` on macOS, nothing on Linux (stderr and the log carry it); main thread; returns when dismissed. Ill-formed UTF-8 shows a fixed notice on Windows and is decoded as Latin-1 on macOS |
 
 ```cpp
 // ProcessSpecification {Executable (absolute, no PATH search), Arguments (verbatim; CommandLineToArgvW quoting on
 // Windows), WorkingDirectory (absolute; empty runs the child in this process's working directory), Environment
-// ({Name, Value or unset} over the parent's), MaxOutputBytes (64 MiB per stream)}; ProcessExit {Kind (Exited, Signaled,
-// TimedOut, Killed), Code}. Only the 3 pipes are inherited.
+// ({Name, Value or unset} over the parent's), MaxOutputBytes (64 MiB per stream, of the output buffered and not yet
+// taken)}; ProcessExit {Kind (Exited, Signaled, TimedOut, Killed), Code}. Only the 3 pipes are inherited.
 class Process
 {
 public:
 	static Result<Scope<Process>> Start(const ProcessSpecification& specification); // IOError only if not created
-	~Process();                                               // Kills the tree if still running, then reaps it
+	~Process();                                               // Kills the tree unless the child is reaped; reaps
 	Result<void> WriteStdin(std::span<const std::byte> data); // Drains output while writing; also CloseStdin()
-	bool Pump(uint32_t timeoutMs);                            // Moves output into buffers; true once exited
+	bool Pump(uint32_t timeoutMs);                            // Moves output; true once exited, pipes ended, reaped
 	std::optional<std::string> TakeStdoutLine();              // NDJSON clients; also TakeStdout, TakeStderr, Kill
 	std::optional<ProcessExit> GetExit() const;               // A child's exit code is data, never an Error
 	uint32_t GetPid() const;                                  // The child's process ID
@@ -615,6 +713,28 @@ public:
 // ProcessResult {Exit, Stdout, Stderr, OutputTruncated}; timeoutMs 0 = none
 Result<ProcessResult> RunProcess(const ProcessSpecification& specification, uint32_t timeoutMs);
 ```
+
+**Processes** (WP 2.4). `Pump` learns of the child's exit as soon as it sees it (`waitid` with `WNOWAIT` on POSIX, so
+the unreaped child keeps its pid and process group reserved; the process handle on Windows) and reaps the child only
+once both pipes have ended; `GetExit` has the exit only from then on, as `Pump`'s true does, so a caller that waits for
+the exit loses no output that a descendant still writes. Windows reaps nothing: there the child counts as reaped once
+its exit has been seen and both pipes have closed, which `Pump`, or a `WriteStdin` that sees the end, observes. `Kill`
+and the destructor act until the child is reaped: `Kill` sends `SIGKILL` to the group and to the child
+(`TerminateJobObject` with exit code 1 on Windows) also after the child's own exit, so descendants that hold the pipes
+end too, and the next `Pump` reads and closes a killed child's pipes and reaps it; an exit that an earlier `Pump` or
+`WriteStdin` had seen keeps its kind, and one seen after `Kill` is `Killed`. Once the child is reaped, `Kill` and the
+POSIX destructor signal nothing, since its pid and group ID may belong to other processes, so a descendant that stayed
+in the group without holding the pipes outlives the `Process`, while the Windows destructor still ends what is left of
+the tree by closing the job (`KI-2.4-2`). `Killed` and `TimedOut` report code 0. `Start` restores the default action of
+an inherited ignored `SIGCHLD` (or clears `SA_NOCLDWAIT`), process-wide, keeping an installed handler, so children wait
+to be reaped and `Pump` never loses an exit; a NUL byte in a specification is `IOError`, and an absolute
+`WorkingDirectory` and valid environment names are asserted. POSIX children start with every signal at its default
+action and an empty signal mask, the pipe ends moved to descriptors 3 and above and every other descriptor closed
+(`posix_spawn_file_actions_addclosefrom_np` on Linux, `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS); writes to a pipe whose
+reader has gone avoid `SIGPIPE` (Linux blocks and consumes it, macOS sets `F_SETNOSIGPIPE`). Windows children start
+suspended until they are in the job, with `CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW` only when this process has no
+console, an environment block sorted by name without case and uniquely named overlapped pipes. On POSIX a descendant
+that leaves the child's process group outlives `Kill` and the destructor (`KI-2.4-2`).
 
 ### 3.4 Window, input, key codes (RHI §6, Auto §4.1, Arch §5)
 
@@ -709,9 +829,12 @@ enum class MouseButton : uint8_t { Left = 0, Right, Middle, Button3, Button4, Bu
 2. `WriteJSON(ParseJSON(WriteJSON(x)))` = `WriteJSON(x)`; float32 fields round-trip bit-exactly (`-0` becomes `+0`); for
    every reflected type, fields = aggregate members, `ToJSON(x)` passes `ValidateJSON` and `FromJSON(ToJSON(x))` = `x`.
 3. `Random` and `UUIDGenerator` depend only on their state (`UUIDGenerator` never yields 0 or < `0x10000`); Core reads a
-   clock only for log timestamps and the profiler, which never feed simulation or `StateHash` (Arch §14).
-4. Project data reaches the disk only through validated paths; no reader leaves a mount through a symlink; atomic
-   writes expose old or new bytes, never a mix; mounts of one tree read identically; paks depend only on their input.
+   clock only for log timestamps and the profiler, and Platform the wall clock only for the directory mounts' listing
+   cache (§3.2), which decides reuse, never a result; none of them feeds simulation or `StateHash` (Arch §14).
+4. Project data reaches the disk only through validated paths; no reader leaves a mount through a symlink of the
+   project (a directory that another process swaps for a link during a lookup, or during a Windows recursive listing
+   that has entered it, is followed, `KI-2.4-6`); atomic writes expose old or new bytes, never a mix, and a reader of
+   the old file keeps reading it (decision H-a); mounts of one tree read identically; paks depend only on their input.
 5. `LogRing` sequence numbers are gap-free and resuming with `NextCursor` never repeats or silently skips an entry;
    `InputState` edges last exactly one frame, and an injected event changes state exactly when `ApplyInjected` runs.
 
@@ -736,13 +859,15 @@ when `glfwGetPlatform()` is Wayland. A failed `glfwInit` makes `Window::Create` 
 
 | Topic | Linux | Windows | macOS |
 |---|---|---|---|
-| UTF-8 paths | Bytes as-is | UTF-16 via `std::u8string`; absolute paths are converted to the `\\?\` extended-length form (UNC: `\\?\UNC\`) before every Win32 and `std::filesystem` call, which lifts `MAX_PATH` without the machine-wide `LongPathsEnabled` value (the `longPathAware` manifest alone needs it, and it is 0 by default) | Bytes as-is; APFS is normalization-insensitive |
-| Executable path | `readlink("/proc/self/exe")` | `GetModuleFileNameW`, growing buffer | `_NSGetExecutablePath` + `realpath` |
-| User config (`<base>/<application>`, D38) | `$XDG_CONFIG_HOME`, else `$HOME/.config` | `SHGetKnownFolderPath(FOLDERID_RoamingAppData)` | `$HOME/Library/Application Support` |
+| UTF-8 paths | Bytes as-is | UTF-16 through one helper (`Windows/UTF16.h`); a drive or UNC path is normalized as text (`Internal/ExtendedLengthPath.cpp`, unit-tested on Linux) and given the `\\?\` extended-length prefix (UNC: `\\?\UNC\`) before every Win32 call, which lifts `MAX_PATH` without the machine-wide `LongPathsEnabled` value (the `longPathAware` manifest alone needs it, and it is 0 by default); `GetFullPathNameW`, whose input is limited to `MAX_PATH` by default, resolves only rootless paths (`x`, `\x`, `C:x`), and a trailing `.` or space of a segment stays, where Win32 would drop it | Bytes as-is; APFS is normalization-insensitive |
+| Executable path | `readlink("/proc/self/exe")` | `GetModuleFileNameW`, growing buffer, then `GetFinalPathNameByHandleW` (that path itself when the file system cannot resolve it) | `_NSGetExecutablePath` + `realpath` |
+| User config (`<base>/<application>`, D38) | `$XDG_CONFIG_HOME`, else `$HOME/.config` | `SHGetKnownFolderPath(FOLDERID_RoamingAppData)` (`shell32`, `ole32` and `uuid` linked through `#pragma comment(lib)`) | `$HOME/Library/Application Support` |
 | Executables | Mode 0755 through `FilePermissions::Executable` | Every Onyx executable embeds `cmake/Windows/Onyx.manifest` (UTF-8 code page, `longPathAware`); paths beyond `MAX_PATH` work through the `\\?\` form above on every machine | — |
-| CSPRNG | `getrandom`, looping on `EINTR` and short reads | `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)` | `arc4random_buf` |
+| CSPRNG | `getrandom`, looping on `EINTR` and short reads | `BCryptGenRandom(BCRYPT_USE_SYSTEM_PREFERRED_RNG)` (`bcrypt` linked through `#pragma comment(lib)`) | `arc4random_buf` |
 | Libraries | `dlopen(RTLD_NOW \| RTLD_LOCAL)` | `LoadLibraryExW`; `System` = `LOAD_LIBRARY_SEARCH_SYSTEM32` | `dlopen` (bundled MoltenVK path, Arch §0) |
-| Processes | `posix_spawn`, `O_CLOEXEC` pipes, `poll`, own process group, `SIGKILL` to the group | `CreateProcessW` + `STARTUPINFOEX` handle list, overlapped named pipes, Job object `KILL_ON_JOB_CLOSE`; NTSTATUS ≥ `0xC0000000` → `Signaled` | As Linux |
+| Files | `open`, `openat`, `fstatat`, `unlinkat`, `renameat2(RENAME_NOREPLACE)` for a directory move; modes less the umask; `O_NONBLOCK` refuses FIFOs and devices without waiting; a recursive listing opens each subdirectory with `openat` relative to its open parent | Readers share reading, writing and deletion, temporary files reading only; a file replaces another by handle with POSIX semantics (`FileRenameInfoEx`, §3.1, decision H-a); `OwnerOnly` sets the protected DACL `D:P(A;;FA;;;OW)` (one OWNER RIGHTS full-access entry); `FILE_ATTRIBUTE_READONLY` is cleared before a removal; a directory moves only to an absent target, and `Move` refuses a directory at the target before any retry; a recursive listing opens each subdirectory by its path, since Win32 opens nothing relative to a handle (`KI-2.4-6`); reparse points that are no name surrogates (deduplicated or cloud files) count as files or directories | As Linux; `renamex_np(RENAME_EXCL)` for a directory move |
+| Log file (`OpenFileForAppend`) | `open(O_WRONLY \| O_CREAT \| O_APPEND \| O_CLOEXEC, 0644)` under `fdopen` | `CreateFileW(FILE_APPEND_DATA)`, shared for reading, writing and deletion and not inheritable, under `_open_osfhandle` and `_fdopen` | As Linux |
+| Processes | `posix_spawn`, `O_CLOEXEC` pipes, `poll`, own process group, `SIGKILL` to the group; `waitid(WNOWAIT)` sees the exit, `waitpid` reaps once the pipes have ended | `CreateProcessW` + `STARTUPINFOEX` handle list, overlapped named pipes, Job object `KILL_ON_JOB_CLOSE`; NTSTATUS ≥ `0xC0000000` → `Signaled`; `CREATE_SUSPENDED` until the child is in the job; the executable and the working directory reach `CreateProcessW` in plain form, so `MAX_PATH` applies to those two paths | As Linux |
 | Debugger hooks | `TracerPid` in `/proc/self/status`; `raise(SIGTRAP)` | `IsDebuggerPresent`; `__debugbreak` | `sysctl` `P_TRACED`; `__builtin_debugtrap` |
 | Window | X11 whenever `DISPLAY` is set; Wayland (when built, `OX_GLFW_WAYLAND`) only without it (Arch D80); `Window.cpp` includes `vulkan.h` (types only) before `glfw3.h` (Dependencies §5) | Per-monitor DPI v2 set by GLFW | `GLFW_COCOA_CHDIR_RESOURCES` off; Retina framebuffer 2× |
 
@@ -759,8 +884,13 @@ when `glfwGetPlatform()` is Wayland. A failed `glfwInit` makes `Window::Create` 
 | Risk | Mitigation and resolution |
 |---|---|
 | The aggregate member probe on MSVC 19.38 and Apple Clang 16 | Fails at compile time, never silently; the `windows-min` CI job builds the completeness test with MSVC 19.38 and the `macos` job with Xcode 16.0's Apple Clang 16 (the macOS floor, U7, Arch D104), both from the Phase 2 gate, when WP 2.2's `unit` tests join (Arch D108); a failure is fixed at that gate or recorded in a `KI-2-<n>` file that the user accepts as `NotVerified` |
-| Windows paths (overlapped pipes, `MoveFileExW` retries, DACL, long paths), macOS hooks and other CRTs' `strtod` are untestable here | The same `unit` tests, `JSONWriter: 100,000 random float32 values round-trip exactly` included, run in the `windows`, `windows-min` and `macos` CI jobs from the Phase 2 gate (Arch D108); the exhaustive sweep (label `fuzz`) runs on Linux only; a failure is fixed at its gate or recorded in a `KI-2-<n>` file that the user accepts as `NotVerified`; review checklist (Arch §17.3) |
-| Folding misses non-ASCII letters beyond Latin-1, Greek and Cyrillic, and Unicode normalization | Known-issue file `KI-2.4-1` (Arch D67); extend only with a tested table |
+| Windows paths (overlapped pipes, the POSIX-semantics renames, their `MoveFileExW` fallback and their retries, DACL, long paths), macOS hooks and other CRTs' `strtod` are untestable here | The same `unit` tests, `JSONWriter: 100,000 random float32 values round-trip exactly` included, run in the `windows`, `windows-min` and `macos` CI jobs from the Phase 2 gate (Arch D108); the exhaustive sweep (label `fuzz`) runs on Linux only; a failure is fixed at its gate or recorded in a `KI-2-<n>` file that the user accepts as `NotVerified`; review checklist (Arch §17.3) |
+| Folding misses non-ASCII letters beyond Latin-1, Greek and Cyrillic, and Unicode normalization | Known-issue file `KI-2.4-1` (Arch D67); extend only with a tested table. Directories that differ only in case collide since WP 2.4 (decision H-b), which closed `KI-2.4-5` |
+| The Windows and macOS Platform code and test branches have never been compiled before the Phase 2 gate push (MSVC 19.38, Apple Clang 16), nor the runner assumptions tried (a console shared with children, the symbolic-link privilege, no just-in-time debugger) | `KI-2.4-3`: the `windows`, `windows-min` and `macos` jobs build them and run `unit` at the Phase 2 gate push; each failure is fixed there by an orchestrator amendment or recorded in a `KI-2-<n>` file that the user accepts. `OX_WINDOWS_SDK_VERSION`, without which `ProcessWindows.cpp` stops with an `#error`, comes from orchestrator amendment `2.amend-3` |
+| On POSIX, `Kill` and the destructor end a child's descendants only in its process group and only until `Pump` has reaped the child, so a descendant that left the group, or that stayed in it without holding the pipes, outlives the `Process` | `KI-2.4-2`: no fix in Phase 2; WP 4.1 (`ProcessRunner`) and the WP that implements `player.run` revisit it, for example with `PR_SET_PDEATHSIG` |
+| On a Windows volume without POSIX rename semantics (FAT32), a replace fails while a reader holds the target open | `KI-2.4-4`: no fix planned, projects belong on NTFS, which replaces at once (decision H-a); the Windows CI jobs verify the NTFS path |
+| On Windows, `RemoveAll` of a directory fails while a reader holds a file below it, which the legacy delete (`FileDispositionInfo`) leaves pending | `KI-2.4-7`: an orchestrator decision before the first WP that removes trees whose files a reader may hold (accept it, or delete by handle with `FILE_DISPOSITION_FLAG_POSIX_SEMANTICS` as H-a renames) |
+| A directory that another process swaps for a link is followed by a directory mount between a lookup and the open, and on Windows by a recursive listing that has entered it | `KI-2.4-6`: no fix in Phase 2; a WP that must hold against concurrent processes walks the mount through directory descriptors, as `RemoveTree` and the POSIX listings do, and opens each Windows directory relative to its parent's handle (`NtCreateFile` with a `RootDirectory`) or checks its file ID against the parent's listing |
 | Wayland reports content scale 1 and framebuffer scale 2 (RHI §6) | `Window` exposes both; the editor scales its UI by their product (Phase 11) |
 
 ## 9. Tests
@@ -769,19 +899,23 @@ Files mirror sources (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Modul
 without `*`, `?` or `;`, Testing.md §2.4, Arch §16.1); fixtures in `Tests/Data/{Core,Platform}/`; helper children run
 `OnyxUnitTests --onyx-helper <Name>` (`Exit`, `Echo`, `Spam`, `Sleep`, `Env`, `Crash`, `AtomicWrite`, `Signal`,
 `FailCoreAssertion`: `OX_TEST_HELPER` registers each under its C++ identifier, PascalCase by the naming lint, and
-`TestMain`, which WP 2.0 ships with the throwing assert handler, dispatches it; Testing.md §3). Label `unit` unless
-noted.
+`TestMain`, which WP 2.0 ships with the throwing assert handler, dispatches it; Testing.md §3; WP 2.4 adds
+`PrintProcessID`, `PrintWorkingDirectory`, `PrintExecutablePath`, `CheckInheritance`, `SleepThenPrint`,
+`StartGrandchild`, `StartGrandchildAndExit`, `StartLateWriterAndExit`, `RunWithIgnoredChildSignal`, `Trap`,
+`ReportDebugger`, `ErrorDialog` and `ConsoleStreams`). `Crash` calls `abort()` on POSIX, whose `SIGABRT` ASan and TSan
+leave alone, and raises `EXCEPTION_ACCESS_VIOLATION` on Windows. Label `unit` unless noted; a case that names an OS runs
+on that OS only.
 
 | WP | Cases |
 |---|---|
 | 2.2 Base types | `Assert: a failed OX_CORE_ASSERT throws AssertionFailure under the test hook`; `Assert: OX_CORE_ASSERT compiles inside a constexpr function`; `Assert: OX_CORE_VERIFY evaluates its condition once`; `Result: accessors assert the wrong state`; `KeyCodes: every name is unique and round-trips`; `RenderTypes: enumerator names equal the JSON names`; `ColorSpace: the EOTF and OETF match double-precision references within 1 ulp`; `CoverageDump: canonical round trip, Asserted included`; `Result: OX_TRY returns the first error`; `ErrorCode: names and wire codes match Arch §12.2`; `EventDispatcher: the matching handler runs and sets Handled`; `Profiler: nested scopes form a tree, siblings aggregate, 300 frames kept`; `Buffer: a moved-from buffer is empty`; `Image: EncodePNG decodes to identical pixels and is byte-stable`; `DebugDrawList: duration 0 lives one Advance, while overflow and NaN are dropped and counted` |
 | 2.2 Log | `LogRing: NextCursor resumes without duplicates or gaps`; `LogRing: Dropped counts the 50 entries evicted after cursor 1 when 10,050 are logged`; `LogRing: MinLevel filters while NextCursor passes filtered entries`; `LogRing: a cursor beyond the head is clamped`; `Log: WriteWithContext fills Context`; `Log: 8 threads × 10,000 messages give gap-free Seq`; `LogRateLimiter: 1,000 identical errors log once plus one summary` (`Log: SetFile appends and reopens` needs 2.4's append-file hook and lives in 2.4's tests, below) |
 | 2.2 UUID, hash, random | `UUID: ToString and Parse round-trip, while uppercase, 15 digits and all zeros are rejected`; `UUIDGenerator: same state same sequence, never below 0x10000`; `FNV1a64: "", "a", "foobar" give cbf29ce484222325, af63dc4c8601ec8c, 85944171f73967e8`; `CRC32: "123456789" gives cbf43926 for every split`; `SHA256: NIST vectors` ("", "abc", the 448-bit message, 1,000,000 × "a"; every split point); `Random: state {1,2,3,4} yields 11520, 0, 1509978240, 1215971899390074240`; `Random: SetState resumes the sequence`; `Random: Integer over 6 buckets passes chi-square at 1,000,000 draws`; `LuaMathRandom: argument forms, empty interval, pre-check draw` |
-| 2.2 JSON | `MigrateDocument: the MigrationTest V0 → V1 → V2 fixtures migrate, a missing Type is ParseError and a newer version is VersionTooNew` (`Tests/Data/Migrations/MigrationTest/V<N>.json`, test-only type, PascalCase per F6); `JSONWriter: writes 0.1f as 0.1` (every §2.5 example); `JSONWriter: 100,000 random float32 values round-trip exactly` (seed 1234, finite bit patterns incl. subnormals); `JSONWriter: Canonical.json and its compact form match byte for byte`; `JSONWriter: NaN, Inf and invalid UTF-8 fail with pointers`; `Sweep: every finite float32 round-trips` (the sweep, a helper test registered by `ox_add_helper_test`, Testing.md §2.2; opt-in label `fuzz`, release gate); `ParseJSON: depth 64 parses, 65 fails with line, column and pointer`; `ParseJSON: a duplicate key fails with its pointer`; `ParseJSON: the size limit fails before parsing`; `ParseJSON: syntax errors report line and column`; `JSONObjectReader: an unknown key fails with pointer and suggestion` |
+| 2.2 JSON | `MigrateDocument: the MigrationTest V0 → V1 → V2 fixtures migrate, a missing Type is ParseError and a newer version is VersionTooNew` (`Tests/Data/Migrations/MigrationTest/V<N>.json`, test-only type, PascalCase per F6); `JSONWriter: writes 0.1f as 0.1` (every §2.5 example); `JSONWriter: 100,000 random float32 values round-trip exactly` (seed 1234, finite bit patterns incl. subnormals); `JSONWriter: Canonical.json and its compact form match byte for byte`; `JSONWriter: a rewrite keeps the text of every number` (§4 invariant 2 without exception, decision F-b); `JSONWriter: NaN, Inf and invalid UTF-8 fail with pointers`; `Sweep: every finite float32 round-trips` (the sweep, a helper test registered by `ox_add_helper_test`, Testing.md §2.2; opt-in label `fuzz`, release gate); `ParseJSON: depth 64 parses, 65 fails with line, column and pointer`; `ParseJSON: a duplicate key fails with its pointer`; `ParseJSON: the size limit fails before parsing`; `ParseJSON: syntax errors report line and column`; `JSONObjectReader: an unknown key fails with pointer and suggestion` |
 | 2.2 Reflection | `Reflection: {"Postion": …} fails with pointer /Postion and suggests Translation through the synonym Position`; `Reflection: a synonym suggests its field and is never accepted`; `Reflection: AssetHandle members are AssetRef and UUID members EntityRef`; `Reflection: optional fields read null and absent as nullopt`; `Reflection: Length counts code points, while MinimumExclusive, Count and Unique fail with pointers`; `Reflection: a Constraint names its fields`; `Reflection: every test type is complete`; `Reflection: missing keys keep defaults, while type, range, enum and Required errors carry pointers`; `Reflection: colors accept arrays and #RRGGBB[AA]`; `Reflection: GenerateJSONSchema equals the fixtures in Tests/Data/Core/Schemas`; `Reflection: ToJSON output passes ValidateJSON`; `Reflection: name rules assert`; `Reflection: a mis-cased acronym from Acronyms.json (UuidSeed, GpuError) asserts and the listed casing passes` |
-| 2.4 Files | `FileSystem: ValidateProjectPath accepts and rejects the §3.1 cases with their codes`; `FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and Château vs CHÂTEAU`; `FileSystem: an interrupted atomic write leaves the old file intact` (child `_Exit` at each step; an in-process failure also removes the temp file); `FileSystem: listings are sorted and symlinks never followed`; `FileSystem: non-ASCII paths round-trip`; `FileSystem: OwnerOnly creates mode 0600` |
-| 2.4 VFS, pak | `PakWriter: two writes of the same input are byte-identical` (`Tests/Unit/Tools/Pak/`); `PakFile: bad magic, header CRC, TOC CRC, entry CRC, truncation and overlaps each fail`; `VirtualFileSystem: directory, pak and memory mounts of Tests/Data/Platform/VFSTree give identical Exists, ReadFile, List and errors`; `VirtualFileSystem: lookups are exact-case`; `VirtualFileSystem: 4 threads read concurrently` |
-| 2.4 OS services | `Process: ReadEnvironmentVariable returns UTF-8 values and nullopt for an unset name` (helper child `Env`); `Console: AttachToParent reopens only absent streams and leaves a redirected stdout writing to its pipe` (Windows CI; elsewhere it is a no-op test); `FileSystem: a 300-character absolute path is created, read, moved and removed` (Windows CI proves the `\\?\` form without `LongPathsEnabled`); `Log: SetFile appends and reopens` (UTF-8 through the platform hook; here because 2.4 merges after 2.2, Roadmap Phase 2); `Log: SetFile renames a log file of 16 MiB or more to .old` (a 16 MiB file and one byte less, an older `.old` replaced); `Process: IsProcessAlive is true for a child until it is reaped`; `Termination: SIGTERM removes the listed file and exits with the given code` (helper child; Windows: console control event); `FileSystem: Executable creates mode 0755`; `Process: exit codes 0, 1, 2, 3, 4 and 77 are reported`; `Process: a crashing child is Signaled`; `Process: a timeout kills the child`; `Process: 16 MiB on stdout and stderr do not deadlock`; `Process: environment changes reach the child`; `Process: only the three pipes are inherited`; `SecureRandom: two 1 MiB draws differ and are not all zero`; `Paths: the executable path is absolute and exists`; `Process: GetMathLibraryVersion names glibc and its version on Linux`; `Paths: ONYX_SETTINGS_DIR wins, and disabled user config is Unsupported`; `DynamicLibrary: a missing library fails with the OS message`; `AssertHandler: the default handler logs the failure at Critical and aborts` (helper child `FailCoreAssertion`, which keeps Core's default handler; 2.2 writes it with `OX_TEST_PENDING("2.4")`, and `T/Unit/Core/AssertHandlerTests.cpp` transfers to 2.4, Roadmap Phase 2) |
+| 2.4 Files | `FileSystem: ValidateProjectPath accepts and rejects the §3.1 cases with their codes`; `FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and Château vs CHÂTEAU`; `FileSystem: an interrupted atomic write leaves the old file intact` (child `_Exit` at each step; an in-process failure also removes the temp file); `FileSystem: listings are sorted and symlinks never followed`; `FileSystem: non-ASCII paths round-trip`; `FileSystem: OwnerOnly creates mode 0600`; beyond the design (WP 2.4): `FileSystem: ProjectPathSet reports directories that differ only in case, nested ones included` (decision H-b: file-versus-file, directory, nested-directory and file-versus-directory collisions, while identical spellings pass); `FileSystem: an atomic write replaces a file that a reader holds open` (decision H-a: the reader keeps the old bytes and a new open reads the new ones; it proves H-a in the Windows CI jobs); `FileSystem: a trailing '/' after a link names the link, which RemoveAll removes without its target`; `FileSystem: a path that ends in '.' or '..' is refused, so no link before it is followed` (every call that changes the tree gets only paths inside the case's `TempDirectory`); `FileSystem: RemoveAll never follows a directory swapped for a link during the removal`; `FileSystem: a recursive listing never follows a directory swapped for a link during the listing` (Linux and macOS; on Windows `KI-2.4-6`; both through `NativeFileSystem::SetTreeWalkHook`); `FileSystem: a file that another handle holds is replaced, moved and removed`; `FileSystem: the path helpers split and join '/' paths`; `FileSystem: ReadFile and File::ReadAt read whole files, ranges and the size limit`; `FileSystem: CreateDirectories, Remove, RemoveAll, Move and Copy report their errors`; `FileSystem: MakeAbsolute normalizes paths against the working directory`; `ExtendedLengthPath: drive and share paths gain the extended-length prefix, normalized, and lose it` (the Windows text rules, run on Linux) |
+| 2.4 VFS, pak | `PakWriter: two writes of the same input are byte-identical` (`Tests/Unit/Tools/Pak/`); `PakFile: bad magic, header CRC, TOC CRC, entry CRC, truncation and overlaps each fail`; `VirtualFileSystem: directory, pak and memory mounts of Tests/Data/Platform/VFSTree give identical Exists, ReadFile, List and errors`; `VirtualFileSystem: lookups are exact-case`; `VirtualFileSystem: 4 threads read concurrently`; beyond the design (WP 2.4): `PakWriter: the bytes follow format v1 exactly`; `PakWriter: a writer without files writes a valid empty pak`; `PakWriter: AddFile refuses invalid paths, duplicates, case collisions and files that are also directories`; `PakFile: misaligned, out-of-range, unsorted, duplicate, invalid and colliding entries fail`; `PakFile: a newer format version is VersionTooNew, while version 0 is corrupt`; `PakFile: a written pak finds and reads every entry, also as a stream`; `PakFile: VerifyAll finds a nonzero padding byte that reads leave alone`; `PakFile: a missing pak is NotFound`; `VirtualFileSystem: a mounted root is Conflict, while Unmount frees it`; `VirtualFileSystem: a root of more than one segment and a relative directory assert`; `VirtualFileSystem: MountMemory refuses invalid paths, case collisions and files that are also directories`; `VirtualFileSystem: MountPak mounts the entries below a prefix`; `VirtualFileSystem: GetModificationTime reads directory mounts, while pak and memory mounts are Unsupported`; `VirtualFileSystem: a directory mount sees files added, removed and renamed after a lookup`; `VirtualFileSystem: a directory mount reuses a listing only while the directory's settled modification time is unchanged` (it sets the directory's time an hour away, so it reads no clock); `VirtualFileSystem: a directory mount refuses symbolic links`; `VirtualFileSystem: a directory mount refuses a file replaced by a link after its lookup` |
+| 2.4 OS services | `Process: ReadEnvironmentVariable returns UTF-8 values and nullopt for an unset name` (helper child `Env`); `Console: AttachToParent reopens only absent streams and leaves a redirected stdout writing to its pipe` (Windows CI; elsewhere it is a no-op test); `FileSystem: a 300-character absolute path is created, read, moved and removed` (Windows CI proves the `\\?\` form without `LongPathsEnabled`); `Log: SetFile appends and reopens` (UTF-8 through the platform hook; here because 2.4 merges after 2.2, Roadmap Phase 2); `Log: SetFile renames a log file of 16 MiB or more to .old` (a 16 MiB file and one byte less, an older `.old` replaced); `Process: IsProcessAlive is true for a child until it is reaped`; `Termination: SIGTERM removes the listed file and exits with the given code` (helper child; Windows: console control event); `FileSystem: Executable creates mode 0755`; `Process: exit codes 0, 1, 2, 3, 4 and 77 are reported`; `Process: a crashing child is Signaled`; `Process: a timeout kills the child`; `Process: 16 MiB on stdout and stderr do not deadlock`; `Process: environment changes reach the child`; `Process: only the three pipes are inherited`; `SecureRandom: two 1 MiB draws differ and are not all zero`; `Paths: the executable path is absolute and exists`; `Process: GetMathLibraryVersion names glibc and its version on Linux` (Linux); `Paths: ONYX_SETTINGS_DIR wins, and disabled user config is Unsupported`; `DynamicLibrary: a missing library fails with the OS message`; `AssertHandler: the default handler logs the failure at Critical and aborts` (helper child `FailCoreAssertion`, which keeps Core's default handler; 2.2 writes it with `OX_TEST_PENDING("2.4")`, and `T/Unit/Core/AssertHandlerTests.cpp` transfers to 2.4, Roadmap Phase 2); per OS (WP 2.4): `Process: GetMathLibraryVersion names macOS and its version on macOS`, `Process: GetMathLibraryVersion names the UCRT and the Windows SDK version on Windows`, `ErrorDialog: ShowErrorDialog returns at once without output on Linux`, and on Linux and macOS `PlatformHooks: BreakIntoDebugger without a debugger ends the process with SIGTRAP` and `Termination: SIGINT and SIGHUP end the process as SIGTERM does`; beyond the design (WP 2.4): `Process: a timeout kills descendants that hold the pipes after the child has exited`; `Process: Kill after the child's own exit ends descendants that hold the pipes`; `Process: GetExit stays empty until Pump has reaped the child, so no late output is lost`; `Process: an inherited SIGCHLD of SIG_IGN does not lose the child's exit`; `Process: Kill ends the child with its descendants and reports Killed`; `Process: the destructor kills a running child and reaps it`; `Process: MaxOutputBytes discards the rest of each stream and reports the truncation`; `Process: WriteStdin reaches the child while TakeStdoutLine splits its output into lines`; `Process: WriteEnvironmentVariable sets, replaces, empties and removes a variable`; `Process: GetPid is the child's GetCurrentProcessID`; `Process: a working directory is used, and an empty one keeps this process's`; `Process: a missing executable fails to start with IOError naming it`; `SecureRandom: GenerateRandomState draws a state that is not all zero`; `Termination: a later Install replaces the files and the code`; `DynamicLibrary: a system library resolves an exported function, and nullptr stands for an absent one`; `DynamicLibrary: a relative path for ExactPath and a path for System are asserted`; `PlatformHooks: OpenFileForAppend creates parent directories and appends bytes unchanged`; `PlatformHooks: OpenFileForAppend opens the file close-on-exec`; `PlatformHooks: OpenFileForAppend rolls a file over at rolloverBytes or more, and never with 0`; `PlatformHooks: OpenFileForAppend fails with IOError naming a directory at the path`; `PlatformHooks: IsDebuggerAttached is false in a process that no debugger traces`; `Log: SetFile keeps the previous file when another cannot be opened` |
 | 5.1 Input | `InputState: ApplyInjected Press then Release gives one Pressed and one Released edge`; `InputEvent: forbidden value combinations (HoldFrames 3 on Press, Move with a null Position, Key Left on Mouse) fail with pointers`; `InputEvent: every valid event round-trips through the canonical writer and the strict reader` (all fields written, defaults included); `InputState: press and release in one frame give both edges`; `InputState: OS and injected levels combine, and focus loss releases OS keys`; `InputState: SetViewport maps framebuffer positions to logical pixels (pixel ratio 2, letterbox offset), and delta and scroll reset at EndFrame`; `KeyCodes: every enumerator maps to a unique GLFW key` (Tap semantics and frame scheduling are Runtime's `InputPlayback` tests, Runtime.md §15) |
 | 5.1 Window (`unit`, GLFW Null, no Vulkan) | `Window: the Null platform reports window size, framebuffer size, content scale and pixel ratio`; `Window: a resize on Null emits WindowResize and FramebufferResize`; `Window: Auto selects X11 when DISPLAY is set, also with XDG_SESSION_TYPE=wayland and WAYLAND_DISPLAY set` (platform resolution as a pure function of the environment); `Window: ONYX_WINDOW_PLATFORM=Null selects GLFW Null and an unknown value fails naming the accepted ones`; `Window: GLFW_FEATURE_UNAVAILABLE and GLFW_FEATURE_UNIMPLEMENTED log one warning per message and no error, while other GLFW errors log errors`; the RHI's surface and 150-frame swapchain tests with two live resizes run on this `Window` in WP 5.2, which merges after 5.1 (Phase 5 acceptance) |
 

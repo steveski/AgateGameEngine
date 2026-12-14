@@ -8,6 +8,22 @@ ox_add_library(Onyx STATIC
 	PRECOMPILED_HEADER)
 ox_add_build_info(Onyx)
 
+# GetMathLibraryVersion on Windows (Design/Core.md §3.3, Arch D94): with /MT[d] (Arch D20) the math functions come from
+# the static UCRT of the Windows SDK that the developer environment selected; vcvarsall sets UCRTVersion to its version
+# ("10.0.22621.0"), which configure records here.
+if(WIN32)
+	if("$ENV{UCRTVersion}" STREQUAL "")
+		message(FATAL_ERROR "Configure Onyx from a Visual Studio developer environment (vcvarsall.bat), which sets "
+			"UCRTVersion: GetMathLibraryVersion reports the UCRT of that Windows SDK (Design/Core.md §3.3, Arch D94).")
+	elseif(NOT "$ENV{UCRTVersion}" MATCHES "^[0-9]+(\\.[0-9]+)+$")
+		# The value becomes a C++ string literal below, where a quote or a trailing backslash would break the build
+		message(FATAL_ERROR "UCRTVersion \"$ENV{UCRTVersion}\" is no Windows SDK version such as 10.0.22621.0: "
+			"configure Onyx from a Visual Studio developer environment (vcvarsall.bat), which sets it (Design/Core.md "
+			"§3.3, Arch D94).")
+	endif()
+	target_compile_definitions(Onyx PRIVATE "OX_WINDOWS_SDK_VERSION=\"$ENV{UCRTVersion}\"")
+endif()
+
 # Every translation unit that includes the Vulkan headers agrees on the dispatcher; inert elsewhere (Arch §3.2).
 target_compile_definitions(Onyx PRIVATE VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VK_NO_PROTOTYPES)
 
@@ -32,3 +48,9 @@ target_link_libraries(Onyx
 		OnyxSol2
 		OnyxMiniaudio
 		OnyxStbRuntime)
+
+# Platform's native error dialog on macOS (MacOS/ErrorDialogMacOS.cpp, Design/Core.md §3.3) calls CoreFoundation, which
+# would otherwise reach the link only through the static glfw target's PRIVATE edge (Vendor/GLFW/src/CMakeLists.txt).
+if(APPLE)
+	target_link_libraries(Onyx PRIVATE "-framework CoreFoundation")
+endif()

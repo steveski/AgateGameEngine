@@ -15,9 +15,6 @@
 // The read-only virtual file system (Core.md §3.2, Arch §8.1): virtual paths are "<Root>/<project path>" with the roots
 // Assets (the project directory or the game's pak), Builtin (generated assets and engine resources in memory) and
 // Engine (<exeDir>/Resources or the pak's Engine/).
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then every function that returns a Result
-// returns Unsupported and Exists returns false.
 namespace Onyx {
 
 	class PakFile;
@@ -53,7 +50,8 @@ namespace Onyx {
 	// is NotFound, with a hint naming the existing path), listings are sorted by path bytes, and errors are the same
 	// everywhere: ValidateProjectPath's codes for malformed paths, NotFound for an unknown root or a missing path. A
 	// directory mount resolves each segment against a cached listing revalidated by the directory's modification time
-	// and refuses symbolic links (PathOutsideProject), so no read leaves a mount. A root is one path segment
+	// and refuses symbolic links (PathOutsideProject), so no read leaves a mount through a link of the project (one
+	// that another process swaps in for a directory during a lookup is followed: KI-2.4-6). A root is one path segment
 	// (asserted). Mount and Unmount run on the main thread while no reader is active; every read is thread-safe (Arch
 	// §6).
 	class VirtualFileSystem
@@ -66,13 +64,16 @@ namespace Onyx {
 		VirtualFileSystem& operator=(const VirtualFileSystem&) = delete;
 
 		// Mounts the absolute directory at root, one path segment ("Assets", "Engine"). Conflict when root is mounted;
-		// NotFound when directory does not exist.
+		// NotFound when no directory is there; PathOutsideProject when directory itself is a symbolic link; any other
+		// error of FileSystem::GetInfo as it is (InvalidArgument for a directory whose last segment is "." or "..").
 		Result<void> MountDirectory(std::string_view root, std::string_view directory);
 		// Mounts the entries of pak below prefix at root: entry "<prefix>/<path>" becomes "<root>/<path>" (prefix ""
-		// mounts every entry). The VFS keeps pak alive. Conflict when root is mounted.
+		// mounts every entry). The VFS keeps pak alive. Conflict when root is mounted. InvalidArgument when an entry's
+		// virtual path "<root>/<path>" fails ValidateProjectPath (more than 1,024 bytes).
 		Result<void> MountPak(std::string_view root, Ref<const PakFile> pak, std::string_view prefix);
 		// Mounts files (project path relative to root → bytes) at root: Builtin/ and tests. Every path must pass
-		// ValidateProjectPath and paths must not collide (Conflict, as ProjectPathSet). Conflict when root is mounted.
+		// ValidateProjectPath, and so must its virtual path "<root>/<path>"; paths must not collide (Conflict, as
+		// ProjectPathSet), and no file may also be the directory of another (Conflict). Conflict when root is mounted.
 		Result<void> MountMemory(std::string_view root, std::map<std::string, Buffer> files);
 		// Removes the mount at root; NotFound when root is not mounted
 		Result<void> Unmount(std::string_view root);
@@ -87,8 +88,8 @@ namespace Onyx {
 		// The files and directories below the virtual directory (a root alone lists its whole mount), sorted by Path
 		// bytes; recursive also lists the contents of subdirectories
 		Result<std::vector<VFSEntry>> List(std::string_view directory, bool recursive) const;
-		// The modification time of a file of a directory mount, as FileInfo::ModificationTime (hot-reload polling, Arch
-		// §9.3); Unsupported for pak and memory mounts
+		// The modification time of a file or directory of a directory mount, as FileInfo::ModificationTime (hot-reload
+		// polling, Arch §9.3); Unsupported for pak and memory mounts
 		Result<int64_t> GetModificationTime(std::string_view path) const;
 	private:
 		struct Implementation; // Mounts and listing caches, defined by the implementation

@@ -4,8 +4,6 @@
 
 // The Windows console of Onyx executables (Core.md §3.3, Auto §5, Runtime.md §13); both functions do nothing on Linux
 // and macOS, so callers need no platform #if. Main thread, at startup, before anything writes to the standard streams.
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then both functions do nothing on every OS.
 namespace Onyx::Console {
 
 	// Frees the console when this process is its only process (FreeConsole), so the GUI editor launched from Explorer

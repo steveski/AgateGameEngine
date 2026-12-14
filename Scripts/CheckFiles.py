@@ -53,10 +53,11 @@ Examples/Trifall/ skips F1-F4 (Arch D114). C, C++ and GLSL are read after stripp
        Tests/FeatureTest/ and every Onyx-owned Python file; file and folder names under */Source/, */Shaders/,
        Tests/ and Scripts/. Skipped: tokens whose qualifier chain holds a third-party namespace or prefix
        (nvrhi::CpuAccessMode, std::chrono::duration, JPH::, ImGuiIO::Fonts; a template-id qualifier counts by its
-       template name) or that the global scope qualifies directly ("::GetCurrentProcessId", a C or OS API), member
-       names after "." or "->" (C, C++, GLSL, Python; a pack's "..." is no member access), names with a third-party
-       prefix (ImGui..., Im<Upper>, ma_, stbi, stbtt, cgltf, glfw, vk, Vk, VK_, lua_, gl_, ...) and #include lines;
-       Onyx's own qualified names (Onyx::GpuError, Renderer::JsonStats, ::Onyx::UuidSeed) are checked.
+       template name) or that the global scope qualifies directly ("::GetCurrentProcessId", a C or OS API, also
+       after a keyword: "return ::GetCurrentProcessId()"), member names after "." or "->" (C, C++, GLSL, Python; a
+       pack's "..." is no member access), names with a third-party prefix (ImGui..., Im<Upper>, ma_, stbi, stbtt,
+       cgltf, glfw, vk, Vk, VK_, lua_, gl_, ...) and #include lines; Onyx's own qualified names (Onyx::GpuError,
+       Renderer::JsonStats, ::Onyx::UuidSeed, also after a keyword) are checked.
   F15  No CMake command, command keyword, variable, property, policy, generator expression, presets schema version,
        preset field or preset macro newer than CMake 3.28, per Scripts/CMakeCompat.json (compiled from the official
        CMake 3.29-4.5 release notes); cmake_minimum_required and cmake_policy(VERSION) name at most 3.28, and a
@@ -897,10 +898,29 @@ def _preceding(code: str, position: int) -> tuple[str, int]:
     return code[max(index - 1, 0):index + 1], index
 
 
+_CPP_KEYWORDS: Final = frozenset(
+    {
+        # C++20 [lex.key]: the keywords, then the alternative representations of operators that it reserves
+        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "char16_t", "char32_t",
+        "char8_t", "class", "co_await", "co_return", "co_yield", "concept", "const", "const_cast", "consteval",
+        "constexpr", "constinit", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else",
+        "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int",
+        "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "private", "protected", "public",
+        "register", "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert",
+        "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef",
+        "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
+        "and", "and_eq", "bitand", "bitor", "compl", "not", "not_eq", "or", "or_eq", "xor", "xor_eq",
+    }
+)
+"""Every C++20 keyword and alternative representation. None names a scope, so a "::" right after one starts at the
+global scope ("return ::GetCurrentProcessId();", "struct Holder : public ::Base", "typedef ::Base Alias;"): F14 skips
+the global-qualified name instead of judging the keyword as its qualifier."""
+
+
 def _qualifier_before(code: str, separator: int) -> tuple[str, int]:
     """The identifier that qualifies a name through the "::" whose first ':' is at separator, and the offset where it
-    begins; a template-id qualifier (Name<...>::) gives its template name. ("", separator) for the global scope or a
-    qualifier that is no identifier."""
+    begins; a template-id qualifier (Name<...>::) gives its template name. ("", separator) for the global scope, also
+    after a keyword ("return ::GetCurrentProcessId()"), or a qualifier that is no identifier."""
     end = separator - 1
     while end >= 0 and code[end] in " \t\r\n":
         end -= 1
@@ -920,7 +940,10 @@ def _qualifier_before(code: str, separator: int) -> tuple[str, int]:
     begin = end
     while begin >= 0 and (code[begin].isalnum() or code[begin] == "_"):
         begin -= 1
-    return code[begin + 1:end + 1], begin + 1
+    qualifier = code[begin + 1:end + 1]
+    if qualifier in _CPP_KEYWORDS:
+        return "", separator
+    return qualifier, begin + 1
 
 
 def _is_skipped_token(code: str, start: int, name: str) -> bool:
@@ -2730,6 +2753,28 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
                     ("Scripts/Tool.py", 4, "F14"),
                     ("Tests/FeatureTest/Assets/Scripts/Runner.lua", 1, "F14"),
                     ("Onyx/Shaders/Scene/Lit.frag", 1, "F14"),
+                },
+            ),
+        ),
+        (
+            "F14: a keyword before '::' qualifies nothing, so return ::GetCurrentProcessId() and global-qualified "
+            "names after typedef, struct and public pass while return Onyx::GpuError(), return "
+            "::Onyx::Detail::UuidSeed and public ::Onyx::GpuBase fail",
+            tree(
+                {
+                    f"{engine}/Platform/Keywords.cpp": pch
+                    + "uint32_t ReadProcess()\n{\n\treturn ::GetCurrentProcessId();\n}\n"
+                    "Error MakeError()\n{\n\treturn Onyx::GpuError();\n}\n"
+                    "uint64_t ReadSeed()\n{\n\treturn ::Onyx::Detail::UuidSeed;\n}\n"
+                    "typedef ::GetCurrentProcessIdFunction ProcessFunction;\n"
+                    "struct ::GetDpiForWindowInfo windowInfo;\n"
+                    "struct Holder : public ::GetCurrentProcessIdBase\n{\n};\n"
+                    "struct Checker : public ::Onyx::GpuBase\n{\n};\n",
+                },
+                {
+                    (f"{engine}/Platform/Keywords.cpp", 8, "F14"),
+                    (f"{engine}/Platform/Keywords.cpp", 12, "F14"),
+                    (f"{engine}/Platform/Keywords.cpp", 19, "F14"),
                 },
             ),
         ),

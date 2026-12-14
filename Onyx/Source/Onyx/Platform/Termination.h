@@ -8,8 +8,6 @@
 
 // Termination requests (Core.md §3.3, Automation.md §19): Claude Code and terminals stop a process with SIGINT or
 // SIGTERM and escalate after 100 + 400 ms (Auto §2.2), so the reaction does only what cannot wait.
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then Install returns Unsupported.
 namespace Onyx::Termination {
 
 	// From now on SIGINT, SIGTERM and SIGHUP (POSIX) or a console control event (Windows) remove filesToRemove

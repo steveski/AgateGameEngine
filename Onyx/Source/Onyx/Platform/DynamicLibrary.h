@@ -8,8 +8,6 @@
 
 // Shared libraries loaded at run time (Core.md §3.3, §6): the Vulkan loader and MoltenVK (RHI.md §2). POSIX uses
 // dlopen(RTLD_NOW | RTLD_LOCAL) and dlsym; Windows LoadLibraryExW and GetProcAddress.
-//
-// WP 2.0 ships stub definitions (Arch D109) that WP 2.4 replaces: until then Open returns Unsupported.
 namespace Onyx {
 
 	// How DynamicLibrary::Open finds a library

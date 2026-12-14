@@ -376,8 +376,8 @@ namespace Onyx {
 			const bool isNegative = literal.starts_with('-');
 			if (isNegative)
 				literal.remove_prefix(1);
-			// The grammar allows no leading zero, so a literal with more digits is the larger integer, and literals with
-			// as many digits compare as text
+			// The grammar allows no leading zero, so a literal with more digits is the larger integer, and literals
+			// with as many digits compare as text
 			const std::string_view limit = isNegative ? LowestIntegerMagnitude : HighestInteger;
 			return literal.size() < limit.size() || (literal.size() == limit.size() && literal <= limit);
 		}
@@ -530,11 +530,12 @@ namespace Onyx {
 			std::string m_LastToken;
 		};
 
-		// The reason in nlohmann's message "[json.exception.parse_error.101] parse error at line 1, column 4: <reason>",
-		// whose position ParseJSON replaces with its own prefix. The last read token that the reason may quote ("last
-		// read: '<token>'", "number overflow parsing '<token>'") can be the rest of a malformed input, megabytes long, so
-		// a token longer than MaxQuotedBytes keeps only its last bytes, where the error is, after "...". Ill-formed UTF-8
-		// that the reason quotes from the input becomes "<0xNN>", so the message stays valid UTF-8 for logs and JSON.
+		// The reason in nlohmann's message "[json.exception.parse_error.101] parse error at line 1, column 4:
+		// <reason>", whose position ParseJSON replaces with its own prefix. The last read token that the reason may
+		// quote ("last read: '<token>'", "number overflow parsing '<token>'") can be the rest of a malformed input,
+		// megabytes long, so a token longer than MaxQuotedBytes keeps only its last bytes, where the error is, after
+		// "...". Ill-formed UTF-8 that the reason quotes from the input becomes "<0xNN>", so the message stays valid
+		// UTF-8 for logs and JSON.
 		std::string GetParseErrorReason(std::string_view message, std::string_view lastToken)
 		{
 			std::string_view reason = message;

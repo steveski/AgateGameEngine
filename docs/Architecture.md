@@ -567,10 +567,13 @@ namespace Onyx {
 
 ### 8.1 Paths and the virtual file system
 - **Project paths** are UTF-8, `/`-separated, relative and normalized (`Assets/Scripts/Player.lua`). One function,
-  `ValidateProjectPath()`, rejects `..`, absolute paths, `\`, empty segments and case-insensitive collisions. Only
-  `Platform/FileSystem.cpp` converts to `std::filesystem::path` (via `std::u8string`). Never `setlocale` (Assets A1).
-- **Writes are atomic:** temp file in the same directory, flush, rename (`MoveFileExW(REPLACE_EXISTING |
-  WRITE_THROUGH)` on Windows). Onyx writes LF line endings.
+  `ValidateProjectPath()`, rejects `..`, absolute paths, `\`, empty segments and case-insensitive collisions, of a
+  path's directories too. Platform calls the OS directly and never builds a `std::filesystem::path` (Design/Core.md
+  §3.1). Never `setlocale` (Assets A1).
+- **Writes are atomic:** temp file in the same directory, flush, rename; on Windows a write-through rename by handle
+  with POSIX semantics (`SetFileInformationByHandle(FileRenameInfoEx)`), so a reader that holds the old file keeps
+  reading it, as on POSIX, and `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` on volumes without POSIX semantics
+  (Design/Core.md §3.1). Onyx writes LF line endings.
 - **VFS mounts:** `Assets/` (project directory or pak), `Builtin/` (generated assets and engine resources), `Engine/`
   (`<exeDir>/Resources`, which exists beside every dev and runtime executable on every OS because no dev executable is
   a bundle (D84), or the pak's `Engine/`: SPIR-V of the `Onyx` shader root, cooked engine environments, fonts;
@@ -1259,13 +1262,15 @@ Wireframe (if `fillModeNonSolid`).
   canonical runtime-scene JSON; per solid body (owner scene order) the owner UUID, linear and angular velocity and sleep
   state (sensor bodies are excluded: their state follows from transforms the scene JSON already covers); session and
   UUID RNG states; `Session` JSON; frame index and fixed-step count.
-- **Rules.** No wall clock in simulation; one session `Random` (xoshiro256**, Onyx-written distributions, never
-  `std::*_distribution`) seeded per play, also behind Lua `math.random`; runtime UUIDs from a seeded generator; constant
-  Lua string-hash seed and sort pivot (D63; `pairs()` is reproducible over string, number and boolean keys, unspecified
-  over table keys); iteration in scene or creation order, never over `unordered_map`; Jolt
-  `CROSS_PLATFORM_DETERMINISTIC`, events and multi-hit results sorted; `-ffp-contract=off`/`/fp:precise`; script-visible
-  audio state from the Onyx audio clock in every mode (D36), with offline PCM in headless runs; asset loads follow first
-  use, which follows scene order. Hot reload, `script.eval` and play-mode edits are outside the contract.
+- **Rules.** No wall clock in simulation (outside it, Platform's directory mounts read the wall clock only to decide
+  whether a cached listing may be reused, which never changes a result, Design/Core.md §3.2); one session `Random`
+  (xoshiro256**, Onyx-written distributions, never `std::*_distribution`) seeded per play, also behind Lua
+  `math.random`; runtime UUIDs from a seeded generator; constant Lua string-hash seed and sort pivot (D63; `pairs()` is
+  reproducible over string, number and boolean keys, unspecified over table keys); iteration in scene or creation order,
+  never over `unordered_map`; Jolt `CROSS_PLATFORM_DETERMINISTIC`, events and multi-hit results sorted;
+  `-ffp-contract=off`/`/fp:precise`; script-visible audio state from the Onyx audio clock in every mode (D36), with
+  offline PCM in headless runs; asset loads follow first use, which follows scene order. Hot reload, `script.eval` and
+  play-mode edits are outside the contract.
 
 ## 15. Player and export
 
@@ -1751,8 +1756,9 @@ decisions D-a–D-e), the WP 2.3 bootstrap entry (no new Arch decision: D47, D74
 and §17.5 refined as building the tooling required; orchestrator decisions E-a–E-d), the WP 2.2 entry (no new Arch
 decision: D39 and §8.2 refined as building Core required; orchestrator decisions F-a and F-b), the entry of
 orchestrator amendment 2.amend-2 (no new Arch decision: the three code notes of the WP 2.3 review and lint rule F18,
-which rejects a `;` in a test-case name) and the WP 2.1 entry, which 2.amend-2 commits (no new Arch decision: the §0
-data additions, §3.2 and §3.5 refined as vendoring required).
+which rejects a `;` in a test-case name), the WP 2.1 entry, which 2.amend-2 commits (no new Arch decision: the §0
+data additions, §3.2 and §3.5 refined as vendoring required), and the WP 2.4 entry, which 2.amend-3 commits (no new
+Arch decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b).
 
 ## 18. Risks and open items
 

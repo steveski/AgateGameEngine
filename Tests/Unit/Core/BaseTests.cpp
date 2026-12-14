@@ -34,8 +34,8 @@ namespace Onyx {
 	{
 		TEST_CASE("Base: OX_BIT, OX_CONCAT and the ownership helpers")
 		{
-			// OX_CONCAT expands __LINE__ before it pastes, so both uses on this line name one variable, value<line>, the
-			// way OX_PROFILE_SCOPE names its object
+			// OX_CONCAT expands __LINE__ before it pastes, so both uses on this line name one variable, value<line>,
+			// the way OX_PROFILE_SCOPE names its object
 			const int OX_CONCAT(value, __LINE__) = 7, pasted = OX_CONCAT(value, __LINE__);
 			CHECK(pasted == 7);
 

@@ -558,7 +558,8 @@ namespace Onyx {
 			const std::array<std::string_view, 3> fieldNames = { "Translation", "Rotation", "Scale" };
 			CHECK_FALSE(FindClosestName("Postion", fieldNames).has_value());
 
-			// Command params carry InvalidArgument (the default), documents ParseError, and the prefix leads the pointer
+			// Command params carry InvalidArgument (the default), documents ParseError, and the prefix leads the
+			// pointer
 			const JSONReadOptions documentOptions = { .Code = ErrorCode::ParseError,
 				.PointerPrefix = "/Entities/0/Components/TestTransform" };
 			CheckReadError(R"({"Postion": [1, 2, 3]})", transform,
