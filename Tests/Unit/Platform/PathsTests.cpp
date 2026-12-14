@@ -36,10 +36,12 @@ namespace Onyx {
 			return result.IsOk() ? std::string() : result.GetError().ToString();
 		}
 
+		// The code that result failed with, nullopt for a success; it never throws, so a CHECK may compare it
 		template<typename T>
-		ErrorCode GetErrorCode(const Result<T>& result)
+		std::optional<ErrorCode> GetErrorCode(const Result<T>& result)
 		{
-			REQUIRE_FALSE(result.IsOk());
+			if (result.IsOk())
+				return std::nullopt;
 			return result.GetError().Code;
 		}
 
@@ -164,7 +166,7 @@ namespace Onyx {
 			{
 				const ScopedEnvironmentVariable relative(Paths::SettingsDirectoryVariable, "Relative/Settings");
 				const Result<std::string> result = Paths::GetUserConfigDirectory("Onyx");
-				CHECK(GetErrorCode(result) == ErrorCode::InvalidArgument);
+				REQUIRE(GetErrorCode(result) == ErrorCode::InvalidArgument);
 				CHECK(result.GetError().Message.find("ONYX_SETTINGS_DIR") != std::string::npos);
 			}
 

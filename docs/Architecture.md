@@ -1343,8 +1343,16 @@ Tests register per case with `doctest_discover_tests` (never `ADD_LABELS`; scala
 environment and sanitizer options through an Onyx CTest script after discovery, D82). Files mirror their sources
 (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases `"<Type>: <behaviour>"`); a
 `Runtime/Systems/<X>System` bridge is tested with its module (`Tests/Unit/{Physics,Audio,Script}/`). Tests use fixed
-seeds, never the wall clock, and write only to `build/<preset>/TestOutput/`. Any Error or Critical log entry that no
-`LogCapture` expects fails the test, so error paths are tested on purpose. Child processes of a test executable run
+seeds, never the wall clock, and write only to `build/<preset>/TestOutput/`. Outside Dist, Platform enforces that for
+test processes and the Onyx children that inherit their environment (docs/Decisions.md, "2026-12-14 — Test write
+guard and root refusal (2.amend-4)"): CTest sets `ONYX_TEST_WRITE_ROOTS` to `TestOutput/` (TestMain sets it when it
+is unset or empty, and a parent may only narrow it), and the test write guard ends the process with one Critical line
+and `std::abort()` before a Platform call creates, changes or removes anything outside that directory, the path resolved
+as the OS call will resolve it (Design/Testing.md §2.3). `FileSystem::Remove`, `RemoveAll` and `Move` refuse, with
+`InvalidArgument` and by the text rules of every OS at once, a path that names the root of a file system or a drive's
+working directory, or that lies in the Windows device or NT namespace (Design/Core.md §3.1), and tests follow the
+safety rules S1–S4 of Design/Testing.md §3. Any Error or Critical log entry that no `LogCapture` expects fails the
+test, so error paths are tested on purpose. Child processes of a test executable run
 `<executable> --onyx-helper <name>` (helpers registered by test files, dispatched by `Tests/Support/TestMain.cpp`). The
 exceptions are two test-only executables under `Tests/Tools/`, a root no test executable globs: `OnyxFakePlayer`
 (`Tests/Tools/FakePlayer/`, WP 10.1), a stand-in that the code under test finds and spawns by file name, plays
@@ -1636,8 +1644,9 @@ updates, expectation updates of D73 and D94), `onyx-render-feature` (pass, bindi
 ### 17.3 Code review gate (before every commit)
 (1) The author runs `RunTests.py --gate wp` green. (2) A fresh-context reviewer applies `onyx-review` to the diff and
 the WP scope: correctness, contracts, threading, data-versus-programmer errors, tests present (GPU or golden for visual
-changes), coverage, naming semantics beyond tidy, layering, determinism, portability (Windows and macOS by inspection),
-docs, no unowned path touched. (3) Blocking findings are fixed and re-reviewed. (4) Only the orchestrator commits.
+changes), test safety (Design/Testing.md §3), coverage, naming semantics beyond tidy, layering, determinism, portability
+(Windows and macOS by inspection), docs, no unowned path touched. (3) Blocking findings are fixed and re-reviewed.
+(4) Only the orchestrator commits.
 
 **Enforcement (D47).** The reviewer ends with `python3 Scripts/PreCommit.py record-review --verdict approve|changes
 --reviewer <name> --scope <Work-Package value>` (D76), which writes a `ReviewRecord` `{Verdict, Reviewer, Scope,
@@ -1757,8 +1766,10 @@ and §17.5 refined as building the tooling required; orchestrator decisions E-a�
 decision: D39 and §8.2 refined as building Core required; orchestrator decisions F-a and F-b), the entry of
 orchestrator amendment 2.amend-2 (no new Arch decision: the three code notes of the WP 2.3 review and lint rule F18,
 which rejects a `;` in a test-case name), the WP 2.1 entry, which 2.amend-2 commits (no new Arch decision: the §0
-data additions, §3.2 and §3.5 refined as vendoring required), and the WP 2.4 entry, which 2.amend-3 commits (no new
-Arch decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b).
+data additions, §3.2 and §3.5 refined as vendoring required), the WP 2.4 entry, which 2.amend-3 commits (no new Arch
+decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b), and the entry
+of orchestrator amendment 2.amend-4 (no new Arch decision: §16.1 and §17.3 refined after a test's removal reached the
+root of the file system; orchestrator decisions I-a, I-b and I-c).
 
 ## 18. Risks and open items
 

@@ -2,6 +2,7 @@
 
 #include "Onyx/Core/PlatformHooks.h"
 #include "Onyx/Platform/FileSystem.h"
+#include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Windows/UTF16.h"
 
 #include <fcntl.h>
@@ -44,6 +45,14 @@ namespace Onyx::Detail {
 	{
 		if (path.empty())
 			return MakeOpenError(path, "the path is empty");
+		// A path that no Windows call can take (U+0000, ill-formed UTF-8) fails here, before the test write guard
+		// (Platform/TestWriteGuard.h), which would count it as outside the write root
+		const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
+		if (!widePath.IsOk())
+			return widePath.GetError();
+		// CreateFileW with OPEN_ALWAYS follows a link at path
+		NativeFileSystem::CheckTreeChange(
+			"Detail::OpenFileForAppend", path, NativeFileSystem::TreeChange::FollowedEntry);
 		if (const std::string_view parent = GetParentPath(path); !parent.empty())
 			OX_TRY(FileSystem::CreateDirectories(parent));
 		if (rolloverBytes != 0)
@@ -69,9 +78,6 @@ namespace Onyx::Detail {
 			}
 		}
 
-		Result<std::wstring> widePath = Utils::ToExtendedPath(path);
-		if (!widePath.IsOk())
-			return widePath.GetError();
 		// FILE_APPEND_DATA without FILE_WRITE_DATA: every write lands at the end of the file, also when several
 		// processes append to it
 		const HANDLE handle = ::CreateFileW(widePath.GetValue().c_str(), FILE_APPEND_DATA,

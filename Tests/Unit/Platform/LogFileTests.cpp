@@ -26,10 +26,12 @@ namespace Onyx {
 			return result.IsOk() ? std::string() : result.GetError().ToString();
 		}
 
+		// The whole file as text, or the error in angle brackets; it never throws, so a CHECK may compare it
 		std::string ReadText(std::string_view path)
 		{
 			const Result<Buffer> content = FileSystem::ReadFile(path);
-			REQUIRE_MESSAGE(content.IsOk(), DescribeError(content));
+			if (!content.IsOk())
+				return "<" + content.GetError().ToString() + ">";
 			return std::string(content.GetValue().GetText());
 		}
 

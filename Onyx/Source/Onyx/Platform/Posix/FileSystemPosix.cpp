@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -47,6 +48,14 @@ namespace Onyx::NativeFileSystem {
 		};
 
 		using DirectoryStream = std::unique_ptr<DIR, DirectoryCloser>;
+
+#ifndef OX_DIST
+		// Releases what the C library allocated for the caller (realpath's result)
+		struct AllocationFreer
+		{
+			void operator()(char* allocation) const { std::free(allocation); }
+		};
+#endif
 
 		std::string GetErrorMessage(int error)
 		{
@@ -607,5 +616,41 @@ namespace Onyx::NativeFileSystem {
 			return workingDirectory.GetError();
 		return NormalizeAbsolutePath(JoinPath(workingDirectory.GetValue(), path));
 	}
+
+#ifndef OX_DIST
+	Result<std::string> MakeAbsoluteForResolution(std::string_view path)
+	{
+		std::string joined;
+		if (IsAbsolutePath(path))
+		{
+			joined = path;
+		}
+		else
+		{
+			Result<std::string> workingDirectory = GetWorkingDirectory();
+			if (!workingDirectory.IsOk())
+				return workingDirectory.GetError();
+			joined = JoinPath(workingDirectory.GetValue(), path);
+		}
+		// Repeated '/' name what one does, also at the start, where Linux and macOS read "//" as "/"
+		std::string absolute;
+		absolute.reserve(joined.size());
+		for (const char character : joined)
+		{
+			if (character != '/' || !absolute.ends_with('/'))
+				absolute += character;
+		}
+		return absolute;
+	}
+
+	Result<std::string> ResolveExistingPath(std::string_view path)
+	{
+		const std::string nativePath(path);
+		const std::unique_ptr<char, AllocationFreer> resolved(::realpath(nativePath.c_str(), nullptr));
+		if (resolved == nullptr)
+			return MakeErrnoError("resolve", path, errno);
+		return std::string(resolved.get());
+	}
+#endif
 
 }

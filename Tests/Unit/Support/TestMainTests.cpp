@@ -3,9 +3,12 @@
 #include "Onyx/Core/Assert.h"
 #include "Onyx/Core/Log.h"
 #include "Onyx/Core/Result.h"
+#include "Onyx/Platform/FileSystem.h"
 #include "Onyx/Platform/Paths.h"
 #include "Onyx/Platform/Process.h"
+#include "Onyx/Platform/TestWriteGuard.h"
 #include "Support/LogCapture.h"
+#include "Support/TempDirectory.h"
 #include "Support/Testing.h"
 #include "Unit/Support/ChildProcess.h"
 
@@ -29,6 +32,7 @@
 #include <windows.h>
 #else
 #include <sys/resource.h>
+#include <unistd.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
 #endif
@@ -211,6 +215,38 @@ namespace Onyx::Testing {
 			return 0;
 		}
 
+		// Prints "WriteRoots=<value>" for the ONYX_TEST_WRITE_ROOTS that the process runs under
+		void PrintWriteRoots()
+		{
+			const std::optional<std::string> roots = ReadEnvironmentVariable(TestWriteGuard::RootsVariable);
+			const std::string line = fmt::format("WriteRoots={}\n", roots.value_or("<unset>"));
+			std::fputs(line.c_str(), stdout);
+			std::fflush(stdout);
+		}
+
+		// The value that PrintWriteRoots printed in output, or "<none>"
+		std::string FindPrintedWriteRoots(std::string_view output)
+		{
+			for (const std::string& line : SplitLines(output))
+			{
+				if (line.starts_with("WriteRoots="))
+					return line.substr(std::string_view("WriteRoots=").size());
+			}
+			return "<none>";
+		}
+
+		// Prints the ONYX_TEST_WRITE_ROOTS that the helper runs under
+		OX_TEST_HELPER(TestMainPrintWriteRoots)
+		{
+			PrintWriteRoots();
+			return 0;
+		}
+
+		EnvironmentVariable MakeWriteRoots(std::optional<std::string> value)
+		{
+			return EnvironmentVariable{ .Name = std::string(TestWriteGuard::RootsVariable), .Value = std::move(value) };
+		}
+
 		// Skips its process for an absent host capability
 		OX_TEST_HELPER(TestMainSkip)
 		{
@@ -384,7 +420,9 @@ namespace Onyx::Testing {
 
 		TEST_CASE("TestMain: test processes disable core dumps and crash dialogs")
 		{
-			CHECK(DescribeCrashSettings() == GetExpectedCrashSettings());
+			// GetExpectedCrashSettings stops the case when getrlimit fails, so it runs as a statement
+			const std::string expected = GetExpectedCrashSettings();
+			CHECK(DescribeCrashSettings() == expected);
 
 			// A helper child, started with the inheritable settings back at their defaults, turns them off itself and
 			// then aborts as a crashing test does: it ends at once, leaving no core file (POSIX) and showing no dialog
@@ -394,11 +432,11 @@ namespace Onyx::Testing {
 				const ScopedDefaultCrashSettings defaults;
 				run = RunHelperChild("TestMainAbort");
 			}
-			CHECK(DescribeCrashSettings() == GetExpectedCrashSettings());
+			CHECK(DescribeCrashSettings() == expected);
 			CAPTURE(run.Stderr);
 			const std::vector<std::string> lines = SplitLines(run.Stdout);
 			REQUIRE(lines.size() == 1);
-			CHECK(lines[0] == GetExpectedCrashSettings());
+			CHECK(lines[0] == expected);
 #if defined(_WIN32)
 			// abort() without its message and fault report raises SIGABRT, whose default action exits with code 3
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
@@ -426,6 +464,85 @@ namespace Onyx::Testing {
 			const std::vector<std::string> lines = SplitLines(run.Stdout);
 			REQUIRE(lines.size() == 1);
 			CHECK(lines[0] == expected);
+		}
+
+		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest registers a decorated case statically
+		TEST_CASE("TestMain: child that prints ONYX_TEST_WRITE_ROOTS" * doctest::skip())
+		{
+			PrintWriteRoots();
+		}
+
+		TEST_CASE("TestMain: each doctest process confines tree changes to TestOutput, while an inherited "
+				  "ONYX_TEST_WRITE_ROOTS outside it ends the run with exit code 1")
+		{
+			const std::string& output = GetTestOutputDirectory();
+			// This process runs under the test output directory, as CTest's environment or TestMain set it
+			CHECK(ReadEnvironmentVariable(TestWriteGuard::RootsVariable).value_or("<unset>") == output);
+
+			// A child keeps a value at or below it as given, and an unset or empty one becomes it
+			const TempDirectory directory;
+			const std::string narrower = JoinPath(directory.GetPath(), "Root");
+			struct Expectation
+			{
+				std::optional<std::string> Value;
+				std::string Printed;
+			};
+			const std::vector<Expectation> expectations = {
+				{ narrower, narrower },
+				{ JoinPath(directory.GetPath(), "Missing/Root"), JoinPath(directory.GetPath(), "Missing/Root") },
+				{ output, output },
+				{ std::string(), output },
+				{ std::nullopt, output },
+			};
+			for (const Expectation& expectation : expectations)
+			{
+				const std::string shown = expectation.Value.value_or("<unset>");
+				CAPTURE(shown);
+				const ProcessResult doctestRun = RunDoctestChild(
+					"TestMain: child that prints ONYX_TEST_WRITE_ROOTS", { MakeWriteRoots(expectation.Value) });
+				const ProcessResult helperRun =
+					RunHelperChild("TestMainPrintWriteRoots", {}, { MakeWriteRoots(expectation.Value) });
+				for (const ProcessResult* run : { &doctestRun, &helperRun })
+				{
+					CAPTURE(run->Stdout);
+					CAPTURE(run->Stderr);
+					CHECK(run->Exit.Kind == ProcessExitKind::Exited);
+					CHECK(run->Exit.Code == 0);
+					CHECK(FindPrintedWriteRoots(run->Stdout) == expectation.Printed);
+				}
+			}
+			CHECK_FALSE(FileSystem::Exists(narrower));
+
+			// An inherited value outside the test output directory runs no case and no helper. The children only print,
+			// so a TestMain that let them run would still change nothing.
+			std::vector<std::string> outsideValues = { std::string(GetParentPath(output)), output + "Other",
+				JoinPath(output, "Temp/../.."), "Relative/TestOutput" };
+#if !defined(_WIN32)
+			// A value below this case's TempDirectory that leaves the test output directory through a link counts by
+			// its resolved form: Escape links to the directory above the test output directory. Windows needs a
+			// privilege to create a link, which CI runners may lack.
+			const std::string escape = JoinPath(directory.GetPath(), "Escape");
+			REQUIRE(::symlink(std::string(GetParentPath(output)).c_str(), escape.c_str()) == 0);
+			outsideValues.push_back(JoinPath(escape, "Sub"));
+#endif
+			for (const std::string& value : outsideValues)
+			{
+				CAPTURE(value);
+				const ProcessResult doctestRun =
+					RunDoctestChild("TestMain: child that prints ONYX_TEST_WRITE_ROOTS", { MakeWriteRoots(value) });
+				const ProcessResult helperRun =
+					RunHelperChild("TestMainPrintWriteRoots", {}, { MakeWriteRoots(value) });
+				for (const ProcessResult* run : { &doctestRun, &helperRun })
+				{
+					CAPTURE(run->Stdout);
+					CAPTURE(run->Stderr);
+					CHECK(run->Exit.Kind == ProcessExitKind::Exited);
+					CHECK(run->Exit.Code == 1);
+					CHECK(FindPrintedWriteRoots(run->Stdout) == "<none>");
+					CHECK(Contains(run->Stderr, fmt::format("[Onyx] ONYX_TEST_WRITE_ROOTS \"{}\"", value)));
+					CHECK(Contains(run->Stderr, "; no test runs"));
+				}
+			}
 		}
 
 		TEST_CASE("TestMain: SkipProcess exits 77 with its reason")

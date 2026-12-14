@@ -72,6 +72,18 @@ Answer every item with OK, a finding number, or "n/a" and why.
     (D67) match the change; no `TODO` without its `KI-<WP>-<n>` file.
 15. **Hard rules.** Nothing read or written outside the repository; no new dependency, pin or data file; `Vendor/`
     changed only through `Vendor.py`; no secrets, personal data or hacks.
+16. **Test safety (Testing.md §3).** A test case changes the tree only inside its `TempDirectory`: a call that changes
+    the tree (creates, writes, removes, moves or renames: `FileSystem::WriteFileAtomic`, `Copy`, `CreateDirectories`,
+    `Remove`, `RemoveAll`, `Move`, `AtomicFileWriter`, a helper child's writes) gets only paths inside it, while the
+    test support's own outputs stay in the directories of Testing.md §2.4, and a refusal test names a path outside its
+    `TempDirectory` only while the write root is narrowed to it, which the case `REQUIRE`s first (S1); a test that
+    needs a root or an outside path keeps the write root and the outside target in one `TempDirectory`, and `Remove`,
+    `RemoveAll` or `Move` of a file-system root runs only with the test write guard active and narrowed, which the
+    case `REQUIRE`s first, and a tree-walk hook that calls `std::abort()` installed (S3); no helper that can throw (a
+    `REQUIRE` or `FAIL` inside it) is called inside a `CHECK` (S4); a regression proof of the change was confined: it
+    ran only `TempDirectory` tests, disabled one safety layer at most and kept every other layer on (S2). The author's
+    shell commands created, changed or deleted files only below `build/` and `.cache/`, never through a variable that
+    may be empty (S1).
 
 ## Verdict format
 
@@ -83,7 +95,7 @@ Blocking:
   B1. <path>:<line> [item <k>] <problem>. Fix: <required change> (<Arch or design section>).
 Non-blocking:
   N1. <path>:<line> <suggestion>.
-Checklist: 1 OK, 2 B1, 3 OK, ... 15 OK (every item; n/a items with their reason)
+Checklist: 1 OK, 2 B1, 3 OK, ... 16 OK (every item; n/a items with their reason)
 ```
 
 The verdict is `approve` exactly when the Blocking list is empty; with any blocking finding it is `changes`.

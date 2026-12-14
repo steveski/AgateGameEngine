@@ -649,7 +649,8 @@ namespace Onyx {
 		{
 #if defined(_WIN32)
 			// Windows has no SIGCHLD; its exits come from the process handle
-			CHECK(RunToEnd(MakeHelperSpecification("Exit", { "4" })).Exit.Code == 4);
+			const ProcessResult run = RunToEnd(MakeHelperSpecification("Exit", { "4" }));
+			CHECK(run.Exit.Code == 4);
 #else
 			// A helper child ignores SIGCHLD, as a process started by a parent that ignores it does, and then runs a
 			// grandchild through RunProcess, whose exit code it returns
@@ -701,11 +702,15 @@ namespace Onyx {
 				const Result<void> written = process->WriteStdin(std::as_bytes(std::span(text.data(), text.size())));
 				REQUIRE_MESSAGE(written.IsOk(), DescribeError(written));
 			};
+			// WaitForLine stops the case when no line comes, so it runs as a statement, never inside a CHECK
 			write("first line\n");
-			CHECK(WaitForLine(*process) == "first line");
+			const std::string first = WaitForLine(*process);
+			CHECK(first == "first line");
 			write("second\r\nthird\n");
-			CHECK(WaitForLine(*process) == "second");
-			CHECK(WaitForLine(*process) == "third");
+			const std::string second = WaitForLine(*process);
+			const std::string third = WaitForLine(*process);
+			CHECK(second == "second");
+			CHECK(third == "third");
 
 			// 4 MiB in one call: the child echoes while it reads, so WriteStdin must drain stdout meanwhile
 			std::string payload;
@@ -846,7 +851,9 @@ namespace Onyx {
 			const uint32_t pid = process->GetPid();
 			CHECK(IsProcessAlive(pid));
 			process->Kill();
-			CHECK(WaitForExit(*process).Exit.Kind == ProcessExitKind::Killed);
+			// WaitForExit stops the case when the child never ends, so it runs as a statement, never inside a CHECK
+			const ChildEnd killed = WaitForExit(*process);
+			CHECK(killed.Exit.Kind == ProcessExitKind::Killed);
 			CHECK_FALSE(IsProcessAlive(pid));
 #else
 			Scope<Process> process = StartChild(MakeHelperSpecification("Exit", { "0" }));
@@ -910,7 +917,8 @@ namespace Onyx {
 			Scope<Process> process = StartChild(MakeHelperSpecification("PrintProcessID"));
 			const std::string line = WaitForLine(*process);
 			CHECK(line == std::to_string(process->GetPid()));
-			CHECK(WaitForExit(*process).Exit.Code == 0);
+			const ChildEnd end = WaitForExit(*process);
+			CHECK(end.Exit.Code == 0);
 #if defined(_WIN32)
 			CHECK(GetCurrentProcessID() == ::GetCurrentProcessId());
 #else

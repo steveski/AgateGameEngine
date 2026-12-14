@@ -5,6 +5,7 @@
 #include "Onyx/Core/Result.h"
 #include "Onyx/Platform/Paths.h"
 #include "Onyx/Platform/Process.h"
+#include "Onyx/Platform/TestWriteGuard.h"
 #include "Support/LogCapture.h"
 #include "Support/Testing.h"
 
@@ -19,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -204,6 +206,46 @@ namespace Onyx::Testing {
 			std::_Exit(1);
 		}
 
+		// Confines the tree changes of the test process and its children to TestOutput/ (Testing.md §2.3,
+		// Platform/TestWriteGuard.h): an unset or empty ONYX_TEST_WRITE_ROOTS becomes GetTestOutputDirectory(), which
+		// children inherit, and an inherited value must lie at or below it, both resolved as the guard resolves its
+		// root, so a parent can only narrow it. Otherwise no case or helper may run, and the process ends with exit
+		// code 1, naming why. A doctest run calls it at its start, a helper before it runs.
+		void ConfineTreeChanges()
+		{
+			const std::string_view variable = TestWriteGuard::RootsVariable;
+			const std::string& output = GetTestOutputDirectory();
+			const std::optional<std::string> inherited = ReadEnvironmentVariable(variable);
+			std::string problem;
+			if (!inherited.has_value() || inherited->empty())
+			{
+				const Result<void> written = WriteEnvironmentVariable(variable, output);
+				if (written.IsOk())
+					return;
+				problem = fmt::format("Cannot set {}: {}", variable, written.GetError().ToString());
+			}
+			else
+			{
+				const Result<std::string> root = TestWriteGuard::ResolveRoot(*inherited);
+				const Result<std::string> outputRoot = TestWriteGuard::ResolveRoot(output);
+				if (!root.IsOk())
+					problem = fmt::format(
+						"{} \"{}\" cannot be resolved: {}", variable, *inherited, root.GetError().ToString());
+				else if (!outputRoot.IsOk())
+					problem = fmt::format("The test output directory \"{}\" cannot be resolved: {}", output,
+						outputRoot.GetError().ToString());
+				else if (TestWriteGuard::IsAtOrBelow(root.GetValue(), outputRoot.GetValue()))
+					return;
+				else
+					problem = fmt::format("{} \"{}\" (\"{}\") lies outside the test output directory \"{}\" (\"{}\"), "
+										  "where tests may change the tree",
+						variable, *inherited, root.GetValue(), output, outputRoot.GetValue());
+			}
+			PrintLine(fmt::format("{}; no test runs", problem));
+			FlushProcessOutput();
+			std::_Exit(1);
+		}
+
 		// Records the running case for ReportFailure, TempDirectory and the unexpected-error rule (T6)
 		class TestMainListener final : public doctest::IReporter
 		{
@@ -218,6 +260,7 @@ namespace Onyx::Testing {
 			{
 				GetState().IsTestRun = true;
 				IsolateUserSettings();
+				ConfineTreeChanges();
 			}
 
 			void test_run_end(const doctest::TestRunStats&) override {}
@@ -304,6 +347,7 @@ namespace Onyx::Testing {
 				return HelperUsageExitCode;
 			}
 
+			ConfineTreeChanges();
 			TestProcessState& state = GetState();
 			{
 				const std::scoped_lock lock(state.Mutex);

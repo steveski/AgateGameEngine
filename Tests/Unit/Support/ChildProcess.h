@@ -32,13 +32,15 @@ namespace Onyx::Testing {
 	// waits for a dialog, fails its case with its output instead of CTest killing the parent
 	inline constexpr uint32_t ChildTimeoutMs = 30000;
 
-	// Runs executable with arguments and environment (changes applied over this process's environment) and returns how
-	// it ended; a child that cannot start or outlives ChildTimeoutMs fails the running case
-	inline ProcessResult RunChildProcess(
-		std::string executable, std::vector<std::string> arguments, std::vector<EnvironmentVariable> environment = {})
+	// Runs executable with arguments and environment (changes applied over this process's environment) in
+	// workingDirectory (absolute; empty is this process's) and returns how it ended; a child that cannot start or
+	// outlives ChildTimeoutMs fails the running case
+	inline ProcessResult RunChildProcess(std::string executable, std::vector<std::string> arguments,
+		std::vector<EnvironmentVariable> environment = {}, std::string workingDirectory = {})
 	{
 		const ProcessSpecification specification{ .Executable = std::move(executable),
 			.Arguments = std::move(arguments),
+			.WorkingDirectory = std::move(workingDirectory),
 			.Environment = std::move(environment) };
 		Result<ProcessResult> result = RunProcess(specification, ChildTimeoutMs);
 		REQUIRE_MESSAGE(result.IsOk(), DescribeError(result));
@@ -49,26 +51,28 @@ namespace Onyx::Testing {
 	}
 
 	// Runs this test executable again with arguments, as RunChildProcess does
-	inline ProcessResult RunTestExecutable(
-		std::vector<std::string> arguments, std::vector<EnvironmentVariable> environment = {})
+	inline ProcessResult RunTestExecutable(std::vector<std::string> arguments,
+		std::vector<EnvironmentVariable> environment = {}, std::string workingDirectory = {})
 	{
 		Result<std::string> executable = Paths::GetExecutablePath();
 		REQUIRE_MESSAGE(executable.IsOk(), DescribeError(executable));
-		return RunChildProcess(std::move(executable).GetValue(), std::move(arguments), std::move(environment));
+		return RunChildProcess(std::move(executable).GetValue(), std::move(arguments), std::move(environment),
+			std::move(workingDirectory));
 	}
 
 	// Runs "<this executable> --onyx-helper <helper> [arguments]"
 	inline ProcessResult RunHelperChild(std::string_view helper, std::vector<std::string> arguments = {},
-		std::vector<EnvironmentVariable> environment = {})
+		std::vector<EnvironmentVariable> environment = {}, std::string workingDirectory = {})
 	{
 		arguments.insert(arguments.begin(), { std::string(HelperOption), std::string(helper) });
-		return RunTestExecutable(std::move(arguments), std::move(environment));
+		return RunTestExecutable(std::move(arguments), std::move(environment), std::move(workingDirectory));
 	}
 
 	// Runs the doctest-skipped case caseName alone, with the options CTest passes (Testing.md §2.1) and environment
 	// changes applied over this process's environment. A ',' separates doctest's filters, so it is escaped as the
 	// pinned discovery script escapes it.
-	inline ProcessResult RunDoctestChild(std::string_view caseName, std::vector<EnvironmentVariable> environment = {})
+	inline ProcessResult RunDoctestChild(
+		std::string_view caseName, std::vector<EnvironmentVariable> environment = {}, std::string workingDirectory = {})
 	{
 		std::string filter = "--test-case=";
 		for (const char character : caseName)
@@ -77,8 +81,8 @@ namespace Onyx::Testing {
 				filter += '\\';
 			filter += character;
 		}
-		return RunTestExecutable(
-			{ "--no-skip=true", std::move(filter), "--no-intro=true", "--no-version=true" }, std::move(environment));
+		return RunTestExecutable({ "--no-skip=true", std::move(filter), "--no-intro=true", "--no-version=true" },
+			std::move(environment), std::move(workingDirectory));
 	}
 
 	// The lines of a child's output, each without its "\n" or "\r\n" (Windows text-mode streams write "\r\n")

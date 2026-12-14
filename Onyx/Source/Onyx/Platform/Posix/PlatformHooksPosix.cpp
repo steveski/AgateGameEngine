@@ -2,6 +2,7 @@
 
 #include "Onyx/Core/PlatformHooks.h"
 #include "Onyx/Platform/FileSystem.h"
+#include "Onyx/Platform/Internal/NativeFileSystem.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -31,6 +32,9 @@ namespace Onyx::Detail {
 	{
 		if (path.empty() || path.find('\0') != std::string_view::npos)
 			return MakeOpenError(path, "the path is empty or holds a NUL byte");
+		// The test write guard (Platform/TestWriteGuard.h): open(2) with O_CREAT follows a link at path
+		NativeFileSystem::CheckTreeChange(
+			"Detail::OpenFileForAppend", path, NativeFileSystem::TreeChange::FollowedEntry);
 		if (const std::string_view parent = GetParentPath(path); !parent.empty())
 			OX_TRY(FileSystem::CreateDirectories(parent));
 		if (rolloverBytes != 0)

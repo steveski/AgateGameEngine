@@ -146,12 +146,16 @@ namespace Onyx {
 			RequireOk(forward.Write(first));
 			RequireOk(forward.Write(second));
 			RequireOk(backward.Write(reversed));
+			// ReadWholeFile stops the case when a file cannot be read, so it runs as a statement, never inside a CHECK
 			const Buffer firstBytes = ReadWholeFile(first);
-			CHECK(HaveSameBytes(ReadWholeFile(second).GetBytes(), firstBytes.GetBytes()));
-			CHECK(HaveSameBytes(ReadWholeFile(reversed).GetBytes(), firstBytes.GetBytes()));
+			const Buffer secondBytes = ReadWholeFile(second);
+			const Buffer reversedBytes = ReadWholeFile(reversed);
+			CHECK(HaveSameBytes(secondBytes.GetBytes(), firstBytes.GetBytes()));
+			CHECK(HaveSameBytes(reversedBytes.GetBytes(), firstBytes.GetBytes()));
 			// Writing over an existing pak gives the same bytes again
 			RequireOk(backward.Write(first));
-			CHECK(HaveSameBytes(ReadWholeFile(first).GetBytes(), firstBytes.GetBytes()));
+			const Buffer rewrittenBytes = ReadWholeFile(first);
+			CHECK(HaveSameBytes(rewrittenBytes.GetBytes(), firstBytes.GetBytes()));
 
 			// And the pak holds exactly the input, in path byte order
 			const Result<Ref<PakFile>> opened = PakFile::Open(first);
@@ -232,7 +236,8 @@ namespace Onyx {
 			expected.SetUInt64(16, 64);
 			expected.SetUInt64(40, 64);
 			expected.SetUInt32(60, ComputeCRC32(expected.GetBytes(0, 60)));
-			CHECK(HaveSameBytes(ReadWholeFile(path).GetBytes(), expected.GetBytes()));
+			const Buffer written = ReadWholeFile(path);
+			CHECK(HaveSameBytes(written.GetBytes(), expected.GetBytes()));
 
 			const Result<Ref<PakFile>> pak = PakFile::Open(path);
 			RequireOk(pak);

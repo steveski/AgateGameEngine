@@ -119,12 +119,15 @@ namespace Onyx {
 			return paths;
 		}
 
-		// The paths of a listing as one line, for readable comparisons
+		// The paths of a listing as one line, for readable comparisons, or the error in angle brackets; it never
+		// throws, so a CHECK may compare it (Testing.md §3, S4)
 		std::string JoinPaths(const Result<std::vector<VFSEntry>>& listed)
 		{
+			if (!listed.IsOk())
+				return "<" + listed.GetError().ToString() + ">";
 			std::string joined;
-			for (const std::string& path : GetPaths(listed))
-				joined += joined.empty() ? path : fmt::format(", {}", path);
+			for (const VFSEntry& entry : listed.GetValue())
+				joined += joined.empty() ? entry.Path : fmt::format(", {}", entry.Path);
 			return joined;
 		}
 

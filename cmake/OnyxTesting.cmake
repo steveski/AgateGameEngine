@@ -105,16 +105,17 @@ function(_ox_get_label_properties label isCoverageProducer outVariable)
 endfunction()
 
 # ox_get_test_environment(<label> <outVariable>): the ENVIRONMENT_MODIFICATION list of every test with that label in
-# this build (Design/Testing.md §2.3, §8.4): caches, settings and temporary files inside TestOutput/ and no Python
-# bytecode beside the scripts, for every label (Arch §16.1, D110), lavapipe and the loader filters for the
-# device-creating labels, and the sanitizer option sets of the preset, with LeakSanitizer only on labels that never
-# create a Vulkan device (Arch D61).
+# this build (Design/Testing.md §2.3, §8.4): caches, settings and temporary files inside TestOutput/, the test write
+# guard's root at TestOutput/ (ONYX_TEST_WRITE_ROOTS, Platform/TestWriteGuard.h) and no Python bytecode beside the
+# scripts, for every label (Arch §16.1, D110), lavapipe and the loader filters for the device-creating labels, and the
+# sanitizer option sets of the preset, with LeakSanitizer only on labels that never create a Vulkan device (Arch D61).
 function(ox_get_test_environment label outVariable)
 	_ox_require_test_label(${label})
 	set(environment
 		"XDG_CACHE_HOME=set:${OX_TEST_OUTPUT_DIRECTORY}/Cache"
 		"ONYX_SETTINGS_DIR=set:${OX_TEST_OUTPUT_DIRECTORY}/Settings/CTest"
 		"TMPDIR=set:${OX_TEST_OUTPUT_DIRECTORY}/Tmp"
+		"ONYX_TEST_WRITE_ROOTS=set:${OX_TEST_OUTPUT_DIRECTORY}"
 		"PYTHONDONTWRITEBYTECODE=set:1")
 	if(label IN_LIST OX_TEST_LAVAPIPE_LABELS)
 		list(APPEND environment

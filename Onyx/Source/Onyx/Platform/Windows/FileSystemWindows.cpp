@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Platform's file-system calls on Windows (Design/Core.md §3.1, §6). Every path reaches the wide-character API in its
@@ -795,5 +796,51 @@ namespace Onyx::NativeFileSystem {
 			absolute.pop_back();
 		return absolute;
 	}
+
+#ifndef OX_DIST
+	Result<std::string> MakeAbsoluteForResolution(std::string_view path)
+	{
+		// Exactly the "\\?\" path that every Windows call receives, in '/' form, unlike MakeAbsolute, which trims it:
+		// ToExtendedPath drops the trailing separator of a drive or share path as text, so the call acts on a link at
+		// the last segment itself ("C:/x/Link/" is "C:/x/Link"), and keeps one only after a root ("C:/",
+		// "//server/share/") and in an input that already has the "\\?\" or "\\.\" form
+		const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
+		if (!widePath.IsOk())
+			return widePath.GetError();
+		return Utils::ToUTF8Path(widePath.GetValue());
+	}
+
+	Result<std::string> ResolveExistingPath(std::string_view path)
+	{
+		const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
+		if (!widePath.IsOk())
+			return widePath.GetError();
+		// FILE_FLAG_BACKUP_SEMANTICS opens a directory too, and without FILE_FLAG_OPEN_REPARSE_POINT every link is
+		// followed; reading attributes is all that the final path needs
+		const ScopedHandle entry(::CreateFileW(widePath.GetValue().c_str(), FILE_READ_ATTRIBUTES, ReadShareMode,
+			nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+		if (!entry.IsValid())
+			return MakeWindowsError("resolve", path, ::GetLastError());
+		// The length without the terminator on success, else the buffer size that the path needs with it
+		std::wstring finalPath(MAX_PATH, L'\0');
+		for (;;)
+		{
+			const DWORD length = ::GetFinalPathNameByHandleW(entry.Get(), finalPath.data(),
+				static_cast<DWORD>(finalPath.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+			// A volume without a drive letter has no DOS path; never NotFound, so the guard does not step past it
+			if (length == 0)
+			{
+				return MakePathError(
+					ErrorCode::IOError, "resolve", path, Utils::GetWindowsErrorMessage(::GetLastError()));
+			}
+			if (length < finalPath.size())
+			{
+				finalPath.resize(length);
+				return Utils::ToUTF8Path(finalPath);
+			}
+			finalPath.resize(length);
+		}
+	}
+#endif
 
 }

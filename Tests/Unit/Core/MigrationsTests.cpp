@@ -102,10 +102,12 @@ namespace Onyx {
 			return migrated.GetError();
 		}
 
+		// The text, or the error in angle brackets; it never throws, so a CHECK may compare it
 		std::string Write(const JSON& value)
 		{
 			Result<std::string> written = WriteJSON(value);
-			REQUIRE_MESSAGE(written.IsOk(), written.GetError().ToString());
+			if (!written.IsOk())
+				return "<" + written.GetError().ToString() + ">";
 			return std::move(written).GetValue();
 		}
 
@@ -182,7 +184,8 @@ namespace Onyx {
 			{
 				// A current document passes unchanged, without a log line
 				Testing::LogCapture capture;
-				CHECK(Migrate(v2, MigrationTestMigrations) == v2.Value);
+				const JSON migrated = Migrate(v2, MigrationTestMigrations);
+				CHECK(migrated == v2.Value);
 				CHECK(capture.GetEntries().empty());
 			}
 
@@ -244,7 +247,8 @@ namespace Onyx {
 			CHECK(error.Message == "Test.json has FormatVersion 0, older than the oldest version 1 this build reads");
 			document = v0;
 			document["FormatVersion"] = -1;
-			CHECK(MigrateInvalid(document).Code == ErrorCode::ParseError);
+			const Error negative = MigrateInvalid(document);
+			CHECK(negative.Code == ErrorCode::ParseError);
 
 			document = v0;
 			document["Type"] = "Scene";

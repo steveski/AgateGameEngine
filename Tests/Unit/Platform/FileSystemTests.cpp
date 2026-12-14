@@ -5,8 +5,10 @@
 #include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Paths.h"
 #include "Onyx/Platform/Process.h"
+#include "Onyx/Platform/TestWriteGuard.h"
 #include "Support/TempDirectory.h"
 #include "Support/Testing.h"
+#include "Unit/Support/ChildProcess.h"
 
 #include <doctest/doctest.h>
 
@@ -112,10 +114,13 @@ namespace Onyx {
 			return result.IsOk() ? std::string() : result.GetError().ToString();
 		}
 
+		// The code that result failed with, nullopt for a success. It never throws, so a CHECK may compare it: a
+		// throwing helper inside a CHECK has its REQUIRE caught, and the case goes on to its next call (Testing.md §3).
 		template<typename T>
-		ErrorCode GetErrorCode(const Result<T>& result)
+		std::optional<ErrorCode> GetErrorCode(const Result<T>& result)
 		{
-			REQUIRE_FALSE(result.IsOk());
+			if (result.IsOk())
+				return std::nullopt;
 			return result.GetError().Code;
 		}
 
@@ -144,12 +149,14 @@ namespace Onyx {
 			return std::string(contents.GetValue().GetText());
 		}
 
-		// What an open file reads, its size at open from the start, as text
+		// What an open file reads, its size at open from the start, as text, or the error in angle brackets; it never
+		// throws, so a CHECK may compare it
 		std::string ReadOpenedText(const File& file)
 		{
 			std::string text(static_cast<size_t>(file.GetSize()), '\0');
 			const Result<size_t> read = file.ReadAt(0, std::as_writable_bytes(std::span<char>(text)));
-			REQUIRE_MESSAGE(read.IsOk(), DescribeError(read));
+			if (!read.IsOk())
+				return "<" + read.GetError().ToString() + ">";
 			text.resize(read.GetValue());
 			return text;
 		}
@@ -160,24 +167,30 @@ namespace Onyx {
 			REQUIRE_MESSAGE(created.IsOk(), DescribeError(created));
 		}
 
-		// The entry paths of a listing in its order
+		// The entry paths of a listing in its order, or only the error in angle brackets; it never throws, so a CHECK
+		// may compare it
 		std::vector<std::string> ListPaths(std::string_view directory, bool recursive = false)
 		{
 			const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(directory, recursive);
-			REQUIRE_MESSAGE(entries.IsOk(), DescribeError(entries));
+			if (!entries.IsOk())
+				return { "<" + entries.GetError().ToString() + ">" };
 			std::vector<std::string> paths;
 			for (const DirectoryEntry& entry : entries.GetValue())
 				paths.push_back(entry.Path);
 			return paths;
 		}
 
-		// The names in directory that an atomic write of File.txt would give its temporary file
-		size_t CountTemporaryFiles(std::string_view directory)
+		// The names in directory that an atomic write of File.txt would give its temporary file, nullopt when the
+		// directory cannot be listed; it never throws, so a CHECK may compare it
+		std::optional<size_t> CountTemporaryFiles(std::string_view directory)
 		{
+			const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(directory, false);
+			if (!entries.IsOk())
+				return std::nullopt;
 			size_t count = 0;
-			for (const std::string& path : ListPaths(directory))
+			for (const DirectoryEntry& entry : entries.GetValue())
 			{
-				if (path.starts_with(".File.txt.") && path.ends_with(".tmp"))
+				if (entry.Path.starts_with(".File.txt.") && entry.Path.ends_with(".tmp"))
 					++count;
 			}
 			return count;
@@ -330,11 +343,12 @@ namespace Onyx {
 			return isProtected && allowsOnlyOwner;
 		}
 #else
-		// The permission bits of path
-		uint32_t GetMode(const std::string& path)
+		// The permission bits of path, nullopt when stat fails; it never throws, so a CHECK may compare it
+		std::optional<uint32_t> GetMode(const std::string& path)
 		{
 			struct stat status = {};
-			REQUIRE(::stat(path.c_str(), &status) == 0);
+			if (::stat(path.c_str(), &status) != 0)
+				return std::nullopt;
 			return static_cast<uint32_t>(status.st_mode) & 0777u;
 		}
 
@@ -406,7 +420,8 @@ namespace Onyx {
 			});
 		}
 
-		// Writes path with permissions through WriteFileAtomic, AtomicFileWriter and Copy, and returns the three paths
+		// Writes path with permissions through WriteFileAtomic, AtomicFileWriter and Copy, and returns the three paths.
+		// Its REQUIREs stop the case, so it is called as a statement, never inside a CHECK.
 		std::array<std::string, 3> WriteWithEachWriter(
 			const Testing::TempDirectory& directory, FilePermissions permissions)
 		{
@@ -767,7 +782,7 @@ namespace Onyx {
 					Result<Scope<AtomicFileWriter>> writer = AtomicFileWriter::Create(path);
 					REQUIRE(writer.IsOk());
 					REQUIRE(writer.GetValue()->Write(AsBytes("new contents")).IsOk());
-					CHECK(CountTemporaryFiles(directory.GetPath()) == 1);
+					CHECK(CountTemporaryFiles(directory.GetPath()) == 1u);
 				}
 				CHECK(ReadText(path) == "old contents");
 				CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "File.txt" });
@@ -1091,7 +1106,8 @@ namespace Onyx {
 				INFO(path);
 				CHECK(HasOwnerOnlyDACL(path));
 			}
-			CHECK_FALSE(HasOwnerOnlyDACL(WriteWithEachWriter(directory, FilePermissions::Default)[0]));
+			const std::array<std::string, 3> defaultPaths = WriteWithEachWriter(directory, FilePermissions::Default);
+			CHECK_FALSE(HasOwnerOnlyDACL(defaultPaths[0]));
 #else
 			const ScopedUmask processMask(022);
 			for (const std::string& path : WriteWithEachWriter(directory, FilePermissions::Default))
@@ -1410,7 +1426,10 @@ namespace Onyx {
 				== ErrorCode::IOError);
 			CHECK(GetErrorCode(FileSystem::Copy(JoinPath(root, "Missing"), JoinPath(root, "Dir.txt")))
 				== ErrorCode::NotFound);
-			CHECK(GetErrorCode(FileSystem::Copy(file, JoinPath(root, "NoFolder/Copy.txt"))) != ErrorCode::NotFound);
+			const std::optional<ErrorCode> noFolder =
+				GetErrorCode(FileSystem::Copy(file, JoinPath(root, "NoFolder/Copy.txt")));
+			CHECK(noFolder.has_value());
+			CHECK(noFolder != ErrorCode::NotFound);
 
 			// Commit runs once (asserted)
 			{
@@ -1421,13 +1440,247 @@ namespace Onyx {
 			}
 			CHECK(ReadText(JoinPath(root, "Once.txt")).empty());
 
-			// An empty path names nothing, and U+0000 fits in no path
+			// U+0000 fits in no path; the path lies in this case's directory, so a broken check would write nothing
+			// outside it. The empty path, which names no directory of this case, is the child's below.
+			const std::string withNull = JoinPath(root, std::string_view("a\0b", 3));
+			CHECK(GetErrorCode(FileSystem::WriteFileAtomic(withNull, AsBytes("x"))) == ErrorCode::InvalidArgument);
+			CHECK(GetErrorCode(FileSystem::CreateDirectories(withNull)) == ErrorCode::InvalidArgument);
+			CHECK(GetErrorCode(FileSystem::Remove(withNull)) == ErrorCode::InvalidArgument);
+			CHECK(GetErrorCode(FileSystem::RemoveAll(withNull)) == ErrorCode::InvalidArgument);
+			CHECK_FALSE(FileSystem::Exists(JoinPath(root, "a")));
+			CHECK_FALSE(FileSystem::Exists(""));
+		}
+
+		TEST_CASE("FileSystem: Remove, RemoveAll and Move refuse roots and Windows device paths")
+		{
+			// GetRootForm applies the text rules of every OS at once, so these Linux runs prove the Windows forms too
+			using NativeFileSystem::RootForm;
+			struct Case
+			{
+				std::string_view Path;
+				RootForm Form = RootForm::None;
+			};
+			constexpr std::array Cases = {
+				// "/" in every spelling, and the current drive's root on Windows
+				Case{ "/", RootForm::FileSystemRoot },
+				Case{ "//", RootForm::FileSystemRoot },
+				Case{ "///", RootForm::FileSystemRoot },
+				Case{ "/.", RootForm::FileSystemRoot },
+				Case{ "/..", RootForm::FileSystemRoot },
+				Case{ "/x/..", RootForm::FileSystemRoot },
+				Case{ "/x/../..", RootForm::FileSystemRoot },
+				Case{ "\\", RootForm::FileSystemRoot },
+				// Drive roots
+				Case{ "C:/", RootForm::FileSystemRoot },
+				Case{ "c:\\", RootForm::FileSystemRoot },
+				Case{ "C:/x/..", RootForm::FileSystemRoot },
+				Case{ "C:\\x\\..\\..", RootForm::FileSystemRoot },
+				// A drive's working directory, or a directory above it
+				Case{ "C:", RootForm::DriveWorkingDirectory },
+				Case{ "C:.", RootForm::DriveWorkingDirectory },
+				Case{ "c:..", RootForm::DriveWorkingDirectory },
+				Case{ "C:x/..", RootForm::DriveWorkingDirectory },
+				Case{ "C:x/.", RootForm::DriveWorkingDirectory },
+				// Share roots
+				Case{ "//server/share", RootForm::FileSystemRoot },
+				Case{ "//server", RootForm::FileSystemRoot },
+				Case{ "\\\\server\\share\\", RootForm::FileSystemRoot },
+				Case{ "//server/share/x/..", RootForm::FileSystemRoot },
+				// Extended-length forms that name a volume or a share first, at its root
+				Case{ "\\\\?\\C:\\", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\C:", RootForm::FileSystemRoot },
+				Case{ "//?/c:/", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\C:\\x\\..", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\UNC\\server\\share\\", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\unc\\server\\share", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\UNC\\server", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\", RootForm::FileSystemRoot },
+				Case{ "\\\\?\\volume{01234567-89ab-cdef-0123-456789abcdef}", RootForm::FileSystemRoot },
+				// The device and NT namespaces, below a root or not: "\\.\" and "\??\" with either separator, and an
+				// extended-length path that names no drive, share or volume first. Win32 normalizes "\\.\C:\ " to "C:\"
+				// and "\\.\X:\..\UNC\server\share" to a share; "\\?\GLOBALROOT\Device\Mup\server\share\" is a share.
+				Case{ "\\\\.\\C:", RootForm::DeviceNamespace },
+				Case{ "\\\\.\\C:\\ ", RootForm::DeviceNamespace },
+				Case{ "\\\\.\\C:\\x", RootForm::DeviceNamespace },
+				Case{ "\\\\.\\X:\\..\\UNC\\server\\share", RootForm::DeviceNamespace },
+				Case{ "\\\\.\\pipe\\Name", RootForm::DeviceNamespace },
+				Case{ "//./NUL", RootForm::DeviceNamespace },
+				Case{ "\\??\\C:\\", RootForm::DeviceNamespace },
+				Case{ "\\??\\C:\\x", RootForm::DeviceNamespace },
+				// The NT prefix with '/': the second '?' is escaped, so the literal holds no trigraph
+				Case{ "/?\?/UNC/server/share/x", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\x", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\GLOBALROOT\\??\\UNC\\server\\share\\", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\Global\\C:\\", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\HarddiskVolume1\\x", RootForm::DeviceNamespace },
+				Case{ "\\\\?\\Volume{}\\x", RootForm::DeviceNamespace },
+				// Entries below a root, and relative paths, whose absolute form decides
+				Case{ "", RootForm::None },
+				Case{ "/x", RootForm::None },
+				Case{ "/x/../y", RootForm::None },
+				Case{ "C:/x", RootForm::None },
+				Case{ "//server/share/x", RootForm::None },
+				Case{ "\\\\?\\C:\\x", RootForm::None },
+				Case{ "//?/c:/x/", RootForm::None },
+				Case{ "\\\\?\\UNC\\server\\share\\x", RootForm::None },
+				Case{ "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\x", RootForm::None },
+				Case{ "//.x/share/z", RootForm::None },
+				Case{ "x", RootForm::None },
+				Case{ ".", RootForm::None },
+				Case{ "..", RootForm::None },
+				Case{ "../..", RootForm::None },
+				Case{ "C:x", RootForm::None },
+				Case{ "C:x/../y", RootForm::None },
+				Case{ "1:/", RootForm::None },
+			};
+			for (const Case& entry : Cases)
+			{
+				const int form = static_cast<int>(entry.Form);
+				CAPTURE(entry.Path);
+				CAPTURE(form);
+				CHECK(NativeFileSystem::GetRootForm(entry.Path) == entry.Form);
+			}
+
+			// The calls themselves run in a child (rule S3): it gets a write root and a working directory in this
+			// case's directory, so even a refusal that failed could change nothing outside it (the child also aborts
+			// every tree walk)
+			const Testing::TempDirectory directory;
+			const std::string root = JoinPath(directory.GetPath(), "Root");
+			const std::string work = JoinPath(directory.GetPath(), "Work");
+			RequireDirectories(root);
+			RequireDirectories(work);
+			WriteText(JoinPath(work, "Kept.txt"), "kept");
+			const ProcessResult run =
+				Testing::RunDoctestChild("FileSystem: child that passes roots and empty paths to the changing calls",
+					{ EnvironmentVariable{ .Name = std::string(TestWriteGuard::RootsVariable), .Value = root } }, work);
+			CAPTURE(run.Stdout);
+			CAPTURE(run.Stderr);
+			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(run.Exit.Code == 0);
+			CHECK(Testing::Contains(run.Stdout, "1 passed | 0 failed"));
+			CHECK(ListPaths(directory.GetPath(), true) == std::vector<std::string>{ "Root", "Work", "Work/Kept.txt" });
+			CHECK(ReadText(JoinPath(work, "Kept.txt")) == "kept");
+		}
+
+		// The child of the case above. It runs only with the test write guard on at a root below the test output
+		// directory and with an aborting tree-walk hook, so that nothing can be removed even if a refusal failed.
+		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest registers a decorated case statically
+		TEST_CASE("FileSystem: child that passes roots and empty paths to the changing calls" * doctest::skip())
+		{
+			const std::string roots = ReadEnvironmentVariable(TestWriteGuard::RootsVariable).value_or(std::string());
+			REQUIRE_FALSE(roots.empty());
+			const Result<std::string> writeRoot = TestWriteGuard::ResolveRoot(roots);
+			const Result<std::string> output = TestWriteGuard::ResolveRoot(Testing::GetTestOutputDirectory());
+			REQUIRE_MESSAGE(writeRoot.IsOk(), DescribeError(writeRoot));
+			REQUIRE_MESSAGE(output.IsOk(), DescribeError(output));
+			REQUIRE(TestWriteGuard::IsAtOrBelow(writeRoot.GetValue(), output.GetValue()));
+			REQUIRE(writeRoot.GetValue() != output.GetValue());
+			const Result<std::string> workingDirectory = FileSystem::MakeAbsolute(".");
+			REQUIRE_MESSAGE(workingDirectory.IsOk(), DescribeError(workingDirectory));
+			const Result<std::string> physicalWorkingDirectory =
+				TestWriteGuard::ResolveRoot(workingDirectory.GetValue());
+			REQUIRE_MESSAGE(physicalWorkingDirectory.IsOk(), DescribeError(physicalWorkingDirectory));
+			REQUIRE(TestWriteGuard::IsAtOrBelow(physicalWorkingDirectory.GetValue(), output.GetValue()));
+			const ScopedTreeWalkHook abortingHook([](std::string_view) { std::abort(); });
+
+			constexpr std::string_view RootReason = "it names the root of a file system, never an entry of its own";
+			constexpr std::string_view DotReason =
+				"its last segment \".\" names no entry of its own; name the directory itself";
+			constexpr std::string_view DotDotReason =
+				"its last segment \"..\" names no entry of its own; name the directory itself";
+			constexpr std::string_view DriveReason = "it names the working directory of the drive \"C:\", or a "
+													 "directory above it, never an entry of its own; name the "
+													 "directory itself";
+			constexpr std::string_view DeviceNamespace =
+				"the Windows device or NT namespace, where a path can name a whole volume or share; name the entry by "
+				"its drive, share or volume path";
+			const std::string deviceReason = fmt::format("it lies in {}", DeviceNamespace);
+			struct Refusal
+			{
+				std::string Path;
+				std::string Reason;
+			};
+			std::vector<Refusal> refusals = {
+				{ "/", std::string(RootReason) },
+				{ "//", std::string(RootReason) },
+				{ "///", std::string(RootReason) },
+				{ "/.", std::string(DotReason) },
+				{ "/..", std::string(DotDotReason) },
+				{ "/x/..", std::string(DotDotReason) },
+				{ "\\", std::string(RootReason) },
+				{ "C:/", std::string(RootReason) },
+				{ "c:\\", std::string(RootReason) },
+				{ "C:/x/..", std::string(DotDotReason) },
+				{ "C:", std::string(DriveReason) },
+				{ "C:.", std::string(DriveReason) },
+				{ "C:x/..", std::string(DotDotReason) },
+				{ "//server/share", std::string(RootReason) },
+				{ "\\\\server\\share\\", std::string(RootReason) },
+				{ "\\\\?\\C:\\", std::string(RootReason) },
+				{ "\\\\?\\UNC\\server\\share\\", std::string(RootReason) },
+				{ "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\", std::string(RootReason) },
+				// The device and NT namespaces, roots and entries below them alike
+				{ "\\\\.\\C:", deviceReason },
+				{ "\\\\.\\C:\\ ", deviceReason },
+				{ "\\\\.\\C:\\x", deviceReason },
+				{ "\\\\.\\X:\\..\\UNC\\server\\share", deviceReason },
+				{ "\\??\\C:\\", deviceReason },
+				{ "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\", deviceReason },
+				{ "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\", deviceReason },
+				{ "\\\\?\\GLOBALROOT\\??\\UNC\\server\\share\\", deviceReason },
+				// Relative paths that climb from the working directory to "/": a last segment ".." on every OS
+				{ "../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../..",
+					std::string(DotDotReason) },
+			};
+			std::string climb;
+			for (int level = 0; level < 64; ++level)
+				climb += "../";
+			refusals.push_back({ climb, std::string(DotDotReason) });
+			std::string backslashClimb;
+			for (int level = 0; level < 64; ++level)
+				backslashClimb += "..\\";
+#if defined(_WIN32)
+			refusals.push_back({ backslashClimb, std::string(DotDotReason) });
+			// GetFullPathNameW makes a device name a device path (Microsoft's "File path formats on Windows systems"),
+			// which is refused in its absolute form
+			refusals.push_back({ "NUL", fmt::format("its absolute form \"//./NUL\" lies in {}", DeviceNamespace) });
+#else
+			// POSIX reads the whole text as one name, but the rules of every OS apply: on Windows it climbs to a root
+			refusals.push_back({ backslashClimb,
+				fmt::format("it names the root of a file system, \"{}\", never an entry of its own",
+					JoinPath(workingDirectory.GetValue(), backslashClimb)) });
+#endif
+
+			const std::string movedTo = JoinPath(workingDirectory.GetValue(), "Moved");
+			const std::string source = JoinPath(workingDirectory.GetValue(), "Missing.txt");
+			for (const Refusal& refusal : refusals)
+			{
+				CAPTURE(refusal.Path);
+				const auto checkRefusal = [&](const Result<void>& result, std::string_view action) {
+					CHECK(GetErrorCode(result) == ErrorCode::InvalidArgument);
+					if (!result.IsOk())
+					{
+						CHECK(result.GetError().Message
+							== fmt::format("Cannot {} \"{}\": {}", action, refusal.Path, refusal.Reason));
+					}
+				};
+				checkRefusal(FileSystem::Remove(refusal.Path), "remove");
+				checkRefusal(FileSystem::RemoveAll(refusal.Path), "remove");
+				checkRefusal(FileSystem::Move(refusal.Path, movedTo), "move");
+				checkRefusal(FileSystem::Move(source, refusal.Path), "move a file to");
+			}
+
+			// The empty path names nothing: no call resolves it against the working directory
 			CHECK(GetErrorCode(FileSystem::Remove("")) == ErrorCode::NotFound);
 			CHECK(FileSystem::RemoveAll("").IsOk());
-			CHECK_FALSE(FileSystem::Exists(""));
-			CHECK(GetErrorCode(FileSystem::WriteFileAtomic(std::string_view("a\0b", 3), AsBytes("x")))
-				== ErrorCode::InvalidArgument);
+			CHECK(GetErrorCode(FileSystem::Move("", movedTo)) == ErrorCode::NotFound);
+			CHECK(GetErrorCode(FileSystem::Move(source, "")) == ErrorCode::IOError);
 			CHECK(GetErrorCode(FileSystem::CreateDirectories("")) == ErrorCode::IOError);
+			CHECK(GetErrorCode(FileSystem::WriteFileAtomic("", AsBytes("x"))) == ErrorCode::IOError);
+			CHECK_FALSE(FileSystem::Exists(movedTo));
 		}
 
 		TEST_CASE("FileSystem: MakeAbsolute normalizes paths against the working directory")

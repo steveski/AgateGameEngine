@@ -20,17 +20,22 @@ namespace Onyx {
 
 	namespace {
 
+		// The value, or a JSON string with the error in angle brackets, which equals no value a test expects; it never
+		// throws, so a CHECK may compare it
 		JSON Parse(std::string_view text)
 		{
 			Result<JSON> parsed = ParseJSON(text);
-			REQUIRE_MESSAGE(parsed.IsOk(), parsed.GetError().ToString());
+			if (!parsed.IsOk())
+				return JSON("<" + parsed.GetError().ToString() + ">");
 			return std::move(parsed).GetValue();
 		}
 
+		// The text, or the error in angle brackets; it never throws, so a CHECK may compare it
 		std::string Write(const JSON& value)
 		{
 			Result<std::string> text = WriteJSON(value);
-			REQUIRE_MESSAGE(text.IsOk(), text.GetError().ToString());
+			if (!text.IsOk())
+				return "<" + text.GetError().ToString() + ">";
 			return std::move(text).GetValue();
 		}
 

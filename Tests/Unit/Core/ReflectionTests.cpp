@@ -396,10 +396,13 @@ namespace Onyx {
 
 	namespace {
 
+		// The value, or a JSON string with the error in angle brackets, which equals no value a test expects; it never
+		// throws, so a CHECK may compare it
 		JSON Parse(std::string_view text)
 		{
 			Result<JSON> parsed = ParseJSON(text);
-			REQUIRE_MESSAGE(parsed.IsOk(), parsed.GetError().ToString());
+			if (!parsed.IsOk())
+				return JSON("<" + parsed.GetError().ToString() + ">");
 			return std::move(parsed).GetValue();
 		}
 
@@ -427,13 +430,15 @@ namespace Onyx {
 			CheckError(result.GetError(), options.Code, message, pointer);
 		}
 
-		// Reads text into a default instance of T and returns it; the read must succeed
+		// Reads text into a default instance of T and returns it; the read must succeed, and a failed one fails the
+		// case with FAIL_CHECK. It never throws, so a CHECK may compare what it returns (Testing.md §3, S4).
 		template<typename T>
 		T Read(std::string_view text, const JSONReadOptions& options = {})
 		{
 			T instance = {};
 			const Result<void> result = FromJSON(GetTypeInfo<T>(), Parse(text), &instance, options);
-			REQUIRE_MESSAGE(result.IsOk(), result.GetError().ToString());
+			if (!result.IsOk())
+				FAIL_CHECK(result.GetError().ToString());
 			return instance;
 		}
 

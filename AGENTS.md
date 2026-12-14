@@ -116,8 +116,10 @@ in `Scripts/LayeringRules.json`. Every module may include Core; beyond Core:
 - Every change is tested in its own work package. doctest cases mirror the sources
   (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases `"<Type>: <behaviour>"`), one process each.
 - Default labels: `unit editor gpu golden scenario feature export coverage lint vendor`; opt-in: `packaging perf fuzz`.
-- Fixed seeds and no wall clock (rule F9); output only under `build/<preset>/TestOutput/`. An Error log that no
-  `LogCapture` expects fails the test. No retries: a flaky test is a bug.
+- Fixed seeds and no wall clock (rule F9); output only under `build/<preset>/TestOutput/`, which `ONYX_TEST_WRITE_ROOTS`
+  enforces in Platform. An Error log that no `LogCapture` expects fails the test. No retries: a flaky test is a bug.
+- Test safety (Testing.md §3): a case creates, writes, removes, moves or renames only in its `TempDirectory`; no
+  throwing helper in a `CHECK`; a regression proof disables one layer at most, in `TempDirectory` tests, all others on.
 - GPU tests run on lavapipe with validation, and any validation message fails; every gate turns skips into failures.
 - `ONYX_UPDATE_GOLDENS=1` rewrites goldens and still fails; goldens that a change alters belong to its commit (D75).
 - Coverage gates have no allowlist (Arch §16.5): every command, Lua binding, component field and component; from
@@ -168,8 +170,8 @@ From Phase 4 every editor operation is a registered command named `<domain>.<ver
 Before every commit (Arch §17.3; skill `onyx-review` holds the procedure and the verdict format):
 1. The author's `python3 Scripts/RunTests.py --gate wp` is green.
 2. A fresh-context reviewer checks the diff against the WP scope: correctness, contracts, threading, data versus
-   programmer errors, tests present (GPU or golden for visual changes), coverage, naming semantics beyond tidy,
-   layering, determinism, portability (Windows and macOS by inspection), docs, no unowned path touched.
+   programmer errors, tests present (GPU or golden for visual changes), test safety, coverage, naming semantics beyond
+   tidy, layering, determinism, portability (Windows and macOS by inspection), docs, no unowned path touched.
 3. Every binding call in a Feature Test case is followed by a check of its observable effect (D78); a set-then-get
    round trip is never the only check of a field whose effect is observable, and a new field, enumerator, format or
    render feature lands with its `FeatureMatrix` row (D93).

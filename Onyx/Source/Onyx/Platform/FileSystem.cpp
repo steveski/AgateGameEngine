@@ -455,6 +455,79 @@ namespace Onyx {
 				.Hint = "Windows and macOS treat both as one directory, so spell it alike in every path" };
 		}
 
+		// Roots (NativeFileSystem::GetRootForm; Design/Core.md §3.1) ------------------------------------------------
+
+		bool IsRootSeparator(char character)
+		{
+			return character == '/' || character == '\\';
+		}
+
+		bool EqualsIgnoringASCIICase(std::string_view text, std::string_view expected)
+		{
+			return text.size() == expected.size()
+				&& std::equal(text.begin(), text.end(), expected.begin(),
+					[](char left, char right) { return ToASCIIUpper(left) == ToASCIIUpper(right); });
+		}
+
+		// The segments of path split at '/' and '\', without empty ones
+		std::vector<std::string_view> SplitAtSeparators(std::string_view path)
+		{
+			std::vector<std::string_view> segments;
+			size_t start = 0;
+			while (start < path.size())
+			{
+				size_t end = start;
+				while (end < path.size() && !IsRootSeparator(path[end]))
+					++end;
+				if (end > start)
+					segments.push_back(path.substr(start, end - start));
+				start = end + 1;
+			}
+			return segments;
+		}
+
+		// True when segments name the root that their first rootSegments segments name: with "." dropped and each
+		// ".." removing the segment before it, but never one of the root's, no more than rootSegments are left
+		bool StaysAtRoot(const std::vector<std::string_view>& segments, size_t rootSegments)
+		{
+			size_t depth = 0;
+			for (const std::string_view segment : segments)
+			{
+				if (segment == "..")
+				{
+					if (depth > rootSegments)
+						--depth;
+				}
+				else if (segment != ".")
+				{
+					++depth;
+				}
+			}
+			return depth <= rootSegments;
+		}
+
+		// "\\?\" (extended length), "\\.\" (device namespace) or "\??\" (NT), with either separator
+		bool HasDevicePrefix(std::string_view path)
+		{
+			if (path.size() < 4 || !IsRootSeparator(path[0]) || !IsRootSeparator(path[3]))
+				return false;
+			return (IsRootSeparator(path[1]) && (path[2] == '?' || path[2] == '.'))
+				|| (path[1] == '?' && path[2] == '?');
+		}
+
+		// True for the first segment of a "\\?\" path that names a volume or a share, whose root follows it: a drive
+		// ("C:"), a volume GUID ("Volume{...}") or "UNC" (any case); every other one names an object of the NT
+		// namespace ("GLOBALROOT", "Global", "pipe", a device)
+		bool NamesVolumeOrShare(std::string_view segment)
+		{
+			constexpr std::string_view VolumePrefix = "Volume{";
+			const bool isDrive = segment.size() == 2 && IsASCIILetter(segment[0]) && segment[1] == ':';
+			const bool isVolume = segment.size() > VolumePrefix.size() + 1
+				&& EqualsIgnoringASCIICase(segment.substr(0, VolumePrefix.size()), VolumePrefix)
+				&& segment.ends_with('}');
+			return isDrive || isVolume || EqualsIgnoringASCIICase(segment, "UNC");
+		}
+
 		// OS paths --------------------------------------------------------------------------------------------------
 
 		// The '/' form of path for an OS call (NativeFileSystem::ToGenericPath), or InvalidArgument for a path holding
@@ -499,6 +572,63 @@ namespace Onyx {
 			return std::string(entry);
 		}
 
+		// The reason of the refusal of a path in the Windows device or NT namespace (RefuseRoot)
+		constexpr std::string_view DeviceNamespaceReason =
+			"the Windows device or NT namespace, where a path can name a whole volume or share; name the entry by its "
+			"drive, share or volume path";
+
+		// InvalidArgument for a path that Remove, RemoveAll and Move never act on, by the text rules of every OS at
+		// once (NativeFileSystem::GetRootForm): the root of a file system ("/", "C:/", "//server/share", "\\?\C:\" and
+		// the other forms that GetRootForm lists), a drive without a separator whose last segment is empty, "." or ".."
+		// ("C:", "C:.", "C:x/..", the drive's working directory or a directory above it), and every path in the
+		// Windows device or NT namespace ("\\.\...", "\??\...", and a "\\?\" path that names no drive, share or volume
+		// first, such as "\\?\GLOBALROOT\..."). The prepared path is checked, then its absolute form, which a relative
+		// path takes from the working directory: getcwd, or on Windows GetFullPathNameW, which also trims trailing dots
+		// and spaces ("..\..\.. " can name "C:\") and makes a device name a device path ("NUL" is "\\.\NUL"). A
+		// rootless drive path that names the drive's working directory only once Windows trims it ("C: ") is refused
+		// only when that directory is a root. Such paths name no entry of their own, and removing or renaming one could
+		// take a whole volume or share, so the refusal comes before any OS call changes anything (docs/Decisions.md,
+		// 2.amend-4, I-a); only the working directory is read (getcwd, GetFullPathNameW), and an error of that is
+		// returned.
+		Result<void> RefuseRoot(std::string_view action, std::string_view path, std::string_view prepared)
+		{
+			const NativeFileSystem::RootForm form = NativeFileSystem::GetRootForm(prepared);
+			if (form == NativeFileSystem::RootForm::FileSystemRoot)
+			{
+				return MakePathError(ErrorCode::InvalidArgument, action, path,
+					"it names the root of a file system, never an entry of its own");
+			}
+			if (form == NativeFileSystem::RootForm::DriveWorkingDirectory)
+			{
+				return MakePathError(ErrorCode::InvalidArgument, action, path,
+					fmt::format("it names the working directory of the drive {}, or a directory above it, never an "
+								"entry of its own; name the directory itself",
+						QuotePath(prepared.substr(0, 2))));
+			}
+			if (form == NativeFileSystem::RootForm::DeviceNamespace)
+			{
+				return MakePathError(
+					ErrorCode::InvalidArgument, action, path, fmt::format("it lies in {}", DeviceNamespaceReason));
+			}
+			const Result<std::string> absolute = NativeFileSystem::MakeAbsolute(prepared);
+			if (!absolute.IsOk())
+				return absolute.GetError();
+			const NativeFileSystem::RootForm absoluteForm = NativeFileSystem::GetRootForm(absolute.GetValue());
+			if (absoluteForm == NativeFileSystem::RootForm::DeviceNamespace)
+			{
+				return MakePathError(ErrorCode::InvalidArgument, action, path,
+					fmt::format(
+						"its absolute form {} lies in {}", QuotePath(absolute.GetValue()), DeviceNamespaceReason));
+			}
+			if (absoluteForm != NativeFileSystem::RootForm::None)
+			{
+				return MakePathError(ErrorCode::InvalidArgument, action, path,
+					fmt::format("it names the root of a file system, {}, never an entry of its own",
+						QuotePath(absolute.GetValue())));
+			}
+			return {};
+		}
+
 		Error MakeEmptyPathError(ErrorCode code, std::string_view action)
 		{
 			return Error{ .Code = code, .Message = fmt::format("Cannot {} the empty path: it names no file", action) };
@@ -534,9 +664,12 @@ namespace Onyx {
 		}
 
 		// The Create step: ".<name>.<pid>-<counter>.tmp" beside target, created with permissions. A name that is taken,
-		// by a stale file of an earlier process with the same ID, moves on to the next number.
-		Result<TemporaryFile> CreateTemporaryFile(std::string_view target, FilePermissions permissions)
+		// by a stale file of an earlier process with the same ID, moves on to the next number. function names the
+		// public function for the test write guard, which checks target and each temporary file before it is created.
+		Result<TemporaryFile> CreateTemporaryFile(
+			std::string_view function, std::string_view target, FilePermissions permissions)
 		{
+			NativeFileSystem::CheckTreeChange(function, target, NativeFileSystem::TreeChange::Entry);
 			OX_TRY(CheckFaultHook(WriteStep::Create, target));
 			const std::string_view directory = GetParentPath(target);
 			const std::string_view name = TruncateUTF8(GetFileName(target), MaxTemporaryNameBytes);
@@ -545,6 +678,8 @@ namespace Onyx {
 			{
 				const uint64_t number = s_TemporaryFileCounter.fetch_add(1) + 1;
 				std::string path = JoinPath(directory, fmt::format(".{}.{}-{}.tmp", name, processID, number));
+				// Its parent is target's only as text: a target ending in '/' puts it below a link that target names
+				NativeFileSystem::CheckTreeChange(function, path, NativeFileSystem::TreeChange::Entry);
 				Result<NativeHandle> handle = NativeFileSystem::CreateNewFile(path, permissions);
 				if (handle.IsOk())
 					return TemporaryFile{ .Path = std::move(path), .Handle = handle.GetValue() };
@@ -565,7 +700,8 @@ namespace Onyx {
 
 		// The Flush, Replace and SyncDirectory steps. A failure before the rename removes the temporary file, so target
 		// keeps its old bytes; once the rename succeeded, target holds the new ones whatever the last step returns.
-		Result<void> CommitTemporaryFile(TemporaryFile& temporary, std::string_view target)
+		// The test write guard checks target again before the rename, which function names.
+		Result<void> CommitTemporaryFile(std::string_view function, TemporaryFile& temporary, std::string_view target)
 		{
 			Result<void> result = CheckFaultHook(WriteStep::Flush, target);
 			if (result.IsOk())
@@ -576,7 +712,10 @@ namespace Onyx {
 			if (result.IsOk())
 				result = CheckFaultHook(WriteStep::Replace, target);
 			if (result.IsOk())
+			{
+				NativeFileSystem::CheckTreeChange(function, target, NativeFileSystem::TreeChange::Entry);
 				result = NativeFileSystem::Rename(temporary.Path, target, true);
+			}
 			if (!result.IsOk())
 			{
 				DiscardTemporaryFile(temporary);
@@ -641,9 +780,13 @@ namespace Onyx {
 			bool IsListed = false;
 		};
 
-		// Creates directory after its missing parents (CreateDirectories); each level checks what is already there
+		// Creates directory after its missing parents (CreateDirectories); each level checks what is already there. The
+		// test write guard checks each level before its first mkdir, so no parent above the write root is created
+		// either.
 		Result<void> CreateDirectoryTree(const std::string& directory)
 		{
+			NativeFileSystem::CheckTreeChange(
+				"FileSystem::CreateDirectories", directory, NativeFileSystem::TreeChange::Directory);
 			Result<NativeFileSystem::DirectoryCreation> created = NativeFileSystem::MakeDirectory(directory);
 			if (!created.IsOk())
 				return created.GetError();
@@ -706,6 +849,47 @@ namespace Onyx {
 			return Error{ .Code = code, .Message = fmt::format("Cannot {} {}: {}", action, QuotePath(path), reason) };
 		}
 
+		RootForm GetRootForm(std::string_view path)
+		{
+			if (path.empty())
+				return RootForm::None;
+			if (HasDevicePrefix(path))
+			{
+				// "\\.\" and "\??\" reach the device and NT namespaces, and a "\\?\" path that names no volume or
+				// share first the NT namespace too ("\\?\GLOBALROOT\...", "\\?\Global\..."): there a path can name a
+				// volume or a share by forms that the rules below do not model (Win32 normalizes "\\.\C:\ " to "C:\"
+				// and "\\.\X:\..\UNC\server\share" to a share; "\\?\GLOBALROOT\Device\Mup\server\share" is a share)
+				const std::vector<std::string_view> segments = SplitAtSeparators(path.substr(4));
+				const bool isExtendedLength = IsRootSeparator(path[1]) && path[2] == '?';
+				if (!isExtendedLength || segments.empty() || !NamesVolumeOrShare(segments.front()))
+					return RootForm::DeviceNamespace;
+				// Windows passes the rest of "\\?\" as it is, so its root follows the volume ("C:", "Volume{...}") or
+				// the share ("UNC\server\share")
+				const bool isShare = EqualsIgnoringASCIICase(segments.front(), "UNC");
+				return StaysAtRoot(segments, isShare ? 3 : 1) ? RootForm::FileSystemRoot : RootForm::None;
+			}
+			if (IsRootSeparator(path[0]))
+			{
+				// "//server/share" names the share's root; "/x" names a directory below "/", POSIX's root or, on
+				// Windows, the current drive's
+				const bool isShare = path.size() >= 2 && IsRootSeparator(path[1]);
+				return StaysAtRoot(SplitAtSeparators(path), isShare ? 2 : 0) ? RootForm::FileSystemRoot
+																			 : RootForm::None;
+			}
+			if (path.size() >= 2 && IsASCIILetter(path[0]) && path[1] == ':')
+			{
+				if (path.size() > 2 && IsRootSeparator(path[2]))
+					return StaysAtRoot(SplitAtSeparators(path.substr(3)), 0) ? RootForm::FileSystemRoot
+																			 : RootForm::None;
+				// Without a separator the drive's working directory comes first, so a last segment that is empty, "."
+				// or ".." names it or a directory above it, as "." and ".." do
+				const std::vector<std::string_view> segments = SplitAtSeparators(path.substr(2));
+				const bool isAlias = segments.empty() || segments.back() == "." || segments.back() == "..";
+				return isAlias ? RootForm::DriveWorkingDirectory : RootForm::None;
+			}
+			return RootForm::None;
+		}
+
 	}
 
 	namespace FileSystem {
@@ -742,7 +926,8 @@ namespace Onyx {
 			if (target.GetValue().empty())
 				return MakeEmptyPathError(ErrorCode::IOError, "write");
 
-			Result<TemporaryFile> temporary = CreateTemporaryFile(target.GetValue(), permissions);
+			constexpr std::string_view Function = "FileSystem::WriteFileAtomic";
+			Result<TemporaryFile> temporary = CreateTemporaryFile(Function, target.GetValue(), permissions);
 			if (!temporary.IsOk())
 				return temporary.GetError();
 			Result<void> written = WriteTemporaryFile(temporary.GetValue(), target.GetValue(), data);
@@ -751,7 +936,7 @@ namespace Onyx {
 				DiscardTemporaryFile(temporary.GetValue());
 				return written;
 			}
-			return CommitTemporaryFile(temporary.GetValue(), target.GetValue());
+			return CommitTemporaryFile(Function, temporary.GetValue(), target.GetValue());
 		}
 
 		Result<std::vector<DirectoryEntry>> ListDirectory(std::string_view path, bool recursive)
@@ -861,6 +1046,9 @@ namespace Onyx {
 				return target.GetError();
 			if (target.GetValue().empty())
 				return MakeEmptyPathError(ErrorCode::NotFound, "remove");
+			OX_TRY(RefuseRoot("remove", path, target.GetValue()));
+			NativeFileSystem::CheckTreeChange(
+				"FileSystem::Remove", target.GetValue(), NativeFileSystem::TreeChange::Entry);
 			return NativeFileSystem::RemoveEntry(target.GetValue());
 		}
 
@@ -871,6 +1059,10 @@ namespace Onyx {
 				return target.GetError();
 			if (target.GetValue().empty())
 				return {};
+			OX_TRY(RefuseRoot("remove", path, target.GetValue()));
+			// Everything that the removal takes lies below the entry, since no link is followed
+			NativeFileSystem::CheckTreeChange(
+				"FileSystem::RemoveAll", target.GetValue(), NativeFileSystem::TreeChange::Entry);
 			// The OS code walks the tree through open directories, so a link is removed and never followed, also one
 			// that replaces a directory during the removal (NativeFileSystem::RemoveTree)
 			const Result<void> removed = NativeFileSystem::RemoveTree(target.GetValue());
@@ -889,6 +1081,12 @@ namespace Onyx {
 				return MakeEmptyPathError(ErrorCode::NotFound, "move");
 			if (target.GetValue().empty())
 				return MakeEmptyPathError(ErrorCode::IOError, "move a file to");
+			OX_TRY(RefuseRoot("move", from, source.GetValue()));
+			OX_TRY(RefuseRoot("move a file to", to, target.GetValue()));
+			NativeFileSystem::CheckTreeChange(
+				"FileSystem::Move", source.GetValue(), NativeFileSystem::TreeChange::Entry);
+			NativeFileSystem::CheckTreeChange(
+				"FileSystem::Move", target.GetValue(), NativeFileSystem::TreeChange::Entry);
 
 			Result<FileInfo> info = NativeFileSystem::GetInfo(source.GetValue());
 			if (!info.IsOk())
@@ -927,7 +1125,7 @@ namespace Onyx {
 			const ScopedNativeHandle sourceFile(opened.GetValue().Handle);
 			const uint64_t size = opened.GetValue().Size;
 
-			Result<TemporaryFile> temporary = CreateTemporaryFile(target.GetValue(), permissions);
+			Result<TemporaryFile> temporary = CreateTemporaryFile("FileSystem::Copy", target.GetValue(), permissions);
 			if (!temporary.IsOk())
 				return temporary.GetError();
 
@@ -949,7 +1147,7 @@ namespace Onyx {
 				offset += chunk.size();
 			} while (offset < size);
 
-			return CommitTemporaryFile(temporary.GetValue(), target.GetValue());
+			return CommitTemporaryFile("FileSystem::Copy", temporary.GetValue(), target.GetValue());
 		}
 
 		Result<std::string> MakeAbsolute(std::string_view path)
@@ -1031,7 +1229,8 @@ namespace Onyx {
 		if (target.GetValue().empty())
 			return MakeEmptyPathError(ErrorCode::IOError, "write");
 
-		Result<TemporaryFile> temporary = CreateTemporaryFile(target.GetValue(), permissions);
+		Result<TemporaryFile> temporary =
+			CreateTemporaryFile("AtomicFileWriter::Create", target.GetValue(), permissions);
 		if (!temporary.IsOk())
 			return temporary.GetError();
 
@@ -1066,7 +1265,8 @@ namespace Onyx {
 		m_Implementation->HasCommitStarted = true;
 		if (m_Implementation->FirstError.has_value())
 			return *m_Implementation->FirstError;
-		const Result<void> committed = CommitTemporaryFile(m_Implementation->Temporary, m_Implementation->Target);
+		const Result<void> committed =
+			CommitTemporaryFile("AtomicFileWriter::Commit", m_Implementation->Temporary, m_Implementation->Target);
 		if (!committed.IsOk())
 			m_Implementation->FirstError = committed.GetError();
 		return committed;

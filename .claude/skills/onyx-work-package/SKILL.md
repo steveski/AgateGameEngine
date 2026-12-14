@@ -21,7 +21,10 @@ and merges your result. `AGENTS.md` applies in full, its hard rules first.
    It lands an amendment (`N.amend-<k>`) on `main` and rebases your branch; never work around the gap.
 5. Implement the design as written. Where it is wrong or impossible, prove that with an experiment, do the right thing
    and report the deviation with its evidence; the orchestrator records it in `docs/Decisions.md`.
-6. Scratch files go under `build/`, never `/tmp`; downloads only as hard rule 2 allows, and only into `.cache/`.
+6. Scratch files go to `$TMP` inside the repository (`build/<preset>/TestOutput/Tmp/`; export `TMPDIR=$TMP` for tools
+   that write temporary files), never `/tmp`; downloads only as hard rule 2 allows, and only into `.cache/`. Your own
+   file commands in the shell (`rm`, `mv`, `cp`, `mkdir`, redirections) create, change or delete files only below the
+   checkout's `build/` and `.cache/` directories, never through a variable that may be empty (Testing.md §3, S1).
 7. Report only checks that you ran, with their real results.
 
 ## Start
@@ -72,6 +75,19 @@ and merges your result. `AGENTS.md` applies in full, its hard rules first.
 - A marker that names your own WP is yours: remove it and make the test pass; the wp gate fails on it in your
   worktree. A marker that names a merged WP fails the wp gate, and any marker fails the phase gate.
 - Expected error logs are declared with `LogCapture`; tests write only under `build/<preset>/TestOutput/`.
+- Test safety (Testing.md §3). S1: a test case changes the tree only inside its `Testing::TempDirectory`: a call that
+  changes the tree (creates, writes, removes, moves or renames: `FileSystem::WriteFileAtomic`, `Copy`,
+  `CreateDirectories`, `Remove`, `RemoveAll`, `Move`, `AtomicFileWriter`, a helper child's writes) gets only paths
+  inside it, while the test support's own outputs stay in the directories of Testing.md §2.4 below
+  `build/<preset>/TestOutput/`; a refusal test names a path outside its `TempDirectory` only while the process's write
+  root is narrowed to that `TempDirectory`, which it `REQUIRE`s first; your shell commands follow rule 6 above. S2: to
+  prove that a regression test fails with the old behaviour, never disable, revert or weaken a safety check (the root
+  refusal, the test write guard, the `O_NOFOLLOW` tree walk, the `.` and `..` refusal) unless the experiment is
+  confined: it runs only `TempDirectory` tests, every other layer stays on, and it never disables two at once. S3: a
+  test that needs a root or an outside path keeps the write root and the outside target in one `TempDirectory`, and
+  removes or moves a file-system root only where the test write guard is active and narrowed (`REQUIRE` it first) and
+  a `NativeFileSystem::SetTreeWalkHook` hook that calls `std::abort()` is installed. S4: a helper that a `CHECK` calls
+  never throws, so it holds no `REQUIRE` or `FAIL`.
 
 ## Before the handoff
 

@@ -200,10 +200,16 @@ namespace Onyx {
 			const JSON parsed = Parse(written.GetValue());
 			JSONObjectReader reader(parsed, "", "Owner", ErrorCode::ParseError);
 
-			const auto readBits = [&reader](std::string_view key, double minimum, double maximum) {
+			// The bits read, or nullopt after a failed check: it never throws, so a CHECK may compare it
+			const auto readBits = [&reader](
+									  std::string_view key, double minimum, double maximum) -> std::optional<uint32_t> {
 				float value = 0.0f;
 				const Result<void> read = reader.Read(key, value, minimum, maximum);
-				REQUIRE_MESSAGE(read.IsOk(), read.GetError().ToString());
+				if (!read.IsOk())
+				{
+					FAIL_CHECK(read.GetError().ToString());
+					return std::nullopt;
+				}
 				return std::bit_cast<uint32_t>(value);
 			};
 			float value = 0.0f;

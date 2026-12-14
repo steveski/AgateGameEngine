@@ -20,8 +20,9 @@ Pre-checks (a failed pre-check fails its step before CTest runs):
     normalized), the list that its generated <build>/Tests/<Target>-<Label>-Properties.cmake assigns, and every test
     of a label carries that label's one list, which cmake/OnyxTesting.cmake also gives the helper, script and
     ox_apply_test_label registrations (Arch D82, T19);
-  - every test sets TMPDIR, XDG_CACHE_HOME and ONYX_SETTINGS_DIR and, on a device-creating label,
-    MESA_SHADER_CACHE_DIR inside its preset's TestOutput/, and PYTHONDONTWRITEBYTECODE (Testing.md §2.3, Arch D110);
+  - every test sets TMPDIR, XDG_CACHE_HOME, ONYX_SETTINGS_DIR, ONYX_TEST_WRITE_ROOTS (the test write guard's root)
+    and, on a device-creating label, MESA_SHADER_CACHE_DIR at or below its preset's TestOutput/, and
+    PYTHONDONTWRITEBYTECODE (Testing.md §2.3, Arch D110);
     a sanitizer build sets its sanitizer's options, and ASAN_OPTIONS says detect_leaks=1 on the labels that create no
     Vulkan device and detect_leaks=0 on the others (Arch D61);
   - the empty-selection rule (Arch D106, T27): a selected label without a registered test passes only until its
@@ -322,10 +323,12 @@ ENVIRONMENT_OPERATIONS: Final = frozenset(
 )
 """The operations of CTest's ENVIRONMENT_MODIFICATION entries ("NAME=op:value")."""
 
-TEST_OUTPUT_VARIABLES: Final = ("TMPDIR", "XDG_CACHE_HOME", "ONYX_SETTINGS_DIR")
-"""Variables that every test sets to a path inside its preset's TestOutput/ (Testing.md §2.3, Arch D110)."""
+TEST_OUTPUT_VARIABLES: Final = ("TMPDIR", "XDG_CACHE_HOME", "ONYX_SETTINGS_DIR", "ONYX_TEST_WRITE_ROOTS")
+"""Variables that every test sets to a path at or below its preset's TestOutput/ (Testing.md §2.3, Arch D110); the
+test write guard's root is TestOutput/ itself, so a list that lost it fails here even when every test agrees with its
+property file."""
 DEVICE_TEST_OUTPUT_VARIABLES: Final = ("MESA_SHADER_CACHE_DIR",)
-"""Variables that every test of a device-creating label sets to a path inside TestOutput/ as well."""
+"""Variables that every test of a device-creating label sets to a path at or below TestOutput/ as well."""
 PATH_VARIABLES: Final = frozenset(TEST_OUTPUT_VARIABLES + DEVICE_TEST_OUTPUT_VARIABLES)
 SANITIZER_OPTION_VARIABLES: Final = frozenset({"ASAN_OPTIONS", "UBSAN_OPTIONS", "LSAN_OPTIONS", "TSAN_OPTIONS"})
 ADDRESS_SANITIZER: Final = "Address;Undefined"
@@ -1812,7 +1815,7 @@ def required_environment_problems(
     for variable in required:
         entry = single_set(variable)
         if entry is None:
-            problems.append(f"'{test.name}' does not set {variable} (it must be set inside "
+            problems.append(f"'{test.name}' does not set {variable} (it must be set at or below "
                             f"{facts.test_output.as_posix()}/, Testing.md §2.3)")
         elif not _inside(entry.value, facts.test_output):
             problems.append(f"'{test.name}' sets {variable} to {entry.value}, outside its preset's "
@@ -4821,6 +4824,7 @@ def _fixture_environment(test_output: Path, label: LabelInfo, sanitize: str) -> 
         f"XDG_CACHE_HOME=set:{output}/Cache",
         f"ONYX_SETTINGS_DIR=set:{output}/Settings/CTest",
         f"TMPDIR=set:{output}/Tmp",
+        f"ONYX_TEST_WRITE_ROOTS=set:{output}",
         "PYTHONDONTWRITEBYTECODE=set:1",
     ]
     if label.name in _LAVAPIPE_LABELS:
@@ -5955,6 +5959,13 @@ def _case_environment_precheck(fixture: _Fixture) -> None:
         ("TmpOutside", 1, lambda entries: [("TMPDIR=set:/tmp" if entry.startswith("TMPDIR=") else entry)
                                            for entry in entries],
          "'Lint: passes' sets TMPDIR to /tmp, outside its preset's"),
+        ("NoWriteRoot", 2, lambda entries: [entry for entry in entries
+                                            if not entry.startswith("ONYX_TEST_WRITE_ROOTS=")],
+         "'Unit: passes' does not set ONYX_TEST_WRITE_ROOTS"),
+        ("WriteRootOutside", 1, lambda entries: [("ONYX_TEST_WRITE_ROOTS=set:/"
+                                                  if entry.startswith("ONYX_TEST_WRITE_ROOTS=") else entry)
+                                                 for entry in entries],
+         "'Lint: passes' sets ONYX_TEST_WRITE_ROOTS to /, outside its preset's"),
         ("StrayAsan", 2, lambda entries: entries + ["ASAN_OPTIONS=set:detect_leaks=1"],
          "'Unit: passes' sets ASAN_OPTIONS, which a build with OX_SANITIZE '' does not use"),
     ]
@@ -5970,6 +5981,27 @@ def _case_environment_precheck(fixture: _Fixture) -> None:
         _expect_equal(result, "Failed", f"{name}: the Environment check")
         _expect_in(fragment, messages, name)
         _expect(not any("--output-junit" in call for call in world.calls), f"{name}: CTest does not run")
+
+    # A cmake/OnyxTesting.cmake that lost the test write guard's root gives it to no list, so every test agrees with
+    # its property file (T19), and only the variables that every test must set find it
+    root, world, output = world_for("NoWriteRootAnywhere")
+    fake = world.preset(DEFAULT_PRESET)
+    for test in fake.tests:
+        label = world.labels.get(test.label)
+        assert label is not None
+        test.environment = [entry for entry in _fixture_environment(output, label, "")
+                            if not entry.startswith("ONYX_TEST_WRITE_ROOTS=")]
+        if test.target is not None:
+            fake.property_overrides[(test.target, test.label)] = test.environment
+    run = _run(root, world, fixture.git(root), "--labels", "gpu,lint,unit")
+    _expect_code(run, EXIT_FAILED, "a test write guard root that no list sets")
+    result, messages = _check_messages(_step_document(run.summary(), 0), "Environment")
+    _expect_equal(result, "Failed", "NoWriteRootAnywhere: the Environment check")
+    for name in ("GPU: draws", "Lint: passes", "Unit: passes"):
+        _expect_in(f"'{name}' does not set ONYX_TEST_WRITE_ROOTS (it must be set at or below", messages,
+                   "NoWriteRootAnywhere")
+    _expect("differs from" not in messages and "assign different lists" not in messages,
+            f"NoWriteRootAnywhere: every list agrees with its property file: {messages}")
 
     root, world, output = world_for("RawAddTest")
     world.add(DEFAULT_PRESET, _FakeTest("Lint: raw add_test", "lint", has_environment=False))

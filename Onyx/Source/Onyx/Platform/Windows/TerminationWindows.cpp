@@ -1,5 +1,6 @@
 #include "oxpch.h"
 
+#include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Termination.h"
 #include "Onyx/Platform/Windows/UTF16.h"
 
@@ -68,6 +69,9 @@ namespace Onyx::Termination {
 			Result<std::wstring> path = Utils::ToExtendedPath(file);
 			if (!path.IsOk())
 				return path.GetError();
+			// The test write guard (Platform/TestWriteGuard.h) checks the files here: the handler that deletes them
+			// does no other work
+			NativeFileSystem::CheckTreeChange("Termination::Install", file, NativeFileSystem::TreeChange::Entry);
 			state->Files.push_back(std::move(path).GetValue());
 		}
 		state->ExitCode = exitCode;

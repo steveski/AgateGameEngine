@@ -1,5 +1,6 @@
 #include "oxpch.h"
 
+#include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Termination.h"
 
 #include <signal.h>
@@ -69,6 +70,10 @@ namespace Onyx::Termination {
 
 	Result<void> Install(std::vector<std::string> filesToRemove, int exitCode)
 	{
+		// The test write guard (Platform/TestWriteGuard.h) checks the files here: the handler that unlinks them must
+		// stay async-signal-safe
+		for (const std::string& file : filesToRemove)
+			NativeFileSystem::CheckTreeChange("Termination::Install", file, NativeFileSystem::TreeChange::Entry);
 		Scope<TerminationState> state = CreateScope<TerminationState>();
 		state->Files = std::move(filesToRemove);
 		state->Paths.reserve(state->Files.size());

@@ -119,17 +119,21 @@ namespace Onyx {
 		constexpr uint32_t Float32Bits1e7 = 0x4B189680;
 		constexpr uint32_t Float32Bits1e16 = 0x5A0E1BCA;
 
+		// The text, or the error in angle brackets; it never throws, so a CHECK may compare it
 		std::string WriteCompact(const JSON& value)
 		{
 			Result<std::string> written = WriteJSONCompact(value);
-			REQUIRE_MESSAGE(written.IsOk(), written.GetError().ToString());
+			if (!written.IsOk())
+				return "<" + written.GetError().ToString() + ">";
 			return std::move(written).GetValue();
 		}
 
+		// The text, or the error in angle brackets; it never throws, so a CHECK may compare it
 		std::string WriteCanonical(const JSON& value)
 		{
 			Result<std::string> written = WriteJSON(value);
-			REQUIRE_MESSAGE(written.IsOk(), written.GetError().ToString());
+			if (!written.IsOk())
+				return "<" + written.GetError().ToString() + ">";
 			return std::move(written).GetValue();
 		}
 
@@ -156,11 +160,15 @@ namespace Onyx {
 			std::string Text = {};
 		};
 
+		// A text that is no number reads back as NaN with the reason in angle brackets; it never throws, so a CHECK may
+		// compare it
 		RereadNumber Reread(std::string_view text)
 		{
 			Result<JSON> parsed = ParseJSON(text);
-			REQUIRE_MESSAGE(parsed.IsOk(), parsed.GetError().ToString());
-			REQUIRE(parsed.GetValue().is_number());
+			if (!parsed.IsOk())
+				return { std::numeric_limits<double>::quiet_NaN(), "<" + parsed.GetError().ToString() + ">" };
+			if (!parsed.GetValue().is_number())
+				return { std::numeric_limits<double>::quiet_NaN(), "<not a number>" };
 			return { parsed.GetValue().get<double>(), WriteCompact(parsed.GetValue()) };
 		}
 
@@ -296,7 +304,9 @@ namespace Onyx {
 			{
 				const float value = std::bit_cast<float>(bits);
 				CAPTURE(bits);
-				CHECK(std::bit_cast<uint32_t>(RoundTripThroughText(value)) == GetExpectedBits(value));
+				// RoundTripThroughText stops the case when the text does not read back, so it runs as a statement
+				const float roundTripped = RoundTripThroughText(value);
+				CHECK(std::bit_cast<uint32_t>(roundTripped) == GetExpectedBits(value));
 			}
 
 			// Random bit patterns cover every exponent, subnormals included; non-finite patterns are skipped

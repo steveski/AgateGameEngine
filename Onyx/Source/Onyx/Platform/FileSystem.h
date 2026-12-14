@@ -20,8 +20,19 @@
 // every path in its "\\?\" extended-length form (Core.md §6), so nothing here throws. Errors name the path, and IOError
 // carries the OS message. GetInfo, Exists, ListDirectory, Remove, RemoveAll and Move act on the entry that a path
 // names: a trailing '/' is ignored ("Link/" names the link, which only ListDirectory follows), and a path whose last
-// segment is "." or ".." names no entry of its own and fails with InvalidArgument on every OS (Exists is false). Every
-// function and every reading member is thread-safe unless its comment says otherwise. Never setlocale (Assets A1).
+// segment is "." or ".." names no entry of its own and fails with InvalidArgument on every OS (Exists is false).
+// Remove, RemoveAll and Move also refuse with InvalidArgument, by the text rules of every OS at once, a path that names
+// the root of a file system ("/", "//", "/x/..", "C:/", "//server/share", "\\?\C:\", "\\?\UNC\server\share\",
+// "\\?\Volume{...}\"), a drive without a separator whose last segment is empty, "." or ".." ("C:", "C:.", "C:x/.."),
+// every path in the Windows device or NT namespace ("\\.\...", "\??\...", and a "\\?\" path that names no drive,
+// share or volume first, such as "\\?\GLOBALROOT\..."), and a relative path whose absolute form is one of these. The
+// refusal comes before any OS call changes anything: a relative path is first made absolute, which reads the working
+// directory, and an error of that read is returned (Core.md §3.1; docs/Decisions.md, 2.amend-4, I-a). Outside Dist,
+// WriteFileAtomic, Copy, CreateDirectories, Remove, RemoveAll, Move and AtomicFileWriter's Create and Commit, which
+// create, replace or remove entries, first pass the test write guard (Platform/TestWriteGuard.h): while the
+// environment variable ONYX_TEST_WRITE_ROOTS names a directory, a change outside it, the path resolved as the OS
+// call will resolve it, ends the process with std::abort() before it happens. Every function and every reading
+// member is thread-safe unless its comment says otherwise. Never setlocale (Assets A1).
 namespace Onyx {
 
 	// Permissions of a file Onyx creates
@@ -92,18 +103,21 @@ namespace Onyx {
 		// Creates the directory at path and its missing parents. An existing directory, or a symbolic link to one (as
 		// mkdir -p accepts it), succeeds; any other existing entry fails with IOError.
 		Result<void> CreateDirectories(std::string_view path);
-		// Removes the file, symbolic link (never its target) or empty directory at path; NotFound when nothing is there
+		// Removes the file, symbolic link (never its target) or empty directory at path; NotFound when nothing is
+		// there, InvalidArgument for a file-system root or a Windows device path (above)
 		Result<void> Remove(std::string_view path);
 		// Removes path and, for a directory, everything below it, never following a symbolic link (the link is removed,
-		// its target is kept). Nothing at path succeeds. Windows retries each removal 20 times 50 ms apart on sharing,
-		// access and lock violations, then fails with IOError, also while a reader holds a file below path open, whose
-		// deletion waits for the reader (KI-2.4-7).
+		// its target is kept). Nothing at path succeeds. A file-system root or a Windows device path fails with
+		// InvalidArgument before anything is removed (above). Windows retries each removal 20 times 50 ms apart on
+		// sharing, access and lock violations, then fails with IOError, also while a reader holds a file below path
+		// open, whose deletion waits for the reader (KI-2.4-7).
 		Result<void> RemoveAll(std::string_view path);
 		// Renames from to to on one volume: a file replaces a file at to atomically, as WriteFileAtomic replaces its
 		// target, so a reader that holds to open keeps the old file (on a Windows volume without POSIX rename semantics
-		// that replace fails with IOError after the retries, KI-2.4-4); a directory needs to to be absent. Windows
-		// retries 20 times 50 ms apart on sharing, access and lock violations (a running game holding files,
-		// Export.md §2.1), then fails with IOError.
+		// that replace fails with IOError after the retries, KI-2.4-4); a directory needs to to be absent. A
+		// file-system root or a Windows device path at either path fails with InvalidArgument (above). Windows
+		// retries 20 times 50 ms apart on sharing, access and lock violations (a running game holding files, Export.md
+		// §2.1), then fails with IOError.
 		Result<void> Move(std::string_view from, std::string_view to);
 		// Copies the regular file from to to, atomically as WriteFileAtomic does and with permissions (the source's
 		// mode is not copied); the parent directory of to must exist. A directory, symbolic link (never followed) or

@@ -48,8 +48,8 @@ defines both as empty macros, also through `vulkan.h` (write `nearClip`, `farCli
 **Acronyms (Onyx, `docs/Architecture.md` D87).** The list, mirrored by `Scripts/Acronyms.json` (authoritative for the
 tools: Core's reflected-name assertion and lint rule F14 both read it):
 
-`AABB AO API CLI CPU CRC CSM DFG DPI ELF EV FNV GPU GTAO GUI HDR IBL ID IO JSON LUT MCP MSAA OS PBR PCF PNG RHI RNG RPC
-SDF SDK SHA SRGB TCP UI URL UTF UUID VFS`
+`AABB AO API ASCII CLI CPU CRC CSM DFG DPI ELF EV FNV GPU GTAO GUI HDR IBL ID IO JSON LUT MCP MSAA OS PBR PCF PNG RHI
+RNG RPC SDF SDK SHA SRGB TCP UI URL UTF UUID VFS`
 
 - Written exactly so in PascalCase and in camelCase after the first word: `GPUTimerPool`, `ToJSON`, `SRGBToLinear`,
   `FNV1a64`, `IOError`, `ScriptAPI`; a camelCase name that starts with one writes it in lower case: `jsonText`,
@@ -186,6 +186,9 @@ fine everywhere).
 
 ## 8. Changes
 
+- **2026-12-14, orchestrator amendment 2.amend-4:** `ASCII` joins the §1 list and `Scripts/Acronyms.json`, because
+  Platform's `IsASCIILetter` and `ToASCIIUpper` (WP 2.4) and the amendment's `EqualsIgnoringASCIICase` write it as an
+  acronym (`docs/Decisions.md`, 2.amend-4); no other rule changed.
 - **2026-12-03, WP 2.0:** §4 gains the rule that every class-type member of a public aggregate has an explicit default
   member initializer (`std::string Message = {};`), because GCC 16 and Clang 23 with `-Wextra` and warnings as errors
   reject aggregate and designated initializers that omit such a member (`docs/Decisions.md`, "2026-12-03 — WP 2.0

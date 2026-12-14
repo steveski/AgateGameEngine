@@ -132,6 +132,82 @@ namespace Onyx::NativeFileSystem {
 	// '/'): POSIX joins a relative path to getcwd(); Windows uses GetFullPathNameW, which also resolves "C:x" and "\x"
 	Result<std::string> MakeAbsolute(std::string_view path);
 
+	// How a path names what Remove, RemoveAll and Move refuse before any OS call changes anything (Design/Core.md §3.1;
+	// docs/Decisions.md, 2.amend-4, I-a)
+	enum class RootForm : uint8_t
+	{
+		None = 0,
+		// The root of a file system: "/", "C:/", "//server/share", "\\?\C:\" and the other forms of GetRootForm
+		FileSystemRoot,
+		// "C:", "C:." or "C:x/..": the working directory of a Windows drive, or a directory above it, by an alias
+		DriveWorkingDirectory,
+		// A path in the Windows device or NT namespace ("\\.\C:\x", "\??\C:\", "\\?\GLOBALROOT\..."), where a path can
+		// name a whole volume or share by forms that GetRootForm does not model, so every such path is refused
+		DeviceNamespace
+	};
+	// How path names a root, by the text rules of every OS at once, so that a path refused on one OS is refused on all
+	// and the Linux tests prove the Windows forms: '/' and '\' both separate, and "." and ".." segments are resolved as
+	// text, never above the root. FileSystemRoot for "/" in every spelling ("//", "/x/..", "\", the current drive's
+	// root on Windows), a drive root ("C:/", "c:\"), a share root ("//server/share", "//server", "\\server\share\") and
+	// a "\\?\" path that ends at the root of the volume or share that its first segment names ("\\?\C:\", "\\?\C:",
+	// "//?/c:/", "\\?\UNC\server\share\", "\\?\Volume{...}\"); DriveWorkingDirectory for a drive without a separator
+	// whose last segment is empty, "." or ".." ("C:", "C:..", "C:x/."); DeviceNamespace for every path that starts with
+	// "\\.\" or "\??\" (either separator), and for a "\\?\" path whose first segment is no drive ("C:"), no
+	// "Volume{...}" and no "UNC" ("\\?\GLOBALROOT\...", "\\?\Global\...", "\\?\"), whatever follows. A relative path is
+	// None: its absolute form decides (FileSystem.cpp). Pure; defined in FileSystem.cpp.
+	RootForm GetRootForm(std::string_view path);
+
+	// What a FileSystem function changes at a path, for the test write guard (CheckTreeChange)
+	enum class TreeChange : uint8_t
+	{
+		// Creates, replaces or removes the entry at the path itself, never following a link there (unlink, rmdir,
+		// rename, open with O_CREAT | O_EXCL): Remove, RemoveAll, Move, an atomic write's temporary file and its
+		// replace, and the files of Termination::Install
+		Entry = 0,
+		// Creates the directory at the path (mkdir, which never follows a link there): CreateDirectories, which may
+		// create the write root itself
+		Directory,
+		// Creates or appends to what the path names, following a link there, a dangling one too (open with O_CREAT
+		// and without O_EXCL, CreateFileW with OPEN_ALWAYS): the log file's append hook
+		FollowedEntry
+	};
+	// The test write guard (Design/Testing.md §2.3; Platform/TestWriteGuard.h): while the environment variable
+	// ONYX_TEST_WRITE_ROOTS, read on every call, names a directory, a change outside it ends the process before the
+	// change: one Critical line naming function, path as given, its resolved form and the root, a flush of the log and
+	// std::abort(). The change is inside when ResolveTreeChange(path, change) lies below the resolved root by whole
+	// segments, or is the root itself for a Directory change; a path or root that cannot be resolved counts as outside.
+	// Unset or empty, nothing is checked; nothing in Dist. Thread-safe while no thread writes the environment.
+	// Defined in TestWriteGuard.cpp.
+	void CheckTreeChange(std::string_view function, std::string_view path, TreeChange change);
+#ifndef OX_DIST
+	// The physical form of the entry that change at path would create, replace or remove, resolved as the OS call
+	// resolves it (Design/Testing.md §2.3): path made absolute (MakeAbsoluteForResolution), then its parent's longest
+	// existing prefix resolved through every link (ResolveExistingPath) and the parent's other segments and the last
+	// segment appended as text; a root, a last segment "." or ".." and a trailing '/' that the absolute form keeps name
+	// a directory by an alias, so the whole path is resolved that way. A FollowedEntry that is a symbolic link resolves
+	// to its target. An error, which the guard counts as outside, for a path holding U+0000, a "." or ".." segment
+	// after the existing prefix, which the OS would resolve only once that prefix exists, a link at a FollowedEntry
+	// whose target does not exist, and every failure of the OS calls but NotFound. Thread-safe. Defined in
+	// TestWriteGuard.cpp.
+	Result<std::string> ResolveTreeChange(std::string_view path, TreeChange change);
+	// path made absolute without changing what the OS call resolves it to, '/'-separated. POSIX joins a relative path
+	// to getcwd(), collapses repeated '/' and keeps every "." and ".." segment, which the kernel resolves through
+	// links, and a trailing '/', which makes the kernel resolve a link at the last segment. Windows gives the '/' form
+	// of exactly the "\\?\" path that every Windows call receives (Utils::ToExtendedPath): MakeAbsolute(path), with
+	// "." and ".." removed as text and a rootless path resolved by GetFullPathNameW, which also trims trailing dots
+	// and spaces, except that an input already in the "\\?\" or "\\.\" form keeps its trailing separator, which
+	// Windows receives too. Every other trailing separator is dropped as text before any call, so on Windows the call
+	// acts on a link at the last segment itself ("C:/x/Link/" gives "C:/x/Link"), and only a root keeps its '/'.
+	// Errors are those of MakeAbsolute.
+	Result<std::string> MakeAbsoluteForResolution(std::string_view path);
+	// The physical path of the existing entry at path, every link on it and at it followed and "." and ".." resolved as
+	// the OS resolves them, '/'-separated: realpath (POSIX); CreateFileW with FILE_FLAG_BACKUP_SEMANTICS and
+	// GetFinalPathNameByHandleW with VOLUME_NAME_DOS (Windows). NotFound when nothing is there or a directory on the
+	// path is missing or a file (ENOENT, ENOTDIR; the Windows not-found errors), a dangling link included; IOError for
+	// every other failure (EACCES, ELOOP, ENAMETOOLONG, a volume without a drive letter).
+	Result<std::string> ResolveExistingPath(std::string_view path);
+#endif
+
 	// path in double quotes for a message: a control character or an ill-formed UTF-8 byte becomes \xNN, and a path
 	// beyond 4,096 bytes is cut at a UTF-8 boundary with "...", so every message stays valid UTF-8 (log entries, RPC
 	// errors). Defined in FileSystem.cpp.

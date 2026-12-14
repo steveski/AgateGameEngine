@@ -4,6 +4,7 @@
 #include "Onyx/Core/Result.h"
 #include "Onyx/Platform/FileSystem.h"
 #include "Onyx/Platform/Process.h"
+#include "Onyx/Platform/TestWriteGuard.h"
 #include "Support/TempDirectory.h"
 #include "Support/Testing.h"
 #include "Unit/Support/ChildProcess.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -54,6 +56,30 @@ namespace Onyx::Testing {
 			const Result<Buffer> buffer = FileSystem::ReadFile(path);
 			return buffer.IsOk() ? std::string(buffer.GetValue().GetText()) : std::string();
 		}
+
+		// Narrows the test write guard (Platform/TestWriteGuard.h) to directory for a scope and restores the earlier
+		// root
+		class ScopedWriteRoot
+		{
+		public:
+			explicit ScopedWriteRoot(std::string_view directory)
+				: m_Previous(ReadEnvironmentVariable(TestWriteGuard::RootsVariable))
+			{
+				const Result<void> written = WriteEnvironmentVariable(TestWriteGuard::RootsVariable, directory);
+				REQUIRE_MESSAGE(written.IsOk(), DescribeError(written));
+			}
+			~ScopedWriteRoot()
+			{
+				const std::optional<std::string_view> previous =
+					m_Previous.has_value() ? std::optional<std::string_view>(*m_Previous) : std::nullopt;
+				CHECK(WriteEnvironmentVariable(TestWriteGuard::RootsVariable, previous).IsOk());
+			}
+
+			ScopedWriteRoot(const ScopedWriteRoot&) = delete;
+			ScopedWriteRoot& operator=(const ScopedWriteRoot&) = delete;
+		private:
+			std::optional<std::string> m_Previous;
+		};
 
 		// True when path is "<TestOutput>/Temp/<name>-<pid>-<number>" with a pid other than this process's
 		bool IsChildDirectory(std::string_view path, std::string_view name, uint32_t number)
@@ -143,7 +169,8 @@ namespace Onyx::Testing {
 				const std::vector<std::string> lines = SplitLines(run.Stdout);
 				REQUIRE(lines.size() == 1);
 				const std::string& path = lines[0];
-				CHECK(IsChildDirectory(path, "TempDirectoryHelper", 1));
+				// Rule S1: only a child's TempDirectory reaches RemoveAll below
+				REQUIRE(IsChildDirectory(path, "TempDirectoryHelper", 1));
 				CHECK(run.Exit.Kind == ProcessExitKind::Exited);
 				if (mode == "Pass")
 				{
@@ -168,7 +195,7 @@ namespace Onyx::Testing {
 				lines.begin(), lines.end(), [&](const std::string& text) { return text.starts_with(Marker); });
 			REQUIRE(line != lines.end());
 			const std::string path = line->substr(Marker.size());
-			CHECK(IsChildDirectory(path, "TempDirectory_child_that_fails_a_check", 1));
+			REQUIRE(IsChildDirectory(path, "TempDirectory_child_that_fails_a_check", 1));
 			CHECK(Contains(child.Stderr, "Kept the temporary directory of the failing test: " + path));
 			CHECK(ReadText(JoinPath(path, "Marker.txt")) == MarkerText);
 			CHECK(FileSystem::RemoveAll(path).IsOk());
@@ -209,13 +236,29 @@ namespace Onyx::Testing {
 			REQUIRE_MESSAGE(copied.IsOk(), DescribeError(copied));
 			CHECK(ReadText(changed) == readme);
 
-			// A missing source is NotFound; paths that fail ValidateProjectPath fail with its code
-			CHECK(directory.CopyFrom("Tests/Data/Platform/Support/Missing").GetError().Code == ErrorCode::NotFound);
-			CHECK(directory.CopyFrom("../Outside").GetError().Code == ErrorCode::PathOutsideProject);
-			CHECK(directory.CopyFrom("/Outside").GetError().Code == ErrorCode::PathOutsideProject);
-			CHECK(directory.CopyFrom(TreeFixture, "../Outside").GetError().Code == ErrorCode::PathOutsideProject);
-			CHECK(directory.CopyFrom("Tests\\Data").GetError().Code == ErrorCode::InvalidArgument);
-			CHECK(directory.CopyFrom(TreeFixture, "Copies//Tree").GetError().Code == ErrorCode::InvalidArgument);
+			// A missing source is NotFound; paths that fail ValidateProjectPath fail with its code. A destination
+			// such as "../Outside" names a path outside this case's TempDirectory, so the test write guard is narrowed
+			// to the directory first, which the case REQUIREs: a refusal that regressed would end the process before
+			// it changed anything outside the directory (Design/Testing.md §3, S1).
+			{
+				const ScopedWriteRoot narrowed(directory.GetPath());
+				const bool isNarrowed = ReadEnvironmentVariable(TestWriteGuard::RootsVariable) == directory.GetPath();
+				REQUIRE(isNarrowed);
+				const Result<std::string> root = TestWriteGuard::ResolveRoot(directory.GetPath());
+				REQUIRE_MESSAGE(root.IsOk(), DescribeError(root));
+				// Never throws, so a CHECK may compare it (rule S4)
+				const auto getErrorCode = [](const Result<void>& result) {
+					return result.IsOk() ? std::optional<ErrorCode>()
+										 : std::optional<ErrorCode>(result.GetError().Code);
+				};
+				CHECK(getErrorCode(directory.CopyFrom("Tests/Data/Platform/Support/Missing")) == ErrorCode::NotFound);
+				CHECK(getErrorCode(directory.CopyFrom("../Outside")) == ErrorCode::PathOutsideProject);
+				CHECK(getErrorCode(directory.CopyFrom("/Outside")) == ErrorCode::PathOutsideProject);
+				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "../Outside")) == ErrorCode::PathOutsideProject);
+				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "Copies/../Tree")) == ErrorCode::PathOutsideProject);
+				CHECK(getErrorCode(directory.CopyFrom("Tests\\Data")) == ErrorCode::InvalidArgument);
+				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "Copies//Tree")) == ErrorCode::InvalidArgument);
+			}
 			CHECK_FALSE(FileSystem::Exists(JoinPath(GetParentPath(directory.GetPath()), "Outside")));
 
 #if !defined(_WIN32)
