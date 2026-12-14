@@ -15,6 +15,10 @@ namespace Onyx {
 
 	namespace {
 
+		// A child that cannot end in time, such as one waiting for a dialog, fails the case with its output instead of
+		// CTest killing the parent at the unit label's 60 s
+		constexpr uint32_t ChildTimeoutMs = 30000;
+
 		// A helper process keeps Core's default assert handler (Testing.h), so this assertion logs and aborts
 		OX_TEST_HELPER(FailCoreAssertion)
 		{
@@ -27,19 +31,18 @@ namespace Onyx {
 
 	TEST_SUITE("Core")
 	{
-		// The child process needs Platform's RunProcess and GetExecutablePath, which WP 2.4 implements. doctest builds
-		// the decorated case's registration in a static initializer, where a failure ends the process before any test.
-		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest's registration, see above
-		TEST_CASE("AssertHandler: the default handler logs the failure at Critical and aborts" * OX_TEST_PENDING("2.4"))
+		// The child process runs through Platform's RunProcess and GetExecutablePath (Roadmap Phase 2's cross-WP tests)
+		TEST_CASE("AssertHandler: the default handler logs the failure at Critical and aborts")
 		{
 			const Result<std::string> executable = Paths::GetExecutablePath();
 			REQUIRE(executable.IsOk());
 			const Result<ProcessResult> result =
 				RunProcess(ProcessSpecification{ .Executable = executable.GetValue(),
 							   .Arguments = { std::string(Testing::HelperOption), "FailCoreAssertion" } },
-					60000);
+					ChildTimeoutMs);
 			REQUIRE(result.IsOk());
 			const ProcessResult& run = result.GetValue();
+			CAPTURE(run.Stderr);
 #if defined(_WIN32)
 			// The CRT's abort() raises SIGABRT, whose default action ends the process with exit code 3
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);

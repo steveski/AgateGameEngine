@@ -2,109 +2,69 @@
 
 #include "Onyx/Platform/Process.h"
 
-// WP 2.0's stub definitions (Arch D109): the engine and the test executables link before WP 2.4 replaces this file with
-// the process services. Every function that returns a Result reports Unsupported, so no Process exists; the others
-// return the neutral values Process.h names.
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <utility>
+
+// The OS-independent part of Process.h (Design/Core.md §3.3): RunProcess on top of Process. The OS parts live in
+// Platform/Posix/ProcessPosix.cpp with Platform/{Linux,MacOS}/Process<OS>.cpp, and Platform/Windows/ProcessWindows.cpp.
 namespace Onyx {
 
 	namespace {
 
-		// The result of every stubbed operation
-		Error MakeStubError(std::string_view operation)
+		using SteadyClock = std::chrono::steady_clock;
+
+		// RunProcess waits in Pump calls of at most this length, so it checks its deadline while output arrives
+		constexpr uint32_t MaxPumpWaitMs = 1000;
+
+	}
+
+	Result<ProcessResult> RunProcess(const ProcessSpecification& specification, uint32_t timeoutMs)
+	{
+		Result<Scope<Process>> started = Process::Start(specification);
+		if (!started.IsOk())
+			return started.GetError();
+		Process& process = *started.GetValue();
+		process.CloseStdin();
+
+		const SteadyClock::time_point deadline = SteadyClock::now() + std::chrono::milliseconds(timeoutMs);
+		bool hasTimedOut = false;
+		while (true)
 		{
-			return Error{ .Code = ErrorCode::Unsupported,
-				.Message = fmt::format("{} is unsupported: the Platform process services are a stub", operation),
-				.Hint = "WP 2.4 implements Platform's OS services (Arch D109)" };
+			uint32_t waitMs = MaxPumpWaitMs;
+			if (timeoutMs != 0)
+			{
+				const SteadyClock::duration remaining = deadline - SteadyClock::now();
+				if (remaining <= SteadyClock::duration::zero())
+				{
+					hasTimedOut = true;
+					break;
+				}
+				const auto remainingMs = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
+				waitMs = static_cast<uint32_t>(std::min<decltype(remainingMs)>(remainingMs, MaxPumpWaitMs));
+			}
+			if (process.Pump(waitMs))
+				break;
+		}
+		if (hasTimedOut)
+		{
+			// The killed tree ends at once, and Pump ends a killed child's pipes once it has reaped it
+			process.Kill();
+			while (!process.Pump(MaxPumpWaitMs))
+			{
+			}
 		}
 
-	}
-
-	struct Process::Implementation
-	{};
-
-	std::optional<std::string> ReadEnvironmentVariable(std::string_view)
-	{
-		return std::nullopt;
-	}
-
-	Result<void> WriteEnvironmentVariable(std::string_view name, std::optional<std::string_view>)
-	{
-		return MakeStubError(fmt::format("WriteEnvironmentVariable(\"{}\")", name));
-	}
-
-	uint32_t GetCurrentProcessID()
-	{
-		return 0;
-	}
-
-	bool IsProcessAlive(uint32_t)
-	{
-		return false;
-	}
-
-	std::string GetMathLibraryVersion()
-	{
-		return {};
-	}
-
-	Result<Scope<Process>> Process::Start(const ProcessSpecification& specification)
-	{
-		return MakeStubError(fmt::format("Process::Start(\"{}\")", specification.Executable));
-	}
-
-	Process::~Process() = default;
-
-	Result<void> Process::WriteStdin(std::span<const std::byte>)
-	{
-		return MakeStubError("Process::WriteStdin");
-	}
-
-	void Process::CloseStdin()
-	{}
-
-	bool Process::Pump(uint32_t)
-	{
-		return true;
-	}
-
-	std::optional<std::string> Process::TakeStdoutLine()
-	{
-		return std::nullopt;
-	}
-
-	std::string Process::TakeStdout()
-	{
-		return {};
-	}
-
-	std::string Process::TakeStderr()
-	{
-		return {};
-	}
-
-	void Process::Kill()
-	{}
-
-	std::optional<ProcessExit> Process::GetExit() const
-	{
-		return std::nullopt;
-	}
-
-	uint32_t Process::GetPid() const
-	{
-		return 0;
-	}
-
-	bool Process::IsOutputTruncated() const
-	{
-		return false;
-	}
-
-	Process::Process() = default;
-
-	Result<ProcessResult> RunProcess(const ProcessSpecification& specification, uint32_t)
-	{
-		return MakeStubError(fmt::format("RunProcess(\"{}\")", specification.Executable));
+		const std::optional<ProcessExit> exit = process.GetExit();
+		OX_CORE_ASSERT(exit.has_value(), "Pump reported the end of \"{}\" without its exit", specification.Executable);
+		ProcessResult result;
+		result.Exit = hasTimedOut ? ProcessExit{ .Kind = ProcessExitKind::TimedOut } : exit.value_or(ProcessExit{});
+		result.Stdout = process.TakeStdout();
+		result.Stderr = process.TakeStderr();
+		result.OutputTruncated = process.IsOutputTruncated();
+		return result;
 	}
 
 }

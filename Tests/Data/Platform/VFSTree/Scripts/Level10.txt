@@ -1,0 +1,1 @@
+Level 10 sorts before Level 2 in path byte order.

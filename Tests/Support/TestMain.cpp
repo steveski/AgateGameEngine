@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -21,8 +22,19 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#include <crtdbg.h>
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+#endif
 
 // Tests/CMakeLists.txt compiles these absolute paths into OnyxTestSupport and every test executable (Testing.md §3)
 #if !defined(OX_TEST_OUTPUT_DIRECTORY) || !defined(OX_TEST_REPOSITORY_DIRECTORY) || !defined(OX_TEST_BINARY_DIRECTORY)
@@ -32,7 +44,8 @@
 // The main function of every test executable (Design/Testing.md §3, T6, T17; Arch §16.1), compiled into each of them
 // (cmake/OnyxTesting.cmake) next to doctest's implementation in OnyxTestSupport (Vendor/Integration/DoctestImpl.cpp).
 // It runs doctest, or a helper registered with OX_TEST_HELPER when the first argument is "--onyx-helper", and fails
-// the process for every Error or Critical log entry that no LogCapture expected.
+// the process for every Error or Critical log entry that no LogCapture expected. Before either, it turns off core
+// files and crash dialogs, so a test that crashes on purpose leaves no core file and never waits for a click.
 namespace Onyx::Testing {
 
 	namespace {
@@ -42,7 +55,8 @@ namespace Onyx::Testing {
 		// location, which the doctest listener writes on the main thread.
 		struct TestProcessState
 		{
-			std::thread::id MainThread = {};         // doctest runs every case on it
+			std::thread::id MainThread = {}; // doctest runs every case on it
+			bool IsTestRun = false;          // doctest started a test run, not a listing or another query; main thread
 			std::atomic<bool> IsCaseRunning = false; // Between doctest's test_case_start and test_case_end
 			std::atomic<bool> HasCurrentTestFailed = false;
 			std::atomic<bool> HasProcessFailed = false; // The process exits 1 after the run
@@ -78,6 +92,64 @@ namespace Onyx::Testing {
 			Log::Flush();
 			std::fflush(stdout);
 			std::fflush(stderr);
+		}
+
+		// Tests crash on purpose (the Crash helper, sanitizer reports, Core's default assert handler), so every test
+		// process turns off what a crash would leave or wait for before any case or helper runs (docs/Decisions.md,
+		// WP 2.4, G-a), so no crash leaves a core dump in the system's crash store, outside the repository (AGENTS.md
+		// hard rule 1).
+		// - Linux: the soft core-file limit becomes 1 (or a hard limit of 0) and the process non-dumpable
+		//   (PR_SET_DUMPABLE 0). A limit below a page writes no core file, and 1 is the value at which the kernel also
+		//   drops a dump that core_pattern pipes to a program (systemd-coredump, apport, ABRT), which ignores every
+		//   other limit (core(5)); the sanitizer runtimes set 1 for the same reason. A non-dumpable process produces
+		//   no core dump at all, piped or not (PR_SET_DUMPABLE(2const)), which also covers a hard limit of 0;
+		//   a debugger can then no longer attach to the running process, while one that starts it still works.
+		//   Children inherit the limit; execve makes every program dumpable again, so each test process sets it.
+		// - macOS: a soft core-file limit of 0; macOS writes core files only to /cores, never to a program.
+		// - Windows: a crash, abort() and a CRT error or assertion report end the process with the report on stderr
+		//   instead of a dialog that waits for a click; children inherit the error mode.
+		// False when a setting cannot be made, which fails the process.
+		bool DisableCrashDumpsAndDialogs()
+		{
+#if defined(_WIN32)
+			static_cast<void>(::SetErrorMode(::GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX));
+			static_cast<void>(_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT));
+#if defined(_DEBUG)
+			// Only debug CRTs report errors and assertions through dialogs
+			static_cast<void>(_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE));
+			static_cast<void>(_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR));
+			static_cast<void>(_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE));
+			static_cast<void>(_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR));
+#endif
+			return true;
+#else
+#if defined(__linux__)
+			constexpr rlim_t CoreFileLimit = 1;
+#else
+			constexpr rlim_t CoreFileLimit = 0;
+#endif
+			rlimit coreLimit = {};
+			if (::getrlimit(RLIMIT_CORE, &coreLimit) != 0)
+			{
+				PrintLine(fmt::format("Cannot disable core dumps: {}", std::generic_category().message(errno)));
+				return false;
+			}
+			coreLimit.rlim_cur = std::min(CoreFileLimit, coreLimit.rlim_max);
+			if (::setrlimit(RLIMIT_CORE, &coreLimit) != 0)
+			{
+				PrintLine(fmt::format("Cannot disable core dumps: {}", std::generic_category().message(errno)));
+				return false;
+			}
+#if defined(__linux__)
+			if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+			{
+				PrintLine(
+					fmt::format("Cannot make the process non-dumpable: {}", std::generic_category().message(errno)));
+				return false;
+			}
+#endif
+			return true;
+#endif
 		}
 
 		// "Assertion '<condition>' failed at <file>:<line>[: <message>]", the default handler's text (Core.md §2.1)
@@ -116,6 +188,22 @@ namespace Onyx::Testing {
 			Detail::ReportFailure(text);
 		}
 
+		// Gives the doctest process its own user-settings directory, TestOutput/Settings/<pid> (Testing.md §2.3), which
+		// its children inherit: CTest's TestOutput/Settings/CTest would be shared by parallel test processes. When the
+		// variable cannot be set, no case may run, so the process ends with exit code 1.
+		void IsolateUserSettings()
+		{
+			const std::string directory =
+				fmt::format("{}/Settings/{}", GetTestOutputDirectory(), GetCurrentProcessID());
+			const Result<void> written = WriteEnvironmentVariable(Paths::SettingsDirectoryVariable, directory);
+			if (written.IsOk())
+				return;
+			PrintLine(
+				fmt::format("Cannot set {}: {}", Paths::SettingsDirectoryVariable, written.GetError().ToString()));
+			FlushProcessOutput();
+			std::_Exit(1);
+		}
+
 		// Records the running case for ReportFailure, TempDirectory and the unexpected-error rule (T6)
 		class TestMainListener final : public doctest::IReporter
 		{
@@ -123,7 +211,15 @@ namespace Onyx::Testing {
 			explicit TestMainListener(const doctest::ContextOptions&) {}
 
 			void report_query(const doctest::QueryData&) override {}
-			void test_run_start() override {}
+
+			// Only a test run, never a listing or another query (CMake's discovery runs --list-test-cases), starts
+			// here, before its first case
+			void test_run_start() override
+			{
+				GetState().IsTestRun = true;
+				IsolateUserSettings();
+			}
+
 			void test_run_end(const doctest::TestRunStats&) override {}
 
 			void test_case_start(const doctest::TestCaseData& testCase) override
@@ -180,24 +276,6 @@ namespace Onyx::Testing {
 		};
 
 		DOCTEST_REGISTER_LISTENER("OnyxTestMain", 1, TestMainListener);
-
-		// Gives the doctest process its own user-settings directory, TestOutput/Settings/<pid> (Testing.md §2.3), which
-		// its children inherit: CTest's TestOutput/Settings/CTest would be shared by parallel test processes
-		bool IsolateUserSettings()
-		{
-			const std::string directory =
-				fmt::format("{}/Settings/{}", GetTestOutputDirectory(), GetCurrentProcessID());
-			const Result<void> written = WriteEnvironmentVariable(Paths::SettingsDirectoryVariable, directory);
-			if (written.IsOk())
-				return true;
-			// Platform's WP 2.0 stubs (Arch D109) cannot set it, but then Paths::GetUserConfigDirectory is Unsupported
-			// too, so no test reaches a settings directory and CTest's value is never read
-			if (written.GetError().Code == ErrorCode::Unsupported)
-				return true;
-			PrintLine(
-				fmt::format("Cannot set {}: {}", Paths::SettingsDirectoryVariable, written.GetError().ToString()));
-			return false;
-		}
 
 		std::string ListHelperNames()
 		{
@@ -262,13 +340,11 @@ namespace Onyx::Testing {
 		int RunDoctest(int argc, char** argv)
 		{
 			SetAssertHandler(&HandleAssertion);
-			if (!IsolateUserSettings())
-				return 1;
-
 			doctest::Context context(argc, argv);
 			const int doctestExitCode = context.run();
-			// --help, --version, --count and the listings run no test
-			if (context.shouldExit())
+			// --help, --version, --count, --no-run and the listings start no test run. doctest's shouldExit() cannot
+			// tell: --exit sets it for a run that tests.
+			if (!GetState().IsTestRun)
 			{
 				FlushProcessOutput();
 				return doctestExitCode;
@@ -282,6 +358,8 @@ namespace Onyx::Testing {
 
 		int RunTestProcess(int argc, char** argv)
 		{
+			if (!DisableCrashDumpsAndDialogs())
+				return 1;
 			GetState().MainThread = std::this_thread::get_id();
 			Log::Init(LogSpecification{});
 

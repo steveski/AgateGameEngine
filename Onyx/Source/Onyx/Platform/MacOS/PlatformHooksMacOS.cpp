@@ -2,24 +2,31 @@
 
 #include "Onyx/Core/PlatformHooks.h"
 
-// WP 2.0's stub definitions of Core's platform hooks on macOS (Arch D29, D109; Core.md C1), so Core links before WP 2.4
-// replaces this file with the real hooks (sysctl P_TRACED, __builtin_debugtrap, Core.md §6): no debugger is ever
-// attached, breaking does nothing and no log file can be opened.
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <array>
+#include <cstddef>
+
+// Core's debugger hooks on macOS (Arch D29, Core.md C1, §6): the P_TRACED flag that sysctl reports for this process,
+// and __builtin_debugtrap. OpenFileForAppend is POSIX code shared with Linux (Platform/Posix/PlatformHooksPosix.cpp).
+// Thread-safe.
 namespace Onyx::Detail {
 
 	bool IsDebuggerAttached()
 	{
-		return false;
+		std::array<int, 4> query = { CTL_KERN, KERN_PROC, KERN_PROC_PID, ::getpid() };
+		kinfo_proc information = {};
+		size_t size = sizeof(information);
+		if (::sysctl(query.data(), static_cast<u_int>(query.size()), &information, &size, nullptr, 0) != 0)
+			return false;
+		return (information.kp_proc.p_flag & P_TRACED) != 0;
 	}
 
 	void BreakIntoDebugger()
-	{}
-
-	Result<FileHandle> OpenFileForAppend(std::string_view path, uint64_t)
 	{
-		return Error{ .Code = ErrorCode::Unsupported,
-			.Message = fmt::format("Cannot open the log file {}: the macOS platform hooks are a stub", path),
-			.Hint = "WP 2.4 implements Platform's OS services (Arch D109)" };
+		__builtin_debugtrap();
 	}
 
 }

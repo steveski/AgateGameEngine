@@ -1,0 +1,441 @@
+#include "oxpch.h"
+
+#include "Onyx/Core/Assert.h"
+#include "Onyx/Core/Log.h"
+#include "Onyx/Core/Result.h"
+#include "Onyx/Platform/Paths.h"
+#include "Onyx/Platform/Process.h"
+#include "Support/LogCapture.h"
+#include "Support/Testing.h"
+#include "Unit/Support/ChildProcess.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#include <crtdbg.h>
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+#endif
+
+namespace Onyx::Testing {
+
+	namespace {
+
+		// This process's crash settings in one line, the same in every test process (docs/Decisions.md, WP 2.4, G-a).
+		// Inside a doctest case on Windows, doctest's per-case FatalConditionHandler changes these settings too (it
+		// adds _CRTDBG_MODE_DEBUG to the assertion reports), so a report counts as off by what it does, never by its
+		// exact mode, and only the helper child, which runs no doctest handler, proves TestMain's own settings.
+		std::string DescribeCrashSettings()
+		{
+#if defined(_WIN32)
+			constexpr UINT DialogModes = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
+			constexpr unsigned int AbortReports = _WRITE_ABORT_MSG | _CALL_REPORTFAULT;
+			std::string text = fmt::format("FaultDialogs {} AbortReports {}",
+				(::GetErrorMode() & DialogModes) == DialogModes ? "off" : "on",
+				(_set_abort_behavior(0, 0) & AbortReports) == 0 ? "off" : "on");
+#if defined(_DEBUG)
+			// Off: no dialog (_CRTDBG_MODE_WNDW), and the report goes to stderr
+			const auto isReportOff = [](int reportType) {
+				const int mode = _CrtSetReportMode(reportType, _CRTDBG_REPORT_MODE);
+				return (mode & _CRTDBG_MODE_WNDW) == 0 && (mode & _CRTDBG_MODE_FILE) != 0
+					&& _CrtSetReportFile(reportType, _CRTDBG_REPORT_FILE) == _CRTDBG_FILE_STDERR;
+			};
+			text +=
+				fmt::format(" ReportDialogs {}", isReportOff(_CRT_ERROR) && isReportOff(_CRT_ASSERT) ? "off" : "on");
+#endif
+			return text;
+#else
+			rlimit coreLimit = {};
+			if (::getrlimit(RLIMIT_CORE, &coreLimit) != 0)
+				return "CoreFileLimit unknown";
+			std::string text = fmt::format("CoreFileLimit {}", coreLimit.rlim_cur);
+#if defined(__linux__)
+			text += fmt::format(" Dumpable {}", ::prctl(PR_GET_DUMPABLE, 0, 0, 0, 0));
+#endif
+			return text;
+#endif
+		}
+
+#if !defined(_WIN32)
+		// The soft core-file limit that TestMain sets: 1 on Linux, at which the kernel drops piped dumps too, 0 on
+		// macOS; never above the hard limit
+		rlim_t GetDisabledCoreFileLimit()
+		{
+#if defined(__linux__)
+			constexpr rlim_t CoreFileLimit = 1;
+#else
+			constexpr rlim_t CoreFileLimit = 0;
+#endif
+			rlimit coreLimit = {};
+			REQUIRE(::getrlimit(RLIMIT_CORE, &coreLimit) == 0);
+			return std::min(CoreFileLimit, coreLimit.rlim_max);
+		}
+#endif
+
+		// What DescribeCrashSettings gives in every test process
+		std::string GetExpectedCrashSettings()
+		{
+#if defined(_WIN32) && defined(_DEBUG)
+			return "FaultDialogs off AbortReports off ReportDialogs off";
+#elif defined(_WIN32)
+			return "FaultDialogs off AbortReports off";
+#elif defined(__linux__)
+			return fmt::format("CoreFileLimit {} Dumpable 0", GetDisabledCoreFileLimit());
+#else
+			return fmt::format("CoreFileLimit {}", GetDisabledCoreFileLimit());
+#endif
+		}
+
+		// Puts back, for its lifetime, the inheritable crash settings that a process has before TestMain turns them
+		// off: the soft core-file limit at the hard limit (POSIX) and the default error mode (Windows). A child started
+		// meanwhile inherits them, so only its own TestMain can have turned them off. The process that holds it runs no
+		// code that may crash. Main thread.
+		class ScopedDefaultCrashSettings
+		{
+		public:
+			ScopedDefaultCrashSettings()
+			{
+#if defined(_WIN32)
+				m_ErrorMode = ::SetErrorMode(0);
+#else
+				rlimit coreLimit = {};
+				REQUIRE(::getrlimit(RLIMIT_CORE, &coreLimit) == 0);
+				coreLimit.rlim_cur = coreLimit.rlim_max;
+				REQUIRE(::setrlimit(RLIMIT_CORE, &coreLimit) == 0);
+#endif
+			}
+
+			~ScopedDefaultCrashSettings()
+			{
+#if defined(_WIN32)
+				static_cast<void>(::SetErrorMode(m_ErrorMode));
+#else
+				rlimit coreLimit = {};
+				if (::getrlimit(RLIMIT_CORE, &coreLimit) == 0)
+				{
+					coreLimit.rlim_cur = GetDisabledCoreFileLimit();
+					if (::setrlimit(RLIMIT_CORE, &coreLimit) == 0)
+						return;
+				}
+				// A test process that would keep its core files must not run on
+				std::fputs("[Onyx] FAILED: the test cannot disable core dumps again\n", stderr);
+				std::_Exit(1);
+#endif
+			}
+
+			ScopedDefaultCrashSettings(const ScopedDefaultCrashSettings&) = delete;
+			ScopedDefaultCrashSettings& operator=(const ScopedDefaultCrashSettings&) = delete;
+#if defined(_WIN32)
+		private:
+			UINT m_ErrorMode = 0;
+#endif
+		};
+
+		// Writes each argument on its own line to stdout and returns 7, so its parent sees both pass through TestMain
+		OX_TEST_HELPER(TestMainEcho)
+		{
+			std::string text;
+			for (const std::string_view argument : arguments)
+			{
+				text += argument;
+				text += '\n';
+			}
+			std::fwrite(text.data(), 1, text.size(), stdout);
+			return 7;
+		}
+
+		// Fails its test in the way its argument names, then returns 0, which TestMain turns into exit code 1
+		OX_TEST_HELPER(TestMainFailingHelper)
+		{
+			const std::string_view mode = GetHelperMode(arguments);
+			if (mode == "ReportFailure")
+				Detail::ReportFailure("TestMain probe: a reported failure");
+			else if (mode == "Check")
+				CHECK(mode == "a failed check");
+			else if (mode == "Require")
+				REQUIRE(mode == "a failed requirement");
+			else if (mode == "Exception")
+				throw std::runtime_error("TestMain probe: an escaped exception");
+			return 0;
+		}
+
+		// Logs an Error or Critical entry that no LogCapture expects, on this thread or another one, then returns 0
+		OX_TEST_HELPER(TestMainLogsError)
+		{
+			const std::string_view mode = GetHelperMode(arguments);
+			if (mode == "Critical")
+				OX_CRITICAL("TestMain probe: a critical entry that no capture expects");
+			else if (mode == "Thread")
+				std::thread([]() { OX_CORE_ERROR("TestMain probe: an error of another thread"); }).join();
+			else
+				OX_CORE_ERROR("TestMain probe: an error that no capture expects");
+			return 0;
+		}
+
+		// Prints its crash settings, then aborts as a test that crashes does. With settings that are not all off it
+		// returns 1 instead, so a broken TestMain fails its parent's case without leaving a core file or a dialog.
+		OX_TEST_HELPER(TestMainAbort)
+		{
+			const std::string settings = DescribeCrashSettings();
+			const std::string line = settings + "\n";
+			std::fputs(line.c_str(), stdout);
+			std::fflush(stdout);
+			if (settings != GetExpectedCrashSettings())
+				return 1;
+			std::abort();
+		}
+
+		// Prints the ONYX_SETTINGS_DIR that the helper inherited
+		OX_TEST_HELPER(TestMainPrintSettingsDirectory)
+		{
+			const std::optional<std::string> directory = ReadEnvironmentVariable(Paths::SettingsDirectoryVariable);
+			const std::string line = directory.value_or("<unset>") + "\n";
+			std::fputs(line.c_str(), stdout);
+			return 0;
+		}
+
+		// Skips its process for an absent host capability
+		OX_TEST_HELPER(TestMainSkip)
+		{
+			SkipProcess("TestMain probe: no display");
+		}
+
+	}
+
+	TEST_SUITE("Support")
+	{
+		// Doctest children (Unit/Support/ChildProcess.h): the parent of each runs it with --no-skip
+
+		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest registers a decorated case statically
+		TEST_CASE("TestMain: child that logs an error outside any capture" * doctest::skip())
+		{
+			OX_CORE_ERROR("TestMain probe: an error outside any capture");
+		}
+
+		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest registers a decorated case statically
+		TEST_CASE("TestMain: child that logs an error inside a capture that does not expect it" * doctest::skip())
+		{
+			const LogCapture capture;
+			OX_CORE_ERROR("TestMain probe: an error inside a capture");
+		}
+
+		// NOLINTNEXTLINE(bugprone-throwing-static-initialization): doctest registers a decorated case statically
+		TEST_CASE("TestMain: child that fails an assertion off the doctest thread" * doctest::skip())
+		{
+			// Nothing can catch an AssertionFailure on this thread, so the handler logs, flushes and aborts
+			std::thread thread([]() {
+				const int limit = 3;
+				OX_CORE_ASSERT(limit > 5, "TestMain probe: limit is {}", limit);
+			});
+			thread.join();
+		}
+
+		TEST_CASE("TestMain: an assertion off the doctest thread logs at Critical and fails the process")
+		{
+			// doctest's per-case crash handler allocates, which ThreadSanitizer reports as a signal-unsafe call and
+			// turns into its exit code 66; that report is about doctest, not TestMain, so this child runs without it
+			// (KI-2.4-8)
+			std::string threadSanitizerOptions = ReadEnvironmentVariable("TSAN_OPTIONS").value_or("");
+			if (!threadSanitizerOptions.empty())
+				threadSanitizerOptions += ':';
+			threadSanitizerOptions += "report_signal_unsafe=0";
+			const ProcessResult run = RunDoctestChild("TestMain: child that fails an assertion off the doctest thread",
+				{ EnvironmentVariable{ .Name = "TSAN_OPTIONS", .Value = threadSanitizerOptions } });
+			CAPTURE(run.Stdout);
+			CAPTURE(run.Stderr);
+			CHECK(Contains(run.Stderr, "[critical] Assertion 'limit > 5' failed at "));
+			CHECK(Contains(run.Stderr, ": TestMain probe: limit is 3"));
+#if defined(_WIN32)
+			// doctest's per-case SIGABRT handler reports the crash and exits with EXIT_FAILURE
+			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(run.Exit.Code == 1);
+#else
+			// doctest's per-case handler reports the crash and raises SIGABRT again at its default action
+			CHECK(run.Exit.Kind == ProcessExitKind::Signaled);
+			CHECK(run.Exit.Code == static_cast<uint32_t>(SIGABRT));
+#endif
+		}
+
+		TEST_CASE("TestMain: an unexpected error log fails the process")
+		{
+			// A helper that logs an Error or Critical entry no capture expects, on any thread, exits 1 although it
+			// returns 0, naming itself and the entry
+			const ProcessResult error = RunHelperChild("TestMainLogsError", { "Error" });
+			CAPTURE(error.Stderr);
+			CHECK(error.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(error.Exit.Code == 1);
+			CHECK(Contains(error.Stderr, "FAILED: TestMainLogsError: Unexpected Error entry "));
+			CHECK(Contains(error.Stderr, "from the Onyx logger: \"TestMain probe: an error that no capture expects\""));
+
+			const ProcessResult critical = RunHelperChild("TestMainLogsError", { "Critical" });
+			CAPTURE(critical.Stderr);
+			CHECK(critical.Exit.Code == 1);
+			CHECK(Contains(critical.Stderr, "FAILED: TestMainLogsError: Unexpected Critical entry "));
+			CHECK(Contains(critical.Stderr, "from the App logger: \"TestMain probe: a critical entry"));
+
+			const ProcessResult thread = RunHelperChild("TestMainLogsError", { "Thread" });
+			CAPTURE(thread.Stderr);
+			CHECK(thread.Exit.Code == 1);
+			CHECK(Contains(thread.Stderr, "\"TestMain probe: an error of another thread\""));
+
+			// In a doctest process the case passes, as doctest has decided its result, and the check after the case
+			// fails the process, naming the case (T6)
+			const ProcessResult outside = RunDoctestChild("TestMain: child that logs an error outside any capture");
+			CAPTURE(outside.Stdout);
+			CAPTURE(outside.Stderr);
+			CHECK(outside.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(outside.Exit.Code == 1);
+			CHECK(Contains(outside.Stdout, "Status: SUCCESS!"));
+			CHECK(Contains(outside.Stderr,
+				"FAILED: TestMain: child that logs an error outside any capture: Unexpected Error entry "));
+
+			// Inside a capture that does not expect it, the capture's end fails the case itself
+			const ProcessResult inside =
+				RunDoctestChild("TestMain: child that logs an error inside a capture that does not expect it");
+			CAPTURE(inside.Stdout);
+			CAPTURE(inside.Stderr);
+			CHECK(inside.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(inside.Exit.Code == 1);
+			CHECK(Contains(inside.Stdout, "Status: FAILURE!"));
+			CHECK(Contains(inside.Stdout, "Unexpected Error entry "));
+			CHECK(Contains(inside.Stdout, "\"TestMain probe: an error inside a capture\""));
+		}
+
+		TEST_CASE("TestMain: helpers dispatch by name, while an unknown helper exits 2")
+		{
+			// The named helper gets the arguments after its name, and its return value becomes the exit code
+			const ProcessResult echo = RunHelperChild("TestMainEcho", { "first", "with space", "", "Ünïcødé" });
+			CAPTURE(echo.Stderr);
+			CHECK(echo.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(echo.Exit.Code == 7);
+			const std::vector<std::string> lines = SplitLines(echo.Stdout);
+			REQUIRE(lines.size() == 4);
+			CHECK(lines[0] == "first");
+			CHECK(lines[1] == "with space");
+			CHECK(lines[2].empty());
+			CHECK(lines[3] == "Ünïcødé");
+
+			// An unknown name, no name and --onyx-helper after another argument run no helper and exit 2
+			const ProcessResult unknown = RunHelperChild("TestMainNoSuchHelper");
+			CAPTURE(unknown.Stderr);
+			CHECK(unknown.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(unknown.Exit.Code == static_cast<uint32_t>(HelperUsageExitCode));
+			CHECK(Contains(unknown.Stderr, "Unknown helper 'TestMainNoSuchHelper'; registered helpers: "));
+			CHECK(Contains(unknown.Stderr, "TestMainEcho"));
+			CHECK(unknown.Stdout.empty());
+
+			const ProcessResult missing = RunTestExecutable({ std::string(HelperOption) });
+			CAPTURE(missing.Stderr);
+			CHECK(missing.Exit.Code == static_cast<uint32_t>(HelperUsageExitCode));
+			CHECK(Contains(missing.Stderr, "--onyx-helper <helper> [arguments...]; registered helpers: "));
+
+			const ProcessResult misplaced =
+				RunTestExecutable({ "--no-version=true", std::string(HelperOption), "TestMainEcho" });
+			CAPTURE(misplaced.Stderr);
+			CHECK(misplaced.Exit.Code == static_cast<uint32_t>(HelperUsageExitCode));
+			CHECK(Contains(misplaced.Stderr, "--onyx-helper must be the first argument"));
+			CHECK(misplaced.Stdout.empty());
+		}
+
+		TEST_CASE("TestMain: a helper that fails its test exits 1 whatever it returned")
+		{
+			struct Failure
+			{
+				std::string Mode = {};
+				std::string Report = {}; // On stderr
+			};
+			const std::array<Failure, 4> failures = { {
+				{ .Mode = "ReportFailure",
+					.Report = "FAILED: TestMainFailingHelper: TestMain probe: a reported failure" },
+				{ .Mode = "Check", .Report = "CHECK( mode == \"a failed check\" ) failed" },
+				{ .Mode = "Require",
+					.Report = "Helper 'TestMainFailingHelper' ended with an exception that is not a std::exception" },
+				{ .Mode = "Exception",
+					.Report = "Helper 'TestMainFailingHelper' ended with an exception: TestMain probe: an escaped "
+							  "exception" },
+			} };
+			for (const Failure& failure : failures)
+			{
+				CAPTURE(failure.Mode);
+				const ProcessResult run = RunHelperChild("TestMainFailingHelper", { failure.Mode });
+				CAPTURE(run.Stderr);
+				CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+				CHECK(run.Exit.Code == 1);
+				CHECK(Contains(run.Stderr, failure.Report));
+			}
+		}
+
+		TEST_CASE("TestMain: test processes disable core dumps and crash dialogs")
+		{
+			CHECK(DescribeCrashSettings() == GetExpectedCrashSettings());
+
+			// A helper child, started with the inheritable settings back at their defaults, turns them off itself and
+			// then aborts as a crashing test does: it ends at once, leaving no core file (POSIX) and showing no dialog
+			// (Windows), so it never runs into ChildTimeoutMs
+			ProcessResult run;
+			{
+				const ScopedDefaultCrashSettings defaults;
+				run = RunHelperChild("TestMainAbort");
+			}
+			CHECK(DescribeCrashSettings() == GetExpectedCrashSettings());
+			CAPTURE(run.Stderr);
+			const std::vector<std::string> lines = SplitLines(run.Stdout);
+			REQUIRE(lines.size() == 1);
+			CHECK(lines[0] == GetExpectedCrashSettings());
+#if defined(_WIN32)
+			// abort() without its message and fault report raises SIGABRT, whose default action exits with code 3
+			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(run.Exit.Code == 3);
+#else
+			CHECK(run.Exit.Kind == ProcessExitKind::Signaled);
+			CHECK(run.Exit.Code == static_cast<uint32_t>(SIGABRT));
+#endif
+		}
+
+		TEST_CASE("TestMain: each doctest process gets its own ONYX_SETTINGS_DIR")
+		{
+			// TestOutput/Settings/<pid> replaces CTest's shared TestOutput/Settings/CTest (Testing.md §2.3)
+			const std::string expected = fmt::format("{}/Settings/{}", GetTestOutputDirectory(), GetCurrentProcessID());
+			const std::optional<std::string> directory = ReadEnvironmentVariable(Paths::SettingsDirectoryVariable);
+			CHECK(directory.value_or("<unset>") == expected);
+			const Result<std::string> configuration = Paths::GetUserConfigDirectory("Onyx");
+			REQUIRE_MESSAGE(configuration.IsOk(), DescribeError(configuration));
+			CHECK(configuration.GetValue() == expected + "/Onyx");
+
+			// Children inherit it
+			const ProcessResult run = RunHelperChild("TestMainPrintSettingsDirectory");
+			CAPTURE(run.Stderr);
+			CHECK(run.Exit.Code == 0);
+			const std::vector<std::string> lines = SplitLines(run.Stdout);
+			REQUIRE(lines.size() == 1);
+			CHECK(lines[0] == expected);
+		}
+
+		TEST_CASE("TestMain: SkipProcess exits 77 with its reason")
+		{
+			const ProcessResult run = RunHelperChild("TestMainSkip");
+			CAPTURE(run.Stderr);
+			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(run.Exit.Code == static_cast<uint32_t>(SkipExitCode));
+			CHECK(Contains(run.Stderr, "[Onyx] Skipped: TestMain probe: no display"));
+		}
+	}
+
+}

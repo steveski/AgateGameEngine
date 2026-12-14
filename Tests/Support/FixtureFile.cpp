@@ -6,15 +6,20 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <fstream>
 #include <ios>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace Onyx::Testing {
 
 	namespace {
+
+		// The bytes read at a time
+		constexpr size_t ReadChunkBytes = size_t{ 64 } * 1024;
 
 		// A relative path below the repository root: non-empty, '/' as the only separator, no leading '/', drive ("C:")
 		// or empty segment, and no "." or ".." segment
@@ -63,16 +68,27 @@ namespace Onyx::Testing {
 			return MakeReadError(path, error != 0 ? std::generic_category().message(error) : "it cannot be opened");
 		}
 
+		// The size the stream reports is only what the read must yield, never how much to allocate: C libraries that
+		// open a directory as a file report it a size (ext4 an enormous one) and then fail its reads, either with an
+		// error (libstdc++'s badbit) or as an empty file (libc++)
 		stream.seekg(0, std::ios::end);
 		const std::streamoff size = stream.tellg();
 		stream.seekg(0, std::ios::beg);
 		if (!stream || size < 0)
 			return MakeReadError(path, "its size cannot be determined");
 
-		std::string contents(static_cast<size_t>(size), '\0');
-		stream.read(contents.data(), static_cast<std::streamsize>(size));
-		if (stream.gcount() != static_cast<std::streamsize>(size))
-			return MakeReadError(path, fmt::format("read {} of {} bytes", stream.gcount(), size));
+		std::string contents;
+		std::vector<char> chunk(ReadChunkBytes);
+		while (stream)
+		{
+			stream.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+			contents.append(chunk.data(), static_cast<size_t>(stream.gcount()));
+		}
+		// Reading stops at the end of the file (eofbit) or at an error (badbit, or no eofbit)
+		if (stream.bad() || !stream.eof())
+			return MakeReadError(path, "a read failed");
+		if (contents.size() != static_cast<size_t>(size))
+			return MakeReadError(path, fmt::format("read {} of {} bytes", contents.size(), size));
 		return contents;
 	}
 
