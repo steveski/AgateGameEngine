@@ -223,10 +223,19 @@ concept; Q5 every phase ends tested, reviewed and committed.
 - **C++20 subset.** GCC 13 and the libc++ of Apple Clang 16 (deployment target 12.0) lack parts of C++20. Banned:
   `std::format` (use the fmt bundled with spdlog), `std::jthread`/`stop_token`, `<stacktrace>`, chrono time zones,
   modules, coroutines, floating-point `std::to_chars`/`from_chars` (macOS 13.3+), parallel algorithms (`<execution>`),
-  `std::source_location` in public APIs. CI jobs build with the minimum compilers that hosted runners offer (GCC 13 in
-  `linux-gcc13`, Clang 17 in `linux-clang`, MSVC 14.38 in `windows-min`, Xcode 16.0's Apple Clang 16 in `macos`, D104)
-  and CMake 3.28 (§16.7); locally, lint rule F15 rejects CMake features newer than 3.28 (commands and their keywords,
-  variables, properties, policies, generator expressions and the presets schema, per `Scripts/CMakeCompat.json`).
+  `std::source_location` in public APIs, and ordering JSON values with nlohmann's `<`, `<=`, `>`, `>=` or `<=>`, which
+  `std::less`, `std::map`, `std::set` and `std::sort` use by default: the libc++ of Xcode 16.0–16.2 compares
+  `std::pair`, `std::vector` and `std::map` through `<=>` but lacks `__cpp_lib_three_way_comparison` (P1614R2 arrives
+  with libc++ 19 and Xcode 16.3), so nlohmann keeps its pre-C++20 operators, under which the built-in `<=>` of the
+  implicit `value_t` conversion orders the elements of arrays and objects by type alone, and in every build it compares
+  mixed number types through a lossy cast. `Utils::CompareJSON` (`Core/Internal/JSONOrder.h`) orders JSON values
+  exactly; it is module-private (D28), so code outside Core that needs an order of JSON values asks for an amendment
+  that makes it public. `==` and `!=` stay allowed: they compare values with every standard library, but mixed number
+  types through the same lossy cast, so exact equality is `CompareJSON(a, b) == 0` (docs/Decisions.md, 2.amend-6, N-b).
+  CI jobs build with the minimum compilers that hosted runners offer (GCC 13 in `linux-gcc13`, Clang 17 in
+  `linux-clang`, MSVC 14.38 in `windows-min`, Xcode 16.0's Apple Clang 16 in `macos`, D104) and CMake 3.28 (§16.7);
+  locally, lint rule F15 rejects CMake features newer than 3.28 (commands and their keywords, variables, properties,
+  policies, generator expressions and the presets schema, per `Scripts/CMakeCompat.json`).
 - **GPU floor.** Vulkan 1.3 with `timelineSemaphore`, `synchronization2`, `dynamicRendering` (RHI D2) and
   `shaderStorageImageExtendedFormats` (Rendering §1 #12); `D32_SFLOAT` as a sampled depth attachment;
   `R16G16B16A16_UNORM` with `SAMPLED_IMAGE` and `SAMPLED_IMAGE_FILTER_LINEAR` (D41). Optional features
@@ -1775,8 +1784,10 @@ which rejects a `;` in a test-case name), the WP 2.1 entry, which 2.amend-2 comm
 data additions, §3.2 and §3.5 refined as vendoring required), the WP 2.4 entry, which 2.amend-3 commits (no new Arch
 decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b), the entry of
 orchestrator amendment 2.amend-4 (no new Arch decision: §16.1 and §17.3 refined after a test's removal reached the
-root of the file system; orchestrator decisions I-a, I-b and I-c), and the entry of orchestrator amendment 2.amend-5
-(no new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchestrator decisions J-a–J-g).
+root of the file system; orchestrator decisions I-a, I-b and I-c), the entry of orchestrator amendment 2.amend-5 (no
+new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchestrator decisions J-a–J-g), and the entry
+of orchestrator amendment 2.amend-6 (no new Arch decision: §1 refined after the second CI run; orchestrator decisions
+N-a–N-e).
 
 ## 18. Risks and open items
 

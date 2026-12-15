@@ -42,28 +42,62 @@ namespace Onyx::Testing {
 
 	namespace {
 
+#if defined(_WIN32) && defined(_DEBUG)
+		// True when the debug CRT writes the reports of reportType to this process's standard error and never shows
+		// them in a dialog: file mode without window mode, and stderr as the report file. TestMain passes
+		// _CRTDBG_FILE_STDERR, and the documentation of _CrtSetReportFile leaves open whether _CRTDBG_REPORT_FILE gives
+		// that value back or the handle that it stands for. CI run 49466186827 showed that the debug UCRT does not give
+		// the value back; as far as is known, it keeps the handle that GetStdHandle(STD_ERROR_HANDLE) returned at the
+		// call (docs/Decisions.md, 2.amend-6), so both forms count. The processes that check this never replace their
+		// standard-error handle, which would leave the CRT's copy behind.
+		bool IsReportToStandardErrorWithoutDialog(int reportType)
+		{
+			const int mode = _CrtSetReportMode(reportType, _CRTDBG_REPORT_MODE);
+			const HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE);
+			const _HFILE file = _CrtSetReportFile(reportType, _CRTDBG_REPORT_FILE);
+			return (mode & _CRTDBG_MODE_WNDW) == 0 && (mode & _CRTDBG_MODE_FILE) != 0 && standardError != nullptr
+				&& standardError != INVALID_HANDLE_VALUE && (file == _CRTDBG_FILE_STDERR || file == standardError);
+		}
+
+		// "mode <bits> file <file>" for the reports of reportType, the file as a signed number: _CRTDBG_FILE_STDERR is
+		// -5, _CRTDBG_INVALID_HFILE -1 and a handle a positive number
+		std::string DescribeReportSettings(int reportType)
+		{
+			return fmt::format("mode {:#x} file {}", _CrtSetReportMode(reportType, _CRTDBG_REPORT_MODE),
+				reinterpret_cast<intptr_t>(_CrtSetReportFile(reportType, _CRTDBG_REPORT_FILE)));
+		}
+#endif
+
 		// This process's crash settings in one line, the same in every test process (docs/Decisions.md, WP 2.4, G-a).
 		// Inside a doctest case on Windows, doctest's per-case FatalConditionHandler changes these settings too (it
 		// adds _CRTDBG_MODE_DEBUG to the assertion reports), so a report counts as off by what it does, never by its
-		// exact mode, and only the helper child, which runs no doctest handler, proves TestMain's own settings.
+		// exact mode, and only the helper child, which runs no doctest handler, proves TestMain's own settings. On
+		// Windows a line with a setting that is on ends with the raw values in parentheses, so a failed comparison
+		// with GetExpectedCrashSettings shows them; the POSIX line consists of raw values.
 		std::string DescribeCrashSettings()
 		{
 #if defined(_WIN32)
 			constexpr UINT DialogModes = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
 			constexpr unsigned int AbortReports = _WRITE_ABORT_MSG | _CALL_REPORTFAULT;
-			std::string text = fmt::format("FaultDialogs {} AbortReports {}",
-				(::GetErrorMode() & DialogModes) == DialogModes ? "off" : "on",
-				(_set_abort_behavior(0, 0) & AbortReports) == 0 ? "off" : "on");
+			const UINT errorMode = ::GetErrorMode();
+			const unsigned int abortBehavior = _set_abort_behavior(0, 0);
+			const bool isFaultDialogOff = (errorMode & DialogModes) == DialogModes;
+			const bool isAbortReportOff = (abortBehavior & AbortReports) == 0;
+			std::string text = fmt::format(
+				"FaultDialogs {} AbortReports {}", isFaultDialogOff ? "off" : "on", isAbortReportOff ? "off" : "on");
+			std::string values = fmt::format("GetErrorMode {:#x}, _set_abort_behavior {:#x}", errorMode, abortBehavior);
+			bool isAllOff = isFaultDialogOff && isAbortReportOff;
 #if defined(_DEBUG)
-			// Off: no dialog (_CRTDBG_MODE_WNDW), and the report goes to stderr
-			const auto isReportOff = [](int reportType) {
-				const int mode = _CrtSetReportMode(reportType, _CRTDBG_REPORT_MODE);
-				return (mode & _CRTDBG_MODE_WNDW) == 0 && (mode & _CRTDBG_MODE_FILE) != 0
-					&& _CrtSetReportFile(reportType, _CRTDBG_REPORT_FILE) == _CRTDBG_FILE_STDERR;
-			};
-			text +=
-				fmt::format(" ReportDialogs {}", isReportOff(_CRT_ERROR) && isReportOff(_CRT_ASSERT) ? "off" : "on");
+			const bool isReportDialogOff =
+				IsReportToStandardErrorWithoutDialog(_CRT_ERROR) && IsReportToStandardErrorWithoutDialog(_CRT_ASSERT);
+			text += fmt::format(" ReportDialogs {}", isReportDialogOff ? "off" : "on");
+			values +=
+				fmt::format(", _CRT_ERROR {}, _CRT_ASSERT {}, STD_ERROR_HANDLE {}", DescribeReportSettings(_CRT_ERROR),
+					DescribeReportSettings(_CRT_ASSERT), reinterpret_cast<intptr_t>(::GetStdHandle(STD_ERROR_HANDLE)));
+			isAllOff = isAllOff && isReportDialogOff;
 #endif
+			if (!isAllOff)
+				text += fmt::format(" ({})", values);
 			return text;
 #else
 			rlimit coreLimit = {};
@@ -205,6 +239,21 @@ namespace Onyx::Testing {
 				return 1;
 			std::abort();
 		}
+
+#if defined(_WIN32) && defined(_DEBUG)
+		// Makes one debug CRT error report and one assertion report, then prints what _CrtDbgReport returned for each:
+		// 0 without an error, -1 after one and 1 only after a dialog's Retry. TestMain's settings send both reports to
+		// stderr; one that opened a dialog would hold the helper until its parent's ChildTimeoutMs fails the case.
+		OX_TEST_HELPER(TestMainDebugReports)
+		{
+			const int error = _CrtDbgReport(_CRT_ERROR, nullptr, 0, nullptr, "%s", "TestMain probe: an error report\n");
+			const int assertion =
+				_CrtDbgReport(_CRT_ASSERT, nullptr, 0, nullptr, "%s", "TestMain probe: an assertion report\n");
+			const std::string line = fmt::format("ErrorReport {} AssertReport {}\n", error, assertion);
+			std::fputs(line.c_str(), stdout);
+			return 0;
+		}
+#endif
 
 		// Prints the ONYX_SETTINGS_DIR that the helper inherited
 		OX_TEST_HELPER(TestMainPrintSettingsDirectory)
@@ -438,12 +487,28 @@ namespace Onyx::Testing {
 			REQUIRE(lines.size() == 1);
 			CHECK(lines[0] == expected);
 #if defined(_WIN32)
-			// abort() without its message and fault report raises SIGABRT, whose default action exits with code 3
+			// abort() without its message and fault report, and with no SIGABRT handler (doctest sets one only inside a
+			// case), ends the process with _exit(3)
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
 			CHECK(run.Exit.Code == 3);
 #else
 			CHECK(run.Exit.Kind == ProcessExitKind::Signaled);
 			CHECK(run.Exit.Code == static_cast<uint32_t>(SIGABRT));
+#endif
+#if defined(_WIN32) && defined(_DEBUG)
+			// What the report settings do, beyond the form in which the CRT keeps them: a helper child's CRT error and
+			// assertion reports reach its stderr and return at once, without a dialog. The CRT keeps these settings per
+			// process, so the child's are its own TestMain's.
+			const ProcessResult reports = RunHelperChild("TestMainDebugReports");
+			CAPTURE(reports.Stdout);
+			CAPTURE(reports.Stderr);
+			CHECK(reports.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(reports.Exit.Code == 0);
+			const std::vector<std::string> reportLines = SplitLines(reports.Stdout);
+			REQUIRE(reportLines.size() == 1);
+			CHECK(reportLines[0] == "ErrorReport 0 AssertReport 0");
+			CHECK(Contains(reports.Stderr, "TestMain probe: an error report"));
+			CHECK(Contains(reports.Stderr, "TestMain probe: an assertion report"));
 #endif
 		}
 

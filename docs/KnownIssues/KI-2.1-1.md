@@ -2,7 +2,7 @@
 
 - **Status:** Open
 - **Area:** Vendor
-- **Plan:** The next CI run, when the Phase 2 gate pushes again after orchestrator amendment 2.amend-5 (Arch D108,
+- **Plan:** The next CI run, when the Phase 2 gate pushes again after orchestrator amendment 2.amend-6 (Arch D108,
   D116, D117), builds `all`, `OnyxVendorSmoke` included, in the `windows` and `windows-min` (MSVC) and `macos` (Apple
   Clang 16) jobs; each failure is fixed at that gate (an orchestrator amendment of `Vendor/CMakeLists.txt`,
   `Vendor/Integration/` or `Tests/Vendor/`) or recorded in a `KI-2-<n>` file that the user accepts, and this file is
@@ -37,6 +37,15 @@ case-insensitive file systems `#include <version>` opens `Vendor/GLM/VERSION` an
 include directories. No job log was read, so none of the MSVC and macOS items above was verified; they stay open until
 the next run.
 
+The second run, 49466186827 for `main` 8323778, built `all` in `macos`, `windows` (MSVC 14.4x) and `windows-min`
+(MSVC 14.38): every item above configured and built, the universal macOS build and the IMPORTED `MoltenVK::MoltenVK`
+included, and `OnyxVendorSmoke`, which the Windows jobs compile with `/W4` and warnings as errors (Testing.md §9.6),
+built too, so the `_MSC_VER` branch of the generated Lua forwarding headers holds. Each job then failed one `unit` case
+outside the vendor integration, `Reflection: ToJSON output passes ValidateJSON` in `macos` and
+`TestMain: test processes disable core dumps and crash dialogs` in the Windows jobs, which `docs/Decisions.md`
+("2026-12-15 — Second CI run fixes (2.amend-6)") fixes. Those jobs do not run the `vendor` label
+(`Scripts/Ci/Jobs.json`), and this file stays open until a run passes them.
+
 Reproduce at the Phase 2 gate, after its next push:
 
 ```
@@ -44,11 +53,13 @@ python3 Scripts/RunTests.py --fetch-ci
 ```
 
 ## Impact
-Builds with MSVC or on macOS may fail to configure or compile the vendor targets or the smoke target until a gate
-fixes them. Linux is verified without GLFW's Wayland backend (`KI-2.1-5`): with GCC 16.2 and Clang 23.1 every preset
-that a gate builds (`linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan`,
-`linux-clang-tsan`, `linux-gcc-dist`) builds warning-free from a clean directory and the `vendor` label passes, and
-GCC 13 and Clang 17 passed in CI (run 49412299157).
+MSVC and macOS compiled and linked the vendor targets and the smoke target in run 49466186827, and every `unit` case but
+one passed there; what stays unverified is a whole passing run of those jobs, which do not run the `vendor` label. No
+local preset builds with MSVC or Apple Clang, so only a CI run finds a change that breaks those builds. Linux is
+verified without GLFW's Wayland backend (`KI-2.1-5`): with GCC 16.2 and Clang 23.1 every preset that a gate builds
+(`linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan`, `linux-clang-tsan`, `linux-gcc-dist`)
+builds warning-free from a clean directory and the `vendor` label passes, and GCC 13 and Clang 17 passed in CI
+(run 49412299157).
 
 ## Workaround
 None

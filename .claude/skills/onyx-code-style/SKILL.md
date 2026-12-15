@@ -28,8 +28,12 @@ upstream style and is never reformatted; the Onyx-written `Vendor/Integration/` 
 5. No `TODO` without its known-issue file: only `// TODO(<Area>): KI-<WP>-<n> <text>` with
    `docs/KnownIssues/KI-<WP>-<n>.md` (D67).
 6. C++20 without Arch §1's banned features: `std::format` (use fmt), `std::jthread` and `stop_token`, `<stacktrace>`,
-   chrono time zones, modules, coroutines, floating-point `to_chars`/`from_chars`, `<execution>`, and
-   `std::source_location` in public APIs. GCC 13, Clang 17, MSVC 19.38 and Apple Clang 16 must compile it.
+   chrono time zones, modules, coroutines, floating-point `to_chars`/`from_chars`, `<execution>`, `std::source_location`
+   in public APIs, and ordering JSON values with nlohmann's `<`, `<=`, `>`, `>=` or `<=>`, also through `std::less`,
+   `std::map`, `std::set` or `std::sort` (use `Utils::CompareJSON`, whose header is Core-private (D28), so code outside
+   Core asks for an amendment that makes it public; `==` and `!=` stay allowed but compare mixed number types through a
+   lossy cast, so exact equality is `CompareJSON(a, b) == 0`). GCC 13, Clang 17, MSVC 19.38 and Apple Clang 16 must
+   compile it.
 
 ## Naming (CodeStyle §1)
 

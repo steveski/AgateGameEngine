@@ -419,17 +419,21 @@ namespace Onyx::Testing {
 for, since tests crash on purpose (the `Crash` helper, sanitizer reports, Core's default assert handler) and no core
 dump may land in the system's crash store outside the repository (docs/Decisions.md, WP 2.4, G-a): on Linux the soft
 core-file limit becomes min(1, hard), the value at which the kernel also drops a dump that `core_pattern` pipes to a
-program, and the process non-dumpable (`PR_SET_DUMPABLE` 0); on macOS the soft limit becomes 0; on Windows a crash,
-`abort()` (exit code 3) and a debug CRT's error or assertion report end the process with the report on stderr instead of
-a dialog (`SetErrorMode` adds `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`,
-`_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT)`, and under `_DEBUG` `_CRT_ERROR` and `_CRT_ASSERT` in
-file mode to stderr). A process that cannot make a setting prints the reason and exits 1. Doctest's own Windows handler
-changes the CRT report settings inside every case, so only a helper child proves TestMain's settings. Doctest's POSIX
-crash handler is not async-signal-safe, so ThreadSanitizer would end the one doctest child that crashes on purpose,
-`TestMain: child that fails an assertion off the doctest thread`, with its exit code 66 instead of the `SIGABRT` that
-its parent expects; that child runs with `report_signal_unsafe=0` appended to `TSAN_OPTIONS` (`KI-2.4-8`), and every
-other test process keeps the report. `ReadFixtureFile` reads in 64 KiB chunks and compares the count with the size the
-file reported, so a directory is `IOError` with every C library.
+program, and the process non-dumpable (`PR_SET_DUMPABLE` 0); on macOS the soft limit becomes 0; on Windows a crash and
+`abort()` (exit code 3) end the process without a dialog, and a debug CRT's error or assertion report is written to
+stderr instead of a dialog and returns to its caller (`SetErrorMode` adds
+`SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`, `_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT)`, and
+under `_DEBUG` `_CRT_ERROR` and `_CRT_ASSERT` in file mode to stderr). A process that cannot make a setting prints the
+reason and exits 1. Doctest's own Windows handler changes the CRT report settings inside every case, so only a helper
+child proves TestMain's settings. A report type counts as off when its mode has `_CRTDBG_MODE_FILE` without
+`_CRTDBG_MODE_WNDW`, the process has a usable standard-error handle, and the report file is that handle, which the debug
+UCRT appears to keep for `_CRTDBG_FILE_STDERR`, or that value itself; a second helper child, `TestMainDebugReports`,
+proves by behaviour that its CRT error and assertion reports reach its stderr and return 0, without a dialog
+(docs/Decisions.md, 2.amend-6, N-d). Doctest's POSIX crash handler is not async-signal-safe, so ThreadSanitizer would
+end the one doctest child that crashes on purpose, `TestMain: child that fails an assertion off the doctest thread`,
+with its exit code 66 instead of the `SIGABRT` that its parent expects; that child runs with `report_signal_unsafe=0`
+appended to `TSAN_OPTIONS` (`KI-2.4-8`), and every other test process keeps the report. `ReadFixtureFile` reads in
+64 KiB chunks and compares the count with the size the file reported, so a directory is `IOError` with every C library.
 
 **Test safety** (docs/Decisions.md, 2.amend-4, I-c). Tests change the file tree on purpose, and a regression proof
 reverts a fix on purpose, so four rules keep both behind two layers; reviews check them (skill `onyx-review`):

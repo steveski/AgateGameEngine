@@ -413,6 +413,25 @@ namespace Onyx {
 			return std::move(text).GetValue();
 		}
 
+		// The compact canonical text of value, or the writer's error in angle brackets; it never throws, so an INFO may
+		// call it
+		std::string DescribeJSON(const JSON& value)
+		{
+			Result<std::string> text = WriteJSONCompact(value);
+			if (!text.IsOk())
+				return "<" + text.GetError().ToString() + ">";
+			return std::move(text).GetValue();
+		}
+
+		// "N errors:" and each error on its own line, for the message of a failed check
+		std::string DescribeErrors(const std::vector<Error>& errors)
+		{
+			std::string text = fmt::format("{} {}:", errors.size(), errors.size() == 1 ? "error" : "errors");
+			for (const Error& error : errors)
+				text += "\n" + error.ToString();
+			return text;
+		}
+
 		void CheckError(const Error& error, ErrorCode code, std::string_view message, std::string_view pointer)
 		{
 			CHECK(error.Code == code);
@@ -428,6 +447,23 @@ namespace Onyx {
 			const Result<void> result = FromJSON(GetTypeInfo<T>(), Parse(text), &instance, options);
 			REQUIRE_FALSE(result.IsOk());
 			CheckError(result.GetError(), options.Code, message, pointer);
+		}
+
+		// ValidateJSON(TestNested, text) reports exactly the expected repeats, each a pair (repeated index, index of
+		// the first equal element), in index order. A failure logs the text itself: the canonical text would write 1.0
+		// as 1 and the double 2^53 in float32 digits.
+		void CheckRepeatedWaypoints(std::string_view text, const std::vector<std::pair<size_t, size_t>>& expected)
+		{
+			INFO("document ", std::string(text));
+			const std::vector<Error> errors = ValidateJSON(GetTypeInfo<TestNested>(), Parse(text));
+			REQUIRE_MESSAGE(errors.size() == expected.size(), DescribeErrors(errors));
+			for (size_t index = 0; index < expected.size(); ++index)
+			{
+				const auto [repeated, first] = expected[index];
+				CheckError(errors[index], ErrorCode::InvalidArgument,
+					fmt::format("TestNested.Waypoints[{}] repeats element {}", repeated, first),
+					fmt::format("/Waypoints/{}", repeated));
+			}
 		}
 
 		// Reads text into a default instance of T and returns it; the read must succeed, and a failed one fails the
@@ -483,6 +519,8 @@ namespace Onyx {
 		{
 			const TypeInfo& type = GetTypeInfo<T>();
 			const JSON json = ToJSON(type, &value);
+			// Every failure below shows the JSON that ValidateJSON and FromJSON read
+			INFO("ToJSON wrote ", DescribeJSON(json));
 			const std::vector<Error> errors = ValidateJSON(type, json);
 			for (const Error& error : errors)
 				FAIL_CHECK(error.ToString());
@@ -824,6 +862,33 @@ namespace Onyx {
 			CHECK(schema["properties"]["Tags"]["uniqueItems"] == JSON(true));
 			CHECK(
 				GenerateJSONSchema(GetTypeInfo<TestCamera>())["properties"]["NearClip"]["exclusiveMinimum"] == JSON(0));
+		}
+
+		TEST_CASE("Reflection: a Unique struct list repeats only elements that JSON Schema calls equal")
+		{
+			// Members that differ only in values of one JSON type tell elements apart on every standard library: where
+			// __cpp_lib_three_way_comparison is missing (Xcode 16.0's libc++), nlohmann's own < compared them by type
+			CheckRepeatedWaypoints(R"({"Waypoints": [{"Rotation": [0, 0, 0], "Translation": [1, 0, 0]},
+				{"Rotation": [0, 90, 0], "Translation": [0, 0, 0]}, {"Rotation": [0, -90, 0]}, {"Scale": [1, 1, 2]}]})",
+				{});
+
+			// Numbers compare by their exact values, as uniqueItems compares them: no integer is converted with a loss,
+			// where nlohmann's own comparisons call 18446744073709551615 and -1, or 2^53 + 1 and the double 2^53, equal
+			CheckRepeatedWaypoints(R"({"Waypoints": [{"Scale": [18446744073709551615, 1, 1]}, {"Scale": [-1, 1, 1]},
+				{"Scale": [9007199254740993, 1, 1]}, {"Scale": [9007199254740992.0, 1, 1]}]})",
+				{});
+
+			// 1 repeats 1.0 and 0 repeats -0, and each repeat names the first equal element
+			CheckRepeatedWaypoints(R"({"Waypoints": [{"Scale": [1, 1, 1]}, {"Rotation": [0, 90, 0]},
+				{"Scale": [1.0, 1, 1]}, {}, {"Rotation": [-0.0, 90.0, 0]}, {}]})",
+				{ { 2, 0 }, { 4, 1 }, { 5, 3 } });
+
+			// FromJSON accepts what ValidateJSON accepts and keeps every element
+			const TestNested nested =
+				Read<TestNested>(R"({"Waypoints": [{"Rotation": [0, 0, 0]}, {"Rotation": [0, 90, 0]}]})");
+			INFO("FromJSON read ", DescribeJSON(ToJSON(GetTypeInfo<TestNested>(), &nested)));
+			CHECK(nested.Waypoints
+				== std::vector<TestTransform>{ TestTransform{}, TestTransform{ .Rotation = { 0.0f, 90.0f, 0.0f } } });
 		}
 
 		TEST_CASE("Reflection: a Constraint names its fields")

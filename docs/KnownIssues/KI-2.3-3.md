@@ -4,8 +4,11 @@
 - **Area:** Build
 - **Plan:** The Phase 2 gate pushes `main` (Arch D116, D117) and `RunTests.py --fetch-ci` reads the run; each item
   that fails there is fixed at that gate or recorded in a `KI-2-<n>` file that the user accepts (Arch D108). The first
-  run failed in four jobs, whose causes orchestrator amendment 2.amend-5 fixes, so the gate pushes again, and this file
-  is closed when every job of one run has passed
+  run failed in four jobs, whose causes orchestrator amendment 2.amend-5 fixes, and the second in three, whose causes
+  2.amend-6 fixes, so the gate pushes again. A run that passes every job leaves open only the Windows and macOS paths
+  of the `--ci-job` Command steps (Problem), which join the `windows` and `macos` jobs only when WP 10.3 merges
+  (`Scripts/Ci/Jobs.json`), so this file stays open after such a run and is closed when a run of the Phase 10 gate has
+  passed those jobs with their Command steps
 
 ## Problem
 `.github/workflows/ci.yml`, `Scripts/Ci/Jobs.json` and the CI-facing parts of `Scripts/RunTests.py` have never run on
@@ -33,9 +36,22 @@ run fixes and diagnostics (2.amend-5)"):
   `macos`'s `python3` and Xcode 16.0 path all reached the `RunTests.py` build.
 `macos`, `windows` and `windows-min` then failed with exit 3 in their builds, on the vendored `VERSION` files that
 case-insensitive file systems open as `<version>`, and `linux-asan` with exit 1 after 612 s, most likely in
-`Lint: tidy` for want of clang-tidy's own sanitizer headers; 2.amend-5 fixes both. Still open: everything after those
-builds in the three jobs, `linux-asan`'s labels, whether `linux-asan` needs `vm.mmap_rnd_bits=28`, and the Windows and
-macOS paths of the `--ci-job` Command steps (from WP 10.3).
+`Lint: tidy` for want of clang-tidy's own sanitizer headers; 2.amend-5 fixes both.
+
+The second run, 49466186827 for `main` 8323778 (`docs/Decisions.md`, "2026-12-15 — Second CI run fixes
+(2.amend-6)"), settled more:
+- `linux-asan` passed every label, so the `libclang-rt-23-dev` install of 2.amend-5 holds and its
+  `vm.mmap_rnd_bits=28` step runs (whether the job would pass without that step was not tried);
+- `macos`, `windows` and `windows-min` built every target and ran their one step, `unit`, so `macos`'s Xcode 16.0
+  and `windows-min`'s MSVC 14.38 toolset carry a whole build and test step;
+- the annotations of `--ci-job` named each failed case on the run page, and `--fetch-ci` read them into
+  `CI/<job>.Annotations.json` (2.amend-5, J-e).
+Each of the three jobs failed one `unit` case and nothing else: `Reflection: ToJSON output passes ValidateJSON` in
+`macos` (Core's `Unique` check ordered JSON values with nlohmann's `<`, which with Xcode 16.0's libc++ compares the
+members of objects by type alone) and `TestMain: test processes disable core dumps and crash dialogs` in both Windows
+jobs (the case's own check of the debug CRT's report file); 2.amend-6 fixes both. Still open: whether `macos`,
+`windows` and `windows-min` pass with those fixes, and the Windows and macOS paths of the `--ci-job` Command steps
+(from WP 10.3).
 
 Reproduce at the Phase 2 gate, after its next push:
 
@@ -44,8 +60,8 @@ python3 Scripts/RunTests.py --fetch-ci
 ```
 
 ## Impact
-The results of `macos`, `windows`, `windows-min` and `linux-asan` stay unknown until a run passes them; the local gates
-are unaffected.
+`macos`, `windows` and `windows-min` stay unverified until a run passes them, and the Windows and macOS paths of the
+Command steps until a run of the Phase 10 gate passes them; the local gates are unaffected.
 
 ## Workaround
 None

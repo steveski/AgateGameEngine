@@ -44,7 +44,8 @@ namespace Onyx {
 			const ProcessResult& run = result.GetValue();
 			CAPTURE(run.Stderr);
 #if defined(_WIN32)
-			// The CRT's abort() raises SIGABRT, whose default action ends the process with exit code 3
+			// TestMain turns off abort()'s message and fault report, and no SIGABRT handler is set (doctest sets one
+			// only inside a case), so abort() ends the process with _exit(3)
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
 			CHECK(run.Exit.Code == 3);
 #else

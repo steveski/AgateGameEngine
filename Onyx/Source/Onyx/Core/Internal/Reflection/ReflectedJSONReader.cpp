@@ -2,6 +2,7 @@
 
 #include "Onyx/Core/Internal/Reflection/ReflectedJSONReader.h"
 
+#include "Onyx/Core/Internal/JSONOrder.h"
 #include "Onyx/Core/Internal/JSONTypeName.h"
 #include "Onyx/Core/Internal/Reflection/FieldValues.h"
 #include "Onyx/Core/Internal/UTF8.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -187,13 +189,14 @@ namespace Onyx::Utils {
 			return bounds.MinimumExclusive ? value <= minimum : value < minimum;
 		}
 
-		// For each element of values that equals an earlier one, the pair (index of the first equal element, its own
-		// index), in index order. O(n log n), so a long list from untrusted input stays cheap.
-		template<typename Value>
-		std::vector<std::pair<size_t, size_t>> FindRepeatedElements(std::span<const Value> values)
+		// For each element of values that is equivalent to an earlier one under isLess, a strict weak order of Value,
+		// the pair (index of the first equivalent element, its own index), in index order. O(n log n), so a long list
+		// from untrusted input stays cheap.
+		template<typename Value, typename IsLess>
+		std::vector<std::pair<size_t, size_t>> FindRepeatedElements(std::span<const Value> values, IsLess isLess)
 		{
 			std::vector<std::pair<size_t, size_t>> repeated;
-			const auto compare = [](const Value* left, const Value* right) { return *left < *right; };
+			const auto compare = [&isLess](const Value* left, const Value* right) { return isLess(*left, *right); };
 			std::map<const Value*, size_t, decltype(compare)> firstIndices(compare);
 			for (size_t index = 0; index < values.size(); ++index)
 			{
@@ -478,7 +481,7 @@ namespace Onyx::Utils {
 
 		if (field.Unique)
 		{
-			for (const auto& [first, repeated] : FindRepeatedElements<Element>(elements))
+			for (const auto& [first, repeated] : FindRepeatedElements<Element>(elements, std::less<Element>()))
 			{
 				AddError(fmt::format("{} repeats element {} ({})", GetElementSubject(subject, repeated), first,
 							 describe(elements[repeated])),
@@ -524,8 +527,12 @@ namespace Onyx::Utils {
 		if (m_Errors.size() != errorCount || !field.Unique)
 			return;
 
-		// Elements are compared as the JSON values they were read from, which is what uniqueItems compares
-		for (const auto& [first, repeated] : FindRepeatedElements<JSON>(value.get_ref<const JSON::array_t&>()))
+		// Elements are compared as the JSON values they were read from, which is what uniqueItems compares, and through
+		// CompareJSON: nlohmann's own < orders arrays and objects by their elements' types alone where the standard
+		// library lacks __cpp_lib_three_way_comparison (Xcode 16.0's libc++), and it converts mixed number types with a
+		// loss
+		const auto isLess = [](const JSON& left, const JSON& right) { return CompareJSON(left, right) < 0; };
+		for (const auto& [first, repeated] : FindRepeatedElements<JSON>(value.get_ref<const JSON::array_t&>(), isLess))
 		{
 			AddError(fmt::format("{} repeats element {}", GetElementSubject(subject, repeated), first),
 				AppendJSONPointer(pointer, repeated));
