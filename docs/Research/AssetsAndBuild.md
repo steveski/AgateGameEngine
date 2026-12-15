@@ -264,8 +264,8 @@ Keys are PascalCase, like Onyx JSON assets. `Kind` is `Source` (the default), `B
 
 ### 4.4 `Scripts/Vendor.py` (Python ≥ 3.10, stdlib only; builds never need Python)
 
-- **`sync [Name...]`**: (1) Download to `.cache/vendor/downloads/`. (2) Verify `Sha256`; a mismatch is a hard fail. (3) Extract the `Keep`/`Exclude` matches into staging. Fail if any `Keep` pattern matches nothing, because that means the upstream layout changed. (4) Write `LICENSE` and `VERSION` (Name, Version, Commit, Url, Sha256, TreeSha256). (5) Swap into `Vendor/<Name>/` atomically.
-- **`verify`** (offline; also the CTest `vendor` test): recompute `TreeSha256`, the SHA-256 over sorted `path\0sha256(bytes)\n` lines excluding `VERSION`. Check that every `LICENSE` exists and that no unlisted files are present.
+- **`sync [Name...]`**: (1) Download to `.cache/vendor/downloads/`. (2) Verify `Sha256`; a mismatch is a hard fail. (3) Extract the `Keep`/`Exclude` matches into staging. Fail if any `Keep` pattern matches nothing, because that means the upstream layout changed. (4) Write `LICENSE` and `VERSION.txt` (Name, Version, Commit, Url, Sha256, TreeSha256; never `VERSION`, which macOS and Windows open for `#include <version>`: `docs/Decisions.md`, 2.amend-5). (5) Swap into `Vendor/<Name>/` atomically.
+- **`verify`** (offline; also the CTest `vendor` test): recompute `TreeSha256`, the SHA-256 over sorted `path\0sha256(bytes)\n` lines excluding `VERSION.txt`. Check that every `LICENSE` exists and that no unlisted files are present.
 - **`update <Name> --ref <tag|sha>`**: resolve the ref with `git ls-remote`, download, and print the new hashes for review. It never edits pins silently.
 - **Safety:** reject absolute paths, `..`, symlinks, hardlinks and devices; use `tarfile` `filter="data"`; send a unique User-Agent.
 - **Why `TreeSha256`:** GitHub guarantees stable *contents* for commit archives, but may change compression after six months' notice (docs.github.com). A new archive hash with an unchanged tree hash means "recompressed", which a human then accepts.

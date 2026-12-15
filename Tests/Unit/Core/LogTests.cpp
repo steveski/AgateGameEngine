@@ -160,7 +160,7 @@ namespace Onyx {
 			CHECK(entries[1].TimeMs <= entries[2].TimeMs);
 		}
 
-		TEST_CASE("Log: 8 threads × 10,000 messages give gap-free Seq")
+		TEST_CASE("Log: 8 threads x 10,000 messages give gap-free Seq")
 		{
 			constexpr uint32_t ThreadCount = 8;
 			constexpr uint32_t MessagesPerThread = 10000;

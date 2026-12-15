@@ -53,9 +53,10 @@ function(ox_vendor_silence_directory directory)
 	endforeach()
 endfunction()
 
-# A vendored tree is complete once Scripts/Vendor.py has written its VERSION file.
+# A vendored tree is complete once Scripts/Vendor.py has written its VERSION.txt file, the last one it writes (never
+# "VERSION", which macOS and Windows file systems open for #include <version>: docs/Decisions.md, 2.amend-5).
 function(ox_require_vendored name)
-	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${name}/VERSION")
+	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${name}/VERSION.txt")
 		message(FATAL_ERROR "Vendor/${name} is missing or incomplete. Restore it with "
 			"\"python3 Scripts/Vendor.py sync ${name}\" (docs/Dependencies.md §7.3).")
 	endif()

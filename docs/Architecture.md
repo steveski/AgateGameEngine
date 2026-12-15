@@ -252,7 +252,7 @@ docs/                            # CodeStyle, Architecture, Requirements (D93), 
                                  # Performance, Design/, Research/, Guides/, KnownIssues/ (one KI-<WP>-<n>.md
                                  # per issue, D67)
 Games/                           # gitignored: game projects that agents create from this repository (§12.2)
-Vendor/                          # Vendor.json, CMakeLists.txt, <Name>/ (pristine upstream + LICENSE + VERSION),
+Vendor/                          # Vendor.json, CMakeLists.txt, <Name>/ (pristine upstream + LICENSE + VERSION.txt),
                                  # Integration/ (Onyx-owned glue: Stb*Impl.c, CgltfImpl.c, MiniaudioImpl.c,
                                  # DoctestImpl.cpp, ImGuiConfig.h, OnyxLuaUser.h, SanitizerDefaults.cpp (D98))
 Onyx/                            # engine: Source/oxpch.{h,cpp}, Source/Onyx/<Module>/ (+ <Module>/Internal/, D28),
@@ -594,6 +594,7 @@ namespace Onyx {
   (D47), `GoldenManifest`, `LayeringRules`, `AgentDocsRules` (D48), `ToolVersions`, `PerfReport`, `WorkPackage`,
   `AgentRunReport` (D49, §12.2), `Acronyms` (D87), `FeatureMatrix`, `FeatureUniverse`, `ComponentTypes` and
   `TestCaseRecord` (D93, §16.5), `GoldenResult` (§16.6), `TestLabels` (D106), `CiJobs` and `CiJobResult` (D108),
+  `CiJobAnnotations` (`--fetch-ci`, §16.7), `StandardHeaders` (`Scripts/StandardHeaders.json`, Dependencies §7.2),
   `PendingMarkers` (`CheckFiles.py pending --json`, Design/Testing.md §9.5) and `TestWarning` (a test process's
   warning for the run summary, Design/Testing.md §3). Scenario files are JSON-RPC lines and have no root (their
   directive lines are Design/Automation.md §13's); test-only types under `Tests/Data/` (such as `MigrationTest`) are not
@@ -1554,7 +1555,12 @@ label but `golden`), and each later step joins with its WP. `RunTests.py --fetch
 API's workflow runs and jobs of the gate-tested `HEAD`, which the orchestrator pushes before the `N.gate` commit, D116;
 unauthenticated, since the repository is public, and with `ONYX_CI_TOKEN` only when it is set, D117) writes each job's
 result to `build/linux-clang-debug/TestOutput/CI/<job>.json` (Type `CiJobResult`) for the phase report and the
-requirements check. A job that fails at a gate is fixed at that gate
+requirements check. For each job that did not succeed it also reads the annotations of the job's check run (one
+unauthenticated request each: GitHub serves annotations without a token, unlike job logs and artifacts), prints them
+and writes them to `CI/<job>.Annotations.json` (Type `CiJobAnnotations`). Those annotations carry the cause: under
+`--ci-job` each configure, build and `Command` step also writes its whole output to a log in its step directory, which
+the job uploads for the user, and on GitHub every failed check becomes an `::error` workflow command with the excerpt
+that explains it (Design/Testing.md §10.1; 2.amend-5). A job that fails at a gate is fixed at that gate
 (the orchestrator may push `main` again there, and the fix is gated and fetched like the first push) or recorded in a
 `KI-N-<n>` file and accepted by the user as `NotVerified` (D46's mechanism); WP 12.3 fixes the causes of the files still
 open (changes outside its paths through orchestrator amendments) and WP 12.6 closes them by transfer (Roadmap §0). The
@@ -1767,9 +1773,10 @@ decision: D39 and §8.2 refined as building Core required; orchestrator decision
 orchestrator amendment 2.amend-2 (no new Arch decision: the three code notes of the WP 2.3 review and lint rule F18,
 which rejects a `;` in a test-case name), the WP 2.1 entry, which 2.amend-2 commits (no new Arch decision: the §0
 data additions, §3.2 and §3.5 refined as vendoring required), the WP 2.4 entry, which 2.amend-3 commits (no new Arch
-decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b), and the entry
-of orchestrator amendment 2.amend-4 (no new Arch decision: §16.1 and §17.3 refined after a test's removal reached the
-root of the file system; orchestrator decisions I-a, I-b and I-c).
+decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b), the entry of
+orchestrator amendment 2.amend-4 (no new Arch decision: §16.1 and §17.3 refined after a test's removal reached the
+root of the file system; orchestrator decisions I-a, I-b and I-c), and the entry of orchestrator amendment 2.amend-5
+(no new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchestrator decisions J-a–J-g).
 
 ## 18. Risks and open items
 

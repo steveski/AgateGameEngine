@@ -444,7 +444,7 @@ namespace Onyx {
 
 	TEST_SUITE("Platform")
 	{
-		TEST_CASE("FileSystem: ValidateProjectPath accepts and rejects the §3.1 cases with their codes")
+		TEST_CASE("FileSystem: ValidateProjectPath accepts and rejects the section 3.1 cases with their codes")
 		{
 			// Five segments of 204 bytes and four '/' make 1,024 bytes
 			const std::string segment(204, 'a');
@@ -555,7 +555,9 @@ namespace Onyx {
 				== "The project path \"Assets/COM¹.txt\" has the segment \"COM¹.txt\", which names a Windows device");
 		}
 
-		TEST_CASE("FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and Château vs CHÂTEAU")
+		TEST_CASE(
+			"FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and non-ASCII names that differ only "
+			"in case")
 		{
 			ProjectPathSet paths;
 			REQUIRE(paths.Insert("Assets/A.lua").IsOk());

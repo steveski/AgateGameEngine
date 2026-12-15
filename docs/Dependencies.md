@@ -220,8 +220,10 @@ its text before the joined `LICENSE` replaces it, so that text appears under the
 PolyHaven's `Text` is: "The HDRIs studio_small_09 and kloofendal_48d_partly_cloudy_puresky are from Poly Haven
 (https://polyhaven.com/hdris), released under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/): no
 rights reserved." plus the two download URLs. Each
-`Vendor/<Name>/` also gets `LICENSE` and `VERSION` (Name, Version, Commit, each source's URL or archive member and its
-SHA256, TreeSHA256) written by the script.
+`Vendor/<Name>/` also gets `LICENSE` and `VERSION.txt` (Name, Version, Commit, each source's URL or archive member and
+its SHA256, TreeSHA256) written by the script. The metadata file is not named `VERSION`: on case-insensitive file
+systems (APFS, NTFS) `#include <version>` opens a `VERSION` in any tree root that is an include directory, before the
+toolchain's own header (`docs/Decisions.md`, 2026-12-15, 2.amend-5).
 
 ### 7.2 `Scripts/Vendor.py` (Python ≥ 3.12, stdlib only)
 
@@ -229,16 +231,19 @@ SHA256, TreeSHA256) written by the script.
   rev-parse --git-common-dir` (or `ONYX_VENDOR_CACHE`), so every WP worktree reuses the files downloaded once and
   never downloads twice.
 - **`sync [Name…]`:** for each source, use the cached file or download it (generic User-Agent; a host or redirect target
-  outside `ApprovedHosts` is refused, a hard failure that names the host and the URL), verify
-  `SHA256` (a mismatch is a hard failure), extract only `Keep` minus `Exclude` into staging (fail if any `Keep` pattern
-  matches nothing or any `Exclude` pattern excludes no kept file: the upstream layout changed), write `LICENSE` and
-  `VERSION`, compute `TreeSHA256` over the directory, and swap into `Vendor/<Name>/` atomically. It also fails on a
-  GitHub archive whose recorded commit (its pax header's `comment`) differs from the entry's `Commit`, a kept file named
-  `VERSION` (the script writes it), a kept `LICENSE` unless the license is that very file (`"File": "LICENSE"`) or a
-  `Files` list names it, two files whose names differ only in letter case (they collide on Windows and macOS), and a
-  name that a Windows checkout cannot hold (Microsoft's naming rules: `< > : " | ? *` or a control character, a
-  segment ending with a period or a space, a device name `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` or `LPT1`–`LPT9` in
-  any case and with any extension, such as `aux.c`). Only members selected by `Keep`
+  outside `ApprovedHosts` is refused, a hard failure that names the host and the URL), verify `SHA256` (a mismatch is a
+  hard failure), extract only `Keep` minus `Exclude` into staging (fail if any `Keep` pattern matches nothing or any
+  `Exclude` pattern excludes no kept file: the upstream layout changed), write `LICENSE` and `VERSION.txt`, compute
+  `TreeSHA256` over the directory, and swap into `Vendor/<Name>/` atomically. It also fails on a GitHub archive whose
+  recorded commit (its pax header's `comment`) differs from the entry's `Commit`, a kept file named `VERSION.txt` in any
+  letter case or `LICENSE` in another letter case (`License`; the script writes both, and macOS and Windows fold case),
+  a kept `LICENSE` unless the license is that very file (`"File": "LICENSE"`) or a `Files` list names it, two files
+  whose names differ only in letter case (they collide on Windows and macOS), a name that a Windows checkout cannot hold
+  (Microsoft's naming rules: `< > : " | ? *` or a control character, a segment ending with a period or a space, a device
+  name `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` or `LPT1`–`LPT9` in any case and with any extension, such as `aux.c`),
+  and a file or directory directly in `Vendor/<Name>/` whose case-folded name is a C or C++ standard library header's
+  (`version`, `string`, `math.h`; the list is `Scripts/StandardHeaders.json`, which `CheckFiles.py include-directories`
+  shares): a tree root is often an include directory, and macOS and Windows fold case. Only members selected by `Keep`
   minus `Exclude` are validated and extracted: unselected members, symlinks included, are skipped unread (the pinned
   `MoltenVK-macos.tar` holds four unselected symlinks, such as `MoltenVK/MoltenVK/dylib -> dynamic/dylib`); a selected
   member that is a symlink, hardlink or device, or whose path is absolute or contains `..`, fails the sync. Extraction
@@ -248,17 +253,20 @@ SHA256, TreeSHA256) written by the script.
   entries, an `Archive` member (its own hash and its `As` name), `License` as a file, an `Extract` range, an inline
   `Text` and several `Files` (their order and header lines, and a list that names the kept `LICENSE`), `Platforms`,
   `update --source` in a multi-source entry, and a refused host; and every refusal above: a case-only collision, a kept
-  `VERSION`, a kept `LICENSE` that the `License` neither is nor lists, a Windows device name and the other Windows
-  name rules, a failed download (an HTTP 404, a body shorter than its `Content-Length`) and a damaged cache file that
-  is downloaded again, plus `verify` on a non-canonical manifest, an edited `VERSION`, a missing `LICENSE` and a
-  `License` edited without a new `sync`. Its scratch directory lies under `$TMPDIR` when that names a directory inside
-  the repository (CTest sets `<build>/TestOutput/Tmp`, Design/Testing.md §2.3), else under `build/Tmp/`.
+  `version.TXT`, a kept `License`, a kept `LICENSE` that the `License` neither is nor lists, a Windows device name and
+  the other Windows name rules, a root file and a root directory named like standard headers (`Version`, `String/`), a
+  failed download (an HTTP 404, a body shorter than its `Content-Length`) and a damaged cache file that is downloaded
+  again, plus `verify` on a non-canonical manifest, an edited `VERSION.txt`, a missing `LICENSE`, a root `Version` file
+  and `Math.H` directory, and a `License` edited without a new `sync`; one case checks the header list itself
+  (canonical, read strictly). Its scratch directory lies under `$TMPDIR` when that names a directory inside the
+  repository (CTest sets `<build>/TestOutput/Tmp`, Design/Testing.md §2.3), else under `build/Tmp/`.
 - **`verify [Name…]`** (offline; the CTest `vendor` test): fail unless `Vendor.json` is in the canonical layout;
   recompute the `TreeSHA256` of every entry, or of the named ones (SHA-256 over sorted `path\0sha256(bytes)\n` lines,
-  excluding `VERSION`), check that every `LICENSE` is what `sync` writes from the entry's `License` and the kept files
-  (for a `Files` list that names the kept `LICENSE`, every other part and the frame around the replaced text), so a
-  `License` edited without a new `sync` fails, that every `VERSION` equals what `sync` would write and that no unlisted
-  file is present.
+  excluding `VERSION.txt`), check that every `LICENSE` is what `sync` writes from the entry's `License` and the kept
+  files (for a `Files` list that names the kept `LICENSE`, every other part and the frame around the replaced text),
+  so a `License` edited without a new `sync` fails, that every `VERSION.txt` equals what `sync` would write, that no
+  unlisted file is present and that no file or directory directly in a tree takes a standard header's name, as
+  `sync` refuses.
 - **`--root DIR`** (before `sync`, `verify` or `update`; not with `--self-test`): work on `DIR/Vendor/` instead of the
   repository's own, so the tamper test verifies a modified copy of one tree (Design/Testing.md §9.6); messages then
   name that copy's `Vendor/` (relative to the working directory, else absolute).
@@ -279,7 +287,7 @@ SHA256, TreeSHA256) written by the script.
 |---|---|
 | Bump a pin (skill `onyx-vendor-update`, manual invocation only) | 1. Get user approval for the bump. 2. `Vendor.py update <Name> --ref <new>` and review the upstream changelog. 3. Edit `Vendor.json`. 4. `Vendor.py sync <Name>`. 5. Rerun the relevant research probes as tests (NVRHI/Vulkan: RHI §9; Jolt, sol2, miniaudio: Sim §6). 6. `RunTests.py --gate phase` on GCC and Clang. 7. Update this file (the pin, commit prefix, archive SHA-256, kept paths and license of §2–§5), the rows of Arch §0's data additions that name the moved pin or its size (`MiniaudioTestData` and `stb_vorbis.c` follow the Miniaudio and Stb pins; `GltfSampleAssets`, `FontLicenses`) and `Decisions.md`. 8. Reviewed commit `Vendor: Bump <Name> to <Version>`, separate from other changes |
 | Add a dependency or data file | User approval at a gate; a manifest entry with `Distribution` and license; integration in `Vendor/CMakeLists.txt`; smoke-target coverage; this file and `Decisions.md` updated |
-| Change an entry's `License` record (skill `onyx-vendor-update`, manual invocation only) | 1. User approval at a gate, as for a bump (a text from another commit of the entry's source is a bump, one from a new source an addition). 2. Edit the entry's `License` (its `Spdx` and its one form) in `Vendor.json`; a form that `Vendor.py` lacks is first an amendment of `Vendor.py` with a self-test case (§7.1–§7.2). 3. `Vendor.py sync <Name>`, which rewrites `LICENSE`, `VERSION` and the `TreeSHA256` (offline when the download is cached), then `Vendor.py verify`. 4. Update the license in §2–§3, the `Files` users or forms of §7.1, Design/Export.md §6.3 and `Decisions.md`; the known-issue file that the change resolves closes with it |
+| Change an entry's `License` record (skill `onyx-vendor-update`, manual invocation only) | 1. User approval at a gate, as for a bump (a text from another commit of the entry's source is a bump, one from a new source an addition). 2. Edit the entry's `License` (its `Spdx` and its one form) in `Vendor.json`; a form that `Vendor.py` lacks is first an amendment of `Vendor.py` with a self-test case (§7.1–§7.2). 3. `Vendor.py sync <Name>`, which rewrites `LICENSE`, `VERSION.txt` and the `TreeSHA256` (offline when the download is cached), then `Vendor.py verify`. 4. Update the license in §2–§3, the `Files` users or forms of §7.1, Design/Export.md §6.3 and `Decisions.md`; the known-issue file that the change resolves closes with it |
 | Verify the tree | `python3 Scripts/Vendor.py verify` (also run by CTest `vendor` in every gate) |
 | Restore after accidental edits | `python3 Scripts/Vendor.py sync <Name>` (uses the download cache; offline if cached) |
 

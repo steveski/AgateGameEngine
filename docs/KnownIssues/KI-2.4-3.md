@@ -1,12 +1,12 @@
-# KI-2.4-3: The Windows and macOS Platform code and test branches are unverified until the first CI run
+# KI-2.4-3: The Windows and macOS Platform code and test branches are unverified until a CI run passes them
 
 - **Status:** Open
 - **Area:** Platform
-- **Plan:** The first CI run, at the Phase 2 gate push (Arch D108, D116, D117), builds every target and runs `unit` in
-  the `windows` and `windows-min` (MSVC, `/W4 /permissive-` with warnings as errors) and `macos` (Apple Clang 16,
-  deployment target 12.0) jobs; each failure is fixed at that gate (an orchestrator amendment of the files below) or
-  recorded in a `KI-2-<n>` file that the user accepts (Design/Core.md §8), and this file is closed when those jobs
-  have passed
+- **Plan:** The next CI run, when the Phase 2 gate pushes again after orchestrator amendment 2.amend-5 (Arch D108,
+  D116, D117), builds every target and runs `unit` in the `windows` and `windows-min` (MSVC, `/W4 /permissive-` with
+  warnings as errors) and `macos` (Apple Clang 16, deployment target 12.0) jobs; each failure is fixed at that gate (an
+  orchestrator amendment of the files below) or recorded in a `KI-2-<n>` file that the user accepts (Design/Core.md
+  §8), and this file is closed when those jobs have passed
 
 ## Problem
 WP 2.4 built and tested Platform and the test support only on the dev box (openSUSE Tumbleweed with glibc; Clang 23.1
@@ -30,7 +30,14 @@ with lld, GCC 16.2). No compiler has seen these files and branches, which were c
   `SEM_NOGPFAULTERRORBOX` and on no just-in-time debugger being registered; GetFullPathNameW with a rootless path longer
   than `MAX_PATH` was never observed.
 
-Reproduce at the Phase 2 gate, after the push:
+The first CI run, 49412299157 for `main` 4f1c8e6, verified none of these items: `macos`, `windows` and `windows-min`
+failed in their build steps, which `docs/Decisions.md` ("2026-12-15 — First CI run fixes and diagnostics
+(2.amend-5)", which renames the files `VERSION.txt`) traces to the vendored `VERSION` files, since on their
+case-insensitive file systems `#include <version>` opens `Vendor/GLM/VERSION`. No job log was read, but none of these
+files can have compiled there: each waits for its target's precompiled header, whose `Onyx/Core/JSON.h` includes
+nlohmann's `<version>`. The items stay open until the next run.
+
+Reproduce at the Phase 2 gate, after its next push:
 
 ```
 python3 Scripts/RunTests.py --fetch-ci

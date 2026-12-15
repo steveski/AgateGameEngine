@@ -55,7 +55,9 @@ The orchestrator closes phase N in the main checkout, on the gate-tested `HEAD` 
    refuses, stop and ask the user. The first push, at the Phase 2 gate, also brings the Phase 1 commit to `origin`.
 5. **CI results**: `python3 Scripts/RunTests.py --fetch-ci`
    It waits for the `.github/workflows/ci.yml` run of `HEAD` and writes each job's result to
-   `build/linux-clang-debug/TestOutput/CI/`; it exits 1 when a job did not succeed, after writing every result.
+   `build/linux-clang-debug/TestOutput/CI/`; it exits 1 when a job did not succeed, after writing every result. For
+   each such job it prints the annotations (the excerpts of what `--ci-job` saw fail) and writes
+   `CI/<job>.Annotations.json`: read them first when fixing the job or writing its `KI-N-<n>` file.
    On a 401, 403 or 404 response or a reached rate limit it names `ONYX_CI_TOKEN`: ask the user, never invent a
    token. A failed job is either fixed at this gate (a reviewed commit, then restart at step 1, which pushes and
    fetches again) or, with the user's acceptance, recorded in a `KI-N-<n>` file and accepted as `NotVerified` (D108).

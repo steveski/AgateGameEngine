@@ -149,7 +149,7 @@ namespace Onyx {
 	TEST_SUITE("Core")
 	{
 		TEST_CASE(
-			"MigrateDocument: the MigrationTest V0 → V1 → V2 fixtures migrate, a missing Type is ParseError and a "
+			"MigrateDocument: the MigrationTest V0 -> V1 -> V2 fixtures migrate, a missing Type is ParseError and a "
 			"newer version is VersionTooNew")
 		{
 			const Fixture v0 = ReadFixture("Tests/Data/Migrations/MigrationTest/V0.json");

@@ -14,7 +14,7 @@
 WP 2.1 configured, built and tested GLFW only without its Wayland backend. The dev box (openSUSE Tumbleweed) has no
 Wayland development packages (no `wayland-scanner`, no pkg-config module `wayland-client` or `xkbcommon`), so
 `OX_GLFW_WAYLAND=AUTO` resolved OFF in every preset (`GLFW: Wayland backend OFF (OX_GLFW_WAYLAND=AUTO)` in the configure
-output), and `OX_GLFW_WAYLAND=ON` was configured only to see it fail at `Vendor/CMakeLists.txt:90` with the message
+output), and `OX_GLFW_WAYLAND=ON` was configured only to see it fail at `Vendor/CMakeLists.txt:91` with the message
 that names the missing packages. These steps have never run:
 - the branch of `Vendor/CMakeLists.txt` that turns the backend on: `find_program` of `wayland-scanner`,
   `pkg_check_modules` of `wayland-client`, `wayland-cursor` and `wayland-egl` (≥ 0.2.7) and `xkbcommon` (≥ 0.5.0), then

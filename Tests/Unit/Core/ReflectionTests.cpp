@@ -551,7 +551,7 @@ namespace Onyx {
 
 	TEST_SUITE("Core")
 	{
-		TEST_CASE("Reflection: {\"Postion\": …} fails with pointer /Postion and suggests Translation through the "
+		TEST_CASE("Reflection: {\"Postion\": ...} fails with pointer /Postion and suggests Translation through the "
 				  "synonym Position")
 		{
 			TestTransform transform;

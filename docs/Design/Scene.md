@@ -731,7 +731,7 @@ seeds, in `Tests/Unit/Scene/Core/` (3.3), `Tests/Unit/Scene/Serialization/` (3.4
 | `Scene: CreateEntity adds the core components and appends a root`; `Scene: DestroyEntity destroys the subtree children first` | Creation and destruction contracts, observer order |
 | `Hierarchy: SetParent rejects cycles and foreign entities, and inserts and reorders by sibling index`; `Hierarchy: scene order is depth-first pre-order in sibling order` | Relationship rules, scene order |
 | `Hierarchy: a 100,000-deep chain is updated, serialized and destroyed` | Iterative traversals (ASan) |
-| `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz·Ry·Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: EulerFromQuaternion equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
+| `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz.Ry.Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: EulerFromQuaternion equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
 | `TransformMath: shear is detected and dropped`; `Hierarchy: SetParent keeps the world transform`; `TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform` | Keep-world path, world math |
 | `ActiveState: InactiveInHierarchy matches a brute-force reference over 1,000 seeded edits` | Maintenance, reported flips |
 | `DestroyQueue: requests apply at the flush in request order`; `DestroyQueue: callback requests join the flush and the cap leaves the rest queued` | Deferral, FIFO, re-entrancy, no hang |

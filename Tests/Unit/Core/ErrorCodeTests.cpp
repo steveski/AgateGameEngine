@@ -44,7 +44,7 @@ namespace Onyx {
 
 	TEST_SUITE("Core")
 	{
-		TEST_CASE("ErrorCode: names and wire codes match Arch §12.2")
+		TEST_CASE("ErrorCode: names and wire codes match Arch section 12.2")
 		{
 			// The values are stable, 1 to 15 in table order (Core.md §2.3)
 			uint16_t value = 1;

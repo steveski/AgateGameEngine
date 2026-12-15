@@ -106,7 +106,7 @@ namespace Onyx {
 			CHECK(fixture.GetValue() == encoded.GetValue().GetText());
 		}
 
-		TEST_CASE("Image: a new image is zero-filled and a moved-from image is 0 × 0")
+		TEST_CASE("Image: a new image is zero-filled and a moved-from image is 0 x 0")
 		{
 			CHECK(GetBytesPerPixel(ImageFormat::RGBA8) == 4);
 			CHECK(GetBytesPerPixel(ImageFormat::RGBA16F) == 8);

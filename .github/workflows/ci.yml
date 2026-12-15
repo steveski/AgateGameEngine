@@ -7,9 +7,10 @@
 #   python3 Scripts/RunTests.py --ci-job <job>
 # which runs the steps of Scripts/Ci/Jobs.json whose From work package appears in a Work-Package: trailer of the
 # checked-out history (hence fetch-depth 0), so every job can pass in every phase (D108); RunTests.py --fetch-ci reads
-# the results at the gate. The toolchain pins come from Scripts/ToolVersions.json (clang-format and clang-tidy
-# majors, the MSVC toolset, Xcode). WP 12.3 adds the golden job, the macOS LunarG SDK with its RHI cases and the
-# Wayland smoke.
+# the results at the gate. RunTests.py logs each configure, build and command step to TestOutput/CI-<job>-<n>/*.log,
+# which every job uploads, and prints its failures as error annotations, which --fetch-ci prints and saves (Testing.md
+# §10.1). The toolchain pins come from Scripts/ToolVersions.json (clang-format and clang-tidy majors, the MSVC
+# toolset, Xcode). WP 12.3 adds the golden job, the macOS LunarG SDK with its RHI cases and the Wayland smoke.
 #
 # Third-party actions are pinned by full commit SHA (resolved from their release tags with git ls-remote). Every job
 # has a timeout-minutes far above its expected duration and far below GitHub's 360-minute default, so a hung build or
@@ -32,6 +33,9 @@ concurrency:
 env:
   # The primary key of apt.llvm.org (https://apt.llvm.org/), which signs the llvm-toolchain-noble-<major> repository.
   LLVM_APT_KEY_FINGERPRINT: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+  # Python's UTF-8 mode on every runner: the scripts' console streams, files and pipes use UTF-8 instead of a Windows
+  # code page (cp1252), which cannot hold every test name, path or compiler message that RunTests.py prints.
+  PYTHONUTF8: "1"
 
 defaults:
   run:
@@ -82,7 +86,7 @@ jobs:
           echo "$tools" >> "$GITHUB_PATH"
       - name: Run the merged steps of Scripts/Ci/Jobs.json
         run: python3 Scripts/RunTests.py --ci-job linux-gcc13
-      - name: Upload JUnit and Summary
+      - name: Upload JUnit, Summary and the step logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -90,6 +94,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -129,7 +134,7 @@ jobs:
           echo /usr/lib/llvm-17/bin >> "$GITHUB_PATH"
       - name: Run the merged steps of Scripts/Ci/Jobs.json
         run: python3 Scripts/RunTests.py --ci-job linux-clang
-      - name: Upload JUnit, Summary and the coverage report
+      - name: Upload JUnit, Summary, the step logs and the coverage report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -137,6 +142,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
             build/*/TestOutput/Coverage/Report.json
           if-no-files-found: warn
           retention-days: 14
@@ -168,18 +174,25 @@ jobs:
             echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-$llvm main"
           done | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
           sudo apt-get update
+          # libclang-rt-<tidy major>-dev: "Lint: tidy" parses this preset's -fsanitize=address units, whose
+          # <sanitizer/lsan_interface.h> clang-tidy finds only in its own resource directory.
           sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-            clang-18 libclang-rt-18-dev "clang-format-$major" "clang-tidy-$tidy_major" \
+            clang-18 libclang-rt-18-dev "clang-format-$major" "clang-tidy-$tidy_major" "libclang-rt-$tidy_major-dev" \
             mesa-vulkan-drivers libvulkan1 vulkan-validationlayers \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
           /usr/lib/llvm-18/bin/clang --version | grep -E 'clang version 18\.'
+          header="/usr/lib/llvm-$tidy_major/lib/clang/$tidy_major/include/sanitizer/lsan_interface.h"
+          if [ ! -f "$header" ]; then
+            echo "::error::$header is missing, so clang-tidy-$tidy_major cannot parse the sanitizer units; libclang-rt-$tidy_major-dev must install it"
+            exit 1
+          fi
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
           # ASan and UBSan map their shadow memory at fixed addresses that no randomized mapping may take; 28 bits of
           # mmap randomization, the common kernel default, keep that so on a runner kernel configured with more.
           sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Run the merged steps of Scripts/Ci/Jobs.json
         run: python3 Scripts/RunTests.py --ci-job linux-asan
-      - name: Upload JUnit, Summary and the sanitizer logs
+      - name: Upload JUnit, Summary, the step logs and the sanitizer logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -187,6 +200,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
             build/*/Testing/Temporary/LastTest*.log
           if-no-files-found: warn
           retention-days: 14
@@ -241,7 +255,7 @@ jobs:
           cl 2>&1 | findstr /R /C:"Version 19\.38\." || exit /b 1
           cmake --version | findstr /R /C:"^cmake version 3\.28\." || exit /b 1
           python Scripts\RunTests.py --ci-job windows-min
-      - name: Upload JUnit and Summary
+      - name: Upload JUnit, Summary and the step logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -249,6 +263,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -275,7 +290,7 @@ jobs:
         run: |
           call "%ONYX_VISUAL_STUDIO%\VC\Auxiliary\Build\vcvarsall.bat" x64 || exit /b 1
           python Scripts\RunTests.py --ci-job windows
-      - name: Upload JUnit, Summary, the coverage report and the runtime
+      - name: Upload JUnit, Summary, the step logs, the coverage report and the runtime
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -283,6 +298,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
             build/*/TestOutput/Coverage/Report.json
             build/Runtimes/Windows/
           if-no-files-found: warn
@@ -310,7 +326,7 @@ jobs:
           echo "DEVELOPER_DIR=$developer_directory" >> "$GITHUB_ENV"
       - name: Run the merged steps of Scripts/Ci/Jobs.json
         run: python3 Scripts/RunTests.py --ci-job macos
-      - name: Upload JUnit, Summary, the coverage report and the runtime
+      - name: Upload JUnit, Summary, the step logs, the coverage report and the runtime
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -318,6 +334,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
             build/*/TestOutput/Coverage/Report.json
             build/Runtimes/macOS/
           if-no-files-found: warn
@@ -356,7 +373,7 @@ jobs:
             mesa-vulkan-drivers libvulkan1 vulkan-validationlayers
       - name: Run the merged steps of Scripts/Ci/Jobs.json
         run: python3 Scripts/RunTests.py --ci-job release-linux
-      - name: Upload JUnit, Summary, the Linux runtime and the exports
+      - name: Upload JUnit, Summary, the step logs, the Linux runtime and the exports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -364,6 +381,7 @@ jobs:
           path: |
             build/*/TestOutput/**/JUnit.xml
             build/*/TestOutput/**/Summary.json
+            build/*/TestOutput/CI-*/*.log
             build/Runtimes/Linux/
             build/*/TestOutput/**/Exports/
           if-no-files-found: warn

@@ -29,8 +29,8 @@ Reproduce with a `ProjectPathSet`: insert `Āb`, then `āb`; insert `σ`, then `
 
 A project made on Linux can hold two paths that Windows or macOS store as one file: checking it out or copying it
 there keeps only one of them. Every collision of ASCII names, accented Latin-1 letters and Greek and Cyrillic capitals
-is reported (`FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and Château vs CHÂTEAU`). Lookups are
-unaffected: the VFS compares paths exactly on every OS (Design/Core.md C11).
+is reported (`FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and non-ASCII names that differ only in
+case`). Lookups are unaffected: the VFS compares paths exactly on every OS (Design/Core.md C11).
 
 ## Workaround
 

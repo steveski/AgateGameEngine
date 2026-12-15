@@ -100,47 +100,73 @@ Commands:
                    List the OX_TEST_PENDING markers of Tests/** as "path:line: N.k "case"" lines, or with --json as
                    one canonical PendingMarkers document {FormatVersion, Markers[{Case, File, Line, WorkPackage}],
                    Type} on stdout (Case is null when the marker decorates no TEST_CASE). RunTests.py reads it (T17).
+  include-directories --build-dir DIR
+                   Read DIR/compile_commands.json, clang's JSON compilation database: the "arguments" of each entry,
+                   or its "command" split as clang's tools split it (POSIX shell rules; Windows rules on Windows).
+                   Collect every include directory: -I, -isystem, -iquote, -idirafter, -isystem-after, -cxx-isystem,
+                   --include-directory and --include-directory-after, joined or followed by the directory, and for a
+                   cl or clang-cl compiler /I, -I, /external:I, -external:I, /imsvc and -imsvc; a relative directory
+                   is relative to the entry's "directory", and an @FILE response file inside the work tree or DIR is
+                   read (one elsewhere fails). Only the include directories that lie inside the work tree or DIR are
+                   listed: that is decided by their path alone, followed part by part with lstat and readlink (a
+                   symbolic link, and on Windows a directory junction or another name-surrogate reparse point, is a
+                   link), so no include directory or response file outside them (a system directory, a link's target)
+                   is ever listed, opened or stat'ed; only the two tree roots themselves are resolved, as
+                   os.path.realpath does. Fail when a file or directory directly inside a listed directory has, letter
+                   case ignored, the name of a C or C++ standard library header (Scripts/StandardHeaders.json, which
+                   Vendor.py shares): macOS and Windows fold case, so '#include <version>' would open a VERSION file
+                   there before the toolchain's own header. Also fail when no include directory lies inside the work
+                   tree or DIR: the database then describes another tree, and nothing would be checked.
 
 Options:
   --root DIR       Work on the git work tree whose top level is DIR instead of the one that holds this script; its own
-                   Scripts/Acronyms.json, Scripts/CMakeCompat.json and docs/KnownIssues/ are read.
+                   Scripts/Acronyms.json, Scripts/CMakeCompat.json, Scripts/StandardHeaders.json and docs/KnownIssues/
+                   are read.
   --self-test      Run the offline self-test: every rule's seeded violations and allowed forms in temporary git
-                   repositories, and 'downloads' on temporary CMake projects, under $TMPDIR when that names a
-                   directory inside this repository, else under build/Tmp/; it removes them afterwards.
+                   repositories, 'downloads' on temporary CMake projects and 'include-directories' on temporary
+                   compile databases, under $TMPDIR when that names a directory inside this repository, else under
+                   build/Tmp/; it removes them afterwards.
 
 Usage:
     python3 Scripts/CheckFiles.py [--root DIR] files [--staged | --changed [--base REF]] [PATH ...]
     python3 Scripts/CheckFiles.py [--root DIR] downloads --preset P
     python3 Scripts/CheckFiles.py [--root DIR] pending [--json]
+    python3 Scripts/CheckFiles.py [--root DIR] include-directories --build-dir DIR
     python3 Scripts/CheckFiles.py --self-test
 
 Exit codes:
-    0  no violation, no download command (or the self-test passed)
+    0  no violation, no download command, no include directory entry named like a standard header (or the self-test
+       passed)
     1  a violation, an unreadable file or data file, a download command at configure time, a configure that
-       failed, or a failed self-test case
+       failed, a standard header's name in an include directory, a compile database that is missing, unreadable or
+       names no include directory inside the trees, or a failed self-test case
     2  usage error: bad arguments, an unknown preset, a --base revision that does not exist or shares no history
        with HEAD, a PATH that does not exist or lies outside the work tree, a --root that is not a work tree's top
-       level
+       level, a --build-dir that is not a directory
     4  environment: git or cmake is missing, or this script does not lie in a git work tree
 
 API: check_paths, pending_markers (PendingMarker), CheckContext, load_context, lex_cmake, lex_lua, miscased_words,
-parse_trace. Scripts import it as a sibling module: 'import CheckFiles' from Scripts/.
+parse_trace, split_command, include_directories, load_compile_database, IncludeTrees, check_include_directories.
+Scripts import it as a sibling module: 'import CheckFiles' from Scripts/.
 """
 
 import argparse
+import builtins
 import dataclasses
 import io
 import keyword
 import os
 import re
+import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import tokenize
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from pathlib import Path, PurePosixPath
-from typing import Final
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Final
 
 if sys.version_info < (3, 12):
     sys.exit(f"Scripts/CheckFiles.py needs Python 3.12 or newer, not {sys.version.split()[0]}")
@@ -155,6 +181,7 @@ if str(_SCRIPTS_DIRECTORY) not in sys.path:
 import CheckLayering  # noqa: E402
 import OnyxGit  # noqa: E402
 import OnyxJSON  # noqa: E402
+import Vendor  # noqa: E402
 from CheckLayering import Comment, Violation  # noqa: E402
 
 REPOSITORY_ROOT: Final = _SCRIPTS_DIRECTORY.parent
@@ -162,6 +189,9 @@ REPOSITORY_ROOT: Final = _SCRIPTS_DIRECTORY.parent
 
 ACRONYMS_PATH: Final = PurePosixPath("Scripts/Acronyms.json")
 CMAKE_COMPAT_PATH: Final = PurePosixPath("Scripts/CMakeCompat.json")
+STANDARD_HEADERS_PATH: Final = PurePosixPath("Scripts/StandardHeaders.json")
+"""The C and C++ standard header names that include-directories checks, shared with Vendor.py sync and verify."""
+COMPILE_DATABASE_NAME: Final = "compile_commands.json"
 KNOWN_ISSUES_DIRECTORY: Final = PurePosixPath("docs/KnownIssues")
 DEFAULT_BASE: Final = "main"
 CONTENT_LOCKED: Final = "Examples/Trifall/"
@@ -2179,6 +2209,469 @@ def run_downloads(root: Path, preset: str) -> int:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# Include directories that shadow standard headers (include-directories)
+
+_LAUNCHERS: Final = frozenset({"buildcache", "ccache", "distcc", "icecc", "sccache"})
+"""Compiler launchers that may precede the compiler in a compile command."""
+_MSVC_DRIVER: Final = re.compile(r"(?:clang-)?cl(?:-[0-9][0-9.]*)?")
+"""cl and clang-cl (file name without .exe, lower case): their include options start with / or -."""
+GNU_INCLUDE_OPTIONS: Final = (
+    "-I", "-isystem", "-isystem-after", "-iquote", "-idirafter", "-cxx-isystem", "--include-directory",
+    "--include-directory-after",
+)
+"""GCC and Clang options that name an include directory, joined (a '--' option with '=') or as the next argument."""
+MSVC_INCLUDE_OPTIONS: Final = ("/I", "-I", "/external:I", "-external:I", "/imsvc", "-imsvc")
+"""cl and clang-cl options that name an include directory, joined or as the next argument."""
+_MAXIMUM_LINK_HOPS: Final = 40
+"""Symbolic links that one path may pass, as Linux allows (ELOOP)."""
+_NAME_SURROGATE_BIT: Final = 0x20000000
+"""The bit of a Windows reparse tag that marks a name surrogate, a reparse point that names another path: a symbolic
+link, a directory junction or another link (IsReparseTagNameSurrogate of the Windows SDK)."""
+_EXTENDED_PREFIX: Final = "\\\\?\\"
+"""The extended-length prefix '\\\\?\\' that os.readlink gives a Windows link's absolute target."""
+_MAXIMUM_RESPONSE_FILE_DEPTH: Final = 8
+
+
+class CompileDatabaseError(ValueError):
+    """A compile database, compile command or response file that cannot be read, split or checked."""
+
+
+@dataclasses.dataclass(frozen=True)
+class DatabaseCommand:
+    """One entry of a compile database: its working directory, its arguments and its source file, as written."""
+
+    directory: str
+    arguments: tuple[str, ...]
+    file: str
+
+
+def split_command(command: str, windows: bool) -> list[str]:
+    """Splits a command line as clang's tools split a compile database's "command": by the Windows rules of the
+    Microsoft C runtime when windows (whitespace separates outside double quotes; 2n backslashes before a quote give n
+    backslashes and the quote opens or closes quoting, 2n+1 give n and a literal quote; "" inside quotes is a quote;
+    other backslashes are literal), else as a POSIX shell does (shlex). Raises CompileDatabaseError for an unterminated
+    quote of a POSIX command."""
+    if not windows:
+        try:
+            return shlex.split(command)
+        except ValueError as error:
+            raise CompileDatabaseError(f"cannot split the command: {error}") from None
+    arguments: list[str] = []
+    token: list[str] = []
+    in_token = False
+    quoted = False
+    index = 0
+    while index < len(command):
+        character = command[index]
+        if character == "\\":
+            end = index
+            while end < len(command) and command[end] == "\\":
+                end += 1
+            count = end - index
+            if end < len(command) and command[end] == '"':
+                token.append("\\" * (count // 2))
+                if count % 2:
+                    token.append('"')
+                    end += 1
+            else:
+                token.append("\\" * count)
+            in_token = True
+            index = end
+        elif character == '"':
+            if quoted and command.startswith('"', index + 1):
+                token.append('"')
+                index += 2
+            else:
+                quoted = not quoted
+                index += 1
+            in_token = True
+        elif character in " \t\r\n" and not quoted:
+            if in_token:
+                arguments.append("".join(token))
+                token.clear()
+                in_token = False
+            index += 1
+        else:
+            token.append(character)
+            in_token = True
+            index += 1
+    if in_token:
+        arguments.append("".join(token))
+    return arguments
+
+
+def _driver_index(arguments: Sequence[str]) -> int:
+    """The index of the compiler among arguments: the first one that is no compiler launcher such as ccache."""
+    for index, argument in enumerate(arguments):
+        if _program_name(argument) not in _LAUNCHERS:
+            return index
+    return len(arguments)
+
+
+def _program_name(argument: str) -> str:
+    """A program's file name in lower case without .exe; '/' and '\\' both separate directories."""
+    return PureWindowsPath(argument).name.lower().removesuffix(".exe")
+
+
+def is_msvc_driver(arguments: Sequence[str]) -> bool:
+    """True when the compiler of a compile command is cl or clang-cl, whose options may start with '/'."""
+    index = _driver_index(arguments)
+    return index < len(arguments) and _MSVC_DRIVER.fullmatch(_program_name(arguments[index])) is not None
+
+
+def include_directories(arguments: Sequence[str]) -> list[str]:
+    """The include directories that a compile command's arguments name, in their order: GNU_INCLUDE_OPTIONS, or
+    MSVC_INCLUDE_OPTIONS for cl and clang-cl, joined or followed by the directory. GCC's -I- and a sysroot-relative
+    '=DIR' or '$SYSROOT/DIR' name no directory of the build."""
+    msvc = is_msvc_driver(arguments)
+    options = MSVC_INCLUDE_OPTIONS if msvc else GNU_INCLUDE_OPTIONS
+    prefixes = sorted(
+        ((f"{option}=" if option.startswith("--") else option) for option in options), key=len, reverse=True
+    )
+    found: list[str] = []
+    index = _driver_index(arguments) + 1
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
+        if argument in options:
+            if index < len(arguments):
+                found.append(arguments[index])
+                index += 1
+            continue
+        prefix = next((prefix for prefix in prefixes if argument.startswith(prefix)), None)
+        if prefix is not None and len(argument) > len(prefix):
+            found.append(argument[len(prefix) :])
+    return [directory for directory in found if directory != "-" and not directory.startswith(("=", "$SYSROOT"))]
+
+
+def load_compile_database(path: Path, windows: bool) -> list[DatabaseCommand]:
+    """Reads a JSON compilation database (clang's format: an array of objects with an absolute "directory", a "file"
+    and "arguments" or a "command" string, which split_command splits; other keys, such as "output", are not read).
+    Raises CompileDatabaseError."""
+    source = os.fspath(path)
+    try:
+        document = OnyxJSON.read_file(path)
+    except OnyxJSON.JSONError as error:
+        raise CompileDatabaseError(str(error)) from None
+    except OSError as error:
+        raise CompileDatabaseError(f"{source}: cannot read the file: {error.strerror or error}") from None
+    if not isinstance(document, list):
+        raise CompileDatabaseError(f"{source}: a compile database is an array, not {OnyxJSON.describe_type(document)}")
+    commands: list[DatabaseCommand] = []
+    for index, entry in enumerate(document):
+        try:
+            reader = OnyxJSON.ObjectReader(entry, "compile command", pointer=f"/{index}", source=source)
+            directory = reader.get("directory", str)
+            if not os.path.isabs(directory):
+                raise reader.error("directory must be an absolute path", "directory")
+            file = reader.get("file", str)
+            listed = reader.get("arguments", list, None)
+            command = reader.get("command", str, None)
+            if listed is not None:
+                if not listed or not all(isinstance(argument, str) for argument in listed):
+                    raise reader.error("arguments must be a non-empty array of strings", "arguments")
+                arguments = tuple(listed)
+            elif command is not None:
+                try:
+                    arguments = tuple(split_command(command, windows))
+                except CompileDatabaseError as error:
+                    raise reader.error(str(error), "command") from None
+                if not arguments:
+                    raise reader.error("command is empty", "command")
+            else:
+                raise reader.error("a compile command needs 'arguments' or 'command'")
+        except OnyxJSON.JSONError as error:
+            raise CompileDatabaseError(str(error)) from None
+        commands.append(DatabaseCommand(directory, arguments, file))
+    return commands
+
+
+def is_link(mode: int, reparse_tag: int) -> bool:
+    """True when an os.lstat result, its st_mode and (on Windows, else 0) its st_reparse_tag, names another path: a
+    symbolic link, or on Windows any name-surrogate reparse point, a directory junction included, which os.lstat
+    reports as a directory or a file (Python sets S_IFLNK for IO_REPARSE_TAG_SYMLINK only)."""
+    return stat.S_ISLNK(mode) or bool(reparse_tag & _NAME_SURROGATE_BIT)
+
+
+def link_target(target: str, windows: bool) -> str:
+    """The path to follow for os.readlink's answer target. On Windows os.readlink gives an absolute target in the
+    extended-length form ('\\\\?\\C:\\Dir', '\\\\?\\UNC\\server\\share\\Dir'), which is turned into the plain drive or
+    UNC form that the trees are spelled in; any other target, a volume GUID path included, is returned unchanged (it
+    then lies outside every tree). On POSIX a backslash is an ordinary character of a name."""
+    if not windows or not target.startswith(_EXTENDED_PREFIX):
+        return target
+    rest = target[len(_EXTENDED_PREFIX) :]
+    if rest[:4].upper() == "UNC\\":
+        return "\\\\" + rest[4:]
+    if len(rest) >= 2 and rest[0].isascii() and rest[0].isalpha() and rest[1] == ":":
+        return rest
+    return target
+
+
+class IncludeTrees:
+    """The directory trees that include-directories may touch: the work tree and the build tree, each spelled as
+    given and as resolved, compared part by part after os.path.normcase. A path is judged by its spelling alone, so no
+    include directory or response file outside the trees is ever listed, opened or stat'ed; only the two tree roots
+    themselves are resolved (os.path.realpath, which stats their ancestors)."""
+
+    def __init__(self, work_tree: Path, build_tree: Path) -> None:
+        self.work_tree = Path(os.path.abspath(work_tree))
+        spellings = (work_tree, Path(os.path.realpath(work_tree)), build_tree, Path(os.path.realpath(build_tree)))
+        keys = {self._key(Path(os.path.abspath(spelling)).parts) for spelling in spellings}
+        self._roots = sorted(keys, key=len, reverse=True)
+        self._work_trees = [Path(os.path.abspath(work_tree)), Path(os.path.realpath(work_tree))]
+
+    @staticmethod
+    def _key(parts: Sequence[str]) -> tuple[str, ...]:
+        return tuple(os.path.normcase(part) for part in parts)
+
+    def prefix(self, parts: Sequence[str]) -> int | None:
+        """How many leading parts spell a tree root (the longest that matches), or None when parts lie outside."""
+        key = self._key(parts)
+        for root in self._roots:
+            if key[: len(root)] == root:
+                return len(root)
+        return None
+
+    def contains(self, path: str | os.PathLike[str]) -> bool:
+        """True when the absolute path's spelling lies inside a tree, judged without touching the file system."""
+        return self.prefix(Path(path).parts) is not None
+
+    def locate(self, path: str) -> tuple[Path, int] | None:
+        """(physical path, st_mode) of an absolute path whose spelling lies inside a tree: its parts are followed one
+        by one with os.lstat, links (is_link: symbolic links, and on Windows junctions and the other name surrogates)
+        with os.readlink and '..' as the parent of the physical directory reached so far. None when the path does not
+        exist, passes more than 40 links, holds a link that os.readlink cannot read, or would leave the trees: the
+        walk stops before it touches any path outside them, the target of a link included."""
+        pending = list(Path(path).parts)
+        hops = 0
+        while True:
+            count = self.prefix(pending)
+            if count is None:
+                return None
+            current = Path(*pending[:count])
+            rest = pending[count:]
+            mode: int | None = None
+            for index, part in enumerate(rest):
+                if part == "..":
+                    current = current.parent
+                    mode = None
+                    if not self.contains(current):
+                        return None
+                    continue
+                candidate = current / part
+                try:
+                    status = os.lstat(candidate)
+                except OSError:
+                    return None
+                mode = status.st_mode
+                if is_link(mode, getattr(status, "st_reparse_tag", 0)):
+                    hops += 1
+                    if hops > _MAXIMUM_LINK_HOPS:
+                        return None
+                    try:
+                        # Windows raises ValueError for a name surrogate that is neither a symbolic link nor a junction.
+                        target = link_target(os.readlink(candidate), windows=os.name == "nt")
+                    except (OSError, ValueError):
+                        return None
+                    pending = [*(current / target).parts, *rest[index + 1 :]]
+                    break
+                current = candidate
+            else:
+                if mode is None:
+                    try:
+                        mode = os.lstat(current).st_mode
+                    except OSError:
+                        return None
+                return current, mode
+
+    def display(self, path: Path) -> str:
+        """path relative to the work tree when it lies inside it (as given or resolved), else absolute; with '/'."""
+        for work_tree in self._work_trees:
+            if self._key(path.parts)[: len(work_tree.parts)] == self._key(work_tree.parts):
+                relative = PurePosixPath(*path.parts[len(work_tree.parts) :])
+                return relative.as_posix() if relative.parts else "."
+        return path.as_posix()
+
+
+def _read_response_file(path: Path) -> str:
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        return stream.read()
+
+
+def expand_response_files(
+    arguments: Sequence[str], directory: str, trees: IncludeTrees, depth: int = 0
+) -> list[str]:
+    """arguments with every '@FILE' replaced by the arguments of the response file FILE (relative to directory), split
+    by the rules of the compile command's driver (Windows rules for cl and clang-cl), recursively. Raises
+    CompileDatabaseError for a response file that does not exist or lies outside the trees, whose include directories
+    could then not be checked."""
+    windows = is_msvc_driver(arguments)
+    expanded: list[str] = []
+    for argument in arguments:
+        if not argument.startswith("@") or len(argument) == 1:
+            expanded.append(argument)
+            continue
+        if depth >= _MAXIMUM_RESPONSE_FILE_DEPTH:
+            raise CompileDatabaseError(f"response files nest deeper than {_MAXIMUM_RESPONSE_FILE_DEPTH} at {argument}")
+        path = os.path.join(directory, argument[1:])
+        located = trees.locate(path) if trees.contains(path) else None
+        if located is None or not stat.S_ISREG(located[1]):
+            raise CompileDatabaseError(
+                f"the response file {argument} (in {directory}) is not a file inside the work tree or the build tree, "
+                "so the include directories it may name cannot be checked"
+            )
+        try:
+            text = _read_response_file(located[0])
+        except OSError as error:
+            raise CompileDatabaseError(f"cannot read the response file {path}: {error.strerror or error}") from None
+        try:
+            inner = split_command(text, windows)
+        except CompileDatabaseError as error:
+            raise CompileDatabaseError(f"the response file {path}: {error}") from None
+        expanded.extend(expand_response_files([arguments[0], *inner], directory, trees, depth + 1)[1:])
+    return expanded
+
+
+@dataclasses.dataclass(frozen=True)
+class ShadowingEntry:
+    """A file or directory directly inside an include directory whose name, letter case ignored, is a standard
+    header's."""
+
+    directory: str
+    """The include directory as IncludeTrees.display shows it."""
+    name: str
+    header: str
+    commands: int
+    """How many compile commands name the directory."""
+    example: str
+    """The "file" of the first of them."""
+
+    def __str__(self) -> str:
+        # Worded for files and directories alike: '#include <version>' opens a file VERSION, while Clang and GCC pass
+        # over a directory and MSVC's handling of one is unverified.
+        noun = "compile command" if self.commands == 1 else "compile commands"
+        return (
+            f"{self.directory}/{self.name}: [IncludeDirectories] its name is the standard header <{self.header}> when "
+            "letter case is ignored, so on the case-insensitive file systems of macOS and Windows a compiler can find "
+            f"it before its own <{self.header}>: {self.directory} is an include directory of {self.commands} {noun} "
+            f"(the first compiles {self.example})"
+        )
+
+
+@dataclasses.dataclass
+class IncludeDirectoryReport:
+    """What check_include_directories found."""
+
+    commands: int
+    checked: list[str]
+    """The include directories inside the trees whose entries were checked, as IncludeTrees.display shows them."""
+    outside: int
+    """Distinct include directories outside the trees, judged by their spelling and never touched."""
+    absent: int
+    """Distinct include directories inside the trees that do not exist, are no directory or lead out of the trees
+    through a symbolic link."""
+    entries: list[ShadowingEntry]
+
+
+def check_include_directories(
+    commands: Sequence[DatabaseCommand], trees: IncludeTrees, headers: Mapping[str, str]
+) -> IncludeDirectoryReport:
+    """Collects the include directories of every command (response files expanded, relative ones resolved against the
+    command's directory) and lists those inside trees for entries whose case-folded name is in headers, which maps
+    case-folded names to header names. Touches only paths inside trees. Raises CompileDatabaseError."""
+    located: dict[str, Path | None] = {}
+    outside: set[str] = set()
+    absent: set[str] = set()
+    usage: dict[Path, tuple[int, str]] = {}
+    for command in commands:
+        arguments = expand_response_files(command.arguments, command.directory, trees)
+        named: set[Path] = set()
+        for value in include_directories(arguments):
+            path = os.path.join(command.directory, value)
+            if path not in located:
+                found = trees.locate(path) if trees.contains(path) else None
+                located[path] = found[0] if found is not None and stat.S_ISDIR(found[1]) else None
+                if located[path] is None:
+                    spelling = os.path.normcase(os.path.normpath(path))
+                    (absent if trees.contains(path) else outside).add(spelling)
+            directory = located[path]
+            if directory is None or directory in named:
+                continue
+            named.add(directory)
+            count, example = usage.get(directory, (0, command.file))
+            usage[directory] = (count + 1, example)
+    entries: list[ShadowingEntry] = []
+    checked: list[str] = []
+    for directory in sorted(usage, key=lambda item: trees.display(item)):
+        display = trees.display(directory)
+        checked.append(display)
+        try:
+            with os.scandir(directory) as listing:
+                names = sorted(item.name for item in listing)
+        except OSError as error:
+            reason = error.strerror or error
+            raise CompileDatabaseError(f"cannot list the include directory {display}: {reason}") from None
+        count, example = usage[directory]
+        for name in names:
+            header = headers.get(name.casefold())
+            if header is not None:
+                entries.append(ShadowingEntry(display, name, header, count, _example_path(example, trees)))
+    return IncludeDirectoryReport(len(commands), checked, len(outside), len(absent), entries)
+
+
+def _example_path(file: str, trees: IncludeTrees) -> str:
+    """A command's source file as messages show it: relative to the work tree when its spelling lies inside it."""
+    path = Path(file)
+    return trees.display(path) if path.is_absolute() else file
+
+
+def run_include_directories(root: Path, build_directory: str) -> int:
+    """'include-directories --build-dir DIR'; returns the exit code."""
+    build = Path(os.path.abspath(build_directory))
+    if not build.is_dir():
+        print(f"CheckFiles: include-directories: --build-dir {build_directory} is not a directory", file=sys.stderr)
+        return 2
+    try:
+        headers = Vendor.load_standard_headers(root / STANDARD_HEADERS_PATH)
+    except Vendor.VendorError as error:
+        print(f"CheckFiles: {error}", file=sys.stderr)
+        return 1
+    trees = IncludeTrees(root, build)
+    try:
+        commands = load_compile_database(build / COMPILE_DATABASE_NAME, windows=os.name == "nt")
+        report = check_include_directories(commands, trees, headers)
+    except CompileDatabaseError as error:
+        print(f"CheckFiles: include-directories: {error}", file=sys.stderr)
+        return 1
+    for entry in report.entries:
+        print(entry)
+    skipped = (
+        f"{report.outside} outside the work tree and the build tree, judged by their path alone, and {report.absent} "
+        "absent ones were not listed"
+    )
+    if not report.checked:
+        print(
+            f"CheckFiles: include-directories: none of the include directories of the {report.commands} compile "
+            f"commands in {trees.display(build / COMPILE_DATABASE_NAME)} lies inside the work tree {root} or the "
+            f"build tree ({skipped}): the database does not describe a build of this work tree"
+        )
+        return 1
+    if report.entries:
+        directories = len({entry.directory for entry in report.entries})
+        print(
+            f"CheckFiles: include-directories: {len(report.entries)} entries in {directories} of "
+            f"{len(report.checked)} include directories take a standard header's name ({skipped})"
+        )
+        return 1
+    print(
+        f"CheckFiles: include-directories: no entry of the {len(report.checked)} include directories of "
+        f"{report.commands} compile commands takes a standard header's name ({skipped})"
+    )
+    return 0
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # Command line
 
 
@@ -2189,6 +2682,7 @@ def _parser() -> argparse.ArgumentParser:
         usage="%(prog)s [--root DIR] files [--staged | --changed [--base REF]] [PATH ...]\n"
         "       %(prog)s [--root DIR] downloads --preset P\n"
         "       %(prog)s [--root DIR] pending [--json]\n"
+        "       %(prog)s [--root DIR] include-directories --build-dir DIR\n"
         "       %(prog)s --self-test",
         description=documentation.partition("\nCommands:")[0].rstrip(),
         epilog="Commands:" + documentation.partition("\nCommands:")[2].partition("\nAPI")[0].rstrip(),
@@ -2222,6 +2716,15 @@ def _parser() -> argparse.ArgumentParser:
         description="List the OX_TEST_PENDING markers of Tests/.",
     )
     pending.add_argument("--json", action="store_true", help="print one canonical PendingMarkers document")
+    include = commands.add_parser(
+        "include-directories",
+        prog="CheckFiles.py include-directories",
+        help="fail on a standard header's name directly inside an include directory of a build",
+        description="Read DIR/compile_commands.json and fail when a file or directory directly inside one of its "
+        "include directories that lies in the work tree or the build tree takes a C or C++ standard header's name "
+        "when letter case is ignored.",
+    )
+    include.add_argument("--build-dir", required=True, metavar="DIR", help="the build tree with compile_commands.json")
     return parser
 
 
@@ -2265,7 +2768,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--self-test takes no command or option")
         return _run_self_test()
     if arguments.command is None:
-        parser.error("a command (files, downloads or pending) or --self-test is required")
+        parser.error("a command (files, downloads, pending or include-directories) or --self-test is required")
     if arguments.command == "files" and arguments.base is not None and not arguments.changed:
         parser.error("--base needs --changed")
     try:
@@ -2275,6 +2778,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2 if error.usage else 4
     if arguments.command == "downloads":
         return run_downloads(root, arguments.preset)
+    if arguments.command == "include-directories":
+        return run_include_directories(root, arguments.build_dir)
     try:
         files = _select(root, arguments)
     except CheckLayering.SelectionError as error:
@@ -2967,7 +3472,7 @@ def _case_trace_parser() -> None:
 
 
 def _case_data_files() -> None:
-    for relative in (CMAKE_COMPAT_PATH, ACRONYMS_PATH):
+    for relative in (CMAKE_COMPAT_PATH, ACRONYMS_PATH, STANDARD_HEADERS_PATH):
         path = REPOSITORY_ROOT / relative
         data = path.read_bytes()
         canonical = OnyxJSON.dumps(OnyxJSON.loads(data, source=os.fspath(path))).encode("utf-8")
@@ -3000,6 +3505,269 @@ def _case_data_files() -> None:
         finally:
             OnyxGit.remove_tree(sandbox_file.parent)
     _expect(load_acronyms(REPOSITORY_ROOT / ACRONYMS_PATH) >= {"GPU", "JSON", "UUID", "IO"}, "the acronyms")
+    headers = Vendor.load_standard_headers(REPOSITORY_ROOT / STANDARD_HEADERS_PATH)
+    names = ["version", "string.h", "cstdbool"]
+    _expect_equal([headers.get(name) for name in names], names, "the standard headers")
+
+
+def _case_include_options() -> None:
+    gnu = [
+        "/usr/bin/ccache", "/usr/bin/c++", "-I", "a", "-Ib", "-isystem", "c", "-isystemd", "-iquote", "e", "-iquotef",
+        "-idirafter", "g", "-idirafterh", "-isystem-after", "i", "-cxx-isystem", "j", "--include-directory", "k",
+        "--include-directory=l", "--include-directory-after=m", "-I-", "-I=n", "-I$SYSROOT/o", "-include", "p.h",
+        "/Iq", "-imsvc", "r", "/external:Is", "-o", "x.o", "-c", "x.cpp",
+    ]
+    _expect_equal(include_directories(gnu), list("abcdefghijklm"), "the include directories of a GCC command")
+    msvc = [
+        "C:\\VS\\bin\\Hostx64\\x64\\cl.exe", "/nologo", "/I", "a", "/Ib", "-I", "c", "-Id", "/external:I", "e",
+        "/external:If", "-external:I", "g", "-external:Ih", "/external:W0", "-imsvc", "i", "/imsvcj", "-isystem", "x",
+        "-iquote", "y", "/Fo:x.obj", "/c", "x.cpp",
+    ]
+    _expect_equal(include_directories(msvc), list("abcdefghij"), "the include directories of a cl command")
+    clang_cl = ["sccache", "C:/LLVM/bin/CLANG-CL.EXE", "/Ia", "-external:I", "b"]
+    _expect_equal(include_directories(clang_cl), ["a", "b"], "a clang-cl command behind sccache")
+    _expect(not is_msvc_driver(["/usr/bin/clang++", "/Ia"]), "clang++ takes no '/' options")
+    _expect(is_msvc_driver(["clang-cl-18", "/Ia"]), "a versioned clang-cl is a cl driver")
+    windows = split_command(
+        '"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /I"C:\\a b" -I C:\\x\\ /DX=\\"q\\" "a""b" d\\\\"e f" ""',
+        windows=True,
+    )
+    expected = ["C:\\Program Files\\LLVM\\bin\\clang-cl.exe", "/IC:\\a b", "-I", "C:\\x\\", '/DX="q"', 'a"b',
+                "d\\e f", ""]
+    _expect_equal(windows, expected, "a command split by the Windows rules")
+    posix = split_command("c++ -I'/a b' -DX=\"y z\" -I/c\\ d", windows=False)
+    _expect_equal(posix, ["c++", "-I/a b", "-DX=y z", "-I/c d"], "a command split by the POSIX rules")
+    try:
+        split_command("c++ -I'/a", windows=False)
+    except CompileDatabaseError as error:
+        _expect("cannot split the command" in str(error), f"the unterminated quote's error: {error}")
+    else:
+        raise _CaseFailure("an unterminated quote of a POSIX command splits")
+
+
+def _quoted_command(arguments: Sequence[str]) -> str:
+    """A compile database "command" for arguments, quoted by the rules this host splits it with."""
+    return subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
+
+
+def _case_include_directories(sandbox: _Sandbox) -> None:
+    root = sandbox.repository(
+        {
+            STANDARD_HEADERS_PATH.as_posix(): (REPOSITORY_ROOT / STANDARD_HEADERS_PATH).read_bytes(),
+            "Include/Onyx/Core.h": "#pragma once\n",
+            "Source/Main.cpp": "int main()\n{\n}\n",
+            "Vendor/Glm/VERSION.txt": "Name: GLM\n",
+            "Vendor/Glm/glm/glm.hpp": "#pragma once\n",
+            "build/probe/Generated/Config.h": "#pragma once\n",
+            "build/probe/Includes.rsp": "-I../../Include -isystem ../../Vendor/Glm\n",
+        }
+    )
+    build = root / "build" / "probe"
+    # A directory beside the work tree whose entries would fail the check: include-directories must never list it,
+    # whether a command names it, a symbolic link of the work tree leads to it or a response file lies in it.
+    outside = sandbox.scratch / f"Outside{sandbox.counter:02d}"
+    sandbox.write(outside, {"VERSION": "outside\n", "string/README": "outside\n", "Outside.rsp": "-Ioutside\n"})
+    links = True
+    try:
+        os.symlink(outside, root / "Linked", target_is_directory=True)
+        os.symlink(Path("Vendor") / "Glm", root / "Alias", target_is_directory=True)
+    except OSError:
+        links = False  # Windows without the privilege to create symbolic links: those paths stay absent
+    main = os.fspath(root / "Source" / "Main.cpp")
+    glm = os.fspath(root / "Vendor" / "Glm")
+    include = os.fspath(root / "Include")
+    database: list[OnyxJSON.JSONValue] = [
+        {
+            "arguments": [
+                "/usr/bin/c++", "-I", include, "-isystem", glm, "-I../../Vendor/Glm/glm", "-isystem", "/usr/include",
+                "-I", os.fspath(outside), f"-I{root / 'Linked'}", f"-I{root / 'Alias'}", f"-I{root / 'Missing'}",
+                "-IGenerated", "-c", main,
+            ],
+            "directory": os.fspath(build),
+            "file": main,
+            "output": "Main.o",
+        },
+        {
+            "command": _quoted_command(["c++", f"-I{include}", "-isystem", glm, "-o", "Main2.o", "-c", main]),
+            "directory": os.fspath(build),
+            "file": main,
+        },
+        {
+            "arguments": ["cl.exe", "/I", include, f"/external:I{glm}", "-external:I", os.fspath(outside), "/c", main],
+            "directory": os.fspath(build),
+            "file": main,
+        },
+        {"arguments": ["c++", "@Includes.rsp", "-c", main], "directory": os.fspath(build), "file": main},
+    ]
+    OnyxJSON.write_file(build / COMPILE_DATABASE_NAME, database)
+
+    passed = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+    _expect_equal(passed.returncode, 0, f"a VERSION.txt passes ({passed.stdout}{passed.stderr})")
+    summary = "no entry of the 4 include directories of 4 compile commands takes a standard header's name"
+    _expect(summary in passed.stdout, f"the summary of the passing run: {passed.stdout!r}")
+
+    # The same check in this process, with every file-system call recorded: nothing outside the work tree is touched.
+    headers = Vendor.load_standard_headers(root / STANDARD_HEADERS_PATH)
+    trees = IncludeTrees(root, build)
+    commands = load_compile_database(build / COMPILE_DATABASE_NAME, windows=os.name == "nt")
+    report, touched = _recorded(lambda: check_include_directories(commands, trees, headers))
+    _expect_equal(report.checked, ["Include", "Vendor/Glm", "Vendor/Glm/glm", "build/probe/Generated"], "checked")
+    _expect_equal((report.outside, report.absent), (2, 2 if links else 3), "outside and absent include directories")
+    strays = [path for path in touched if not Path(os.path.abspath(path)).is_relative_to(root)]
+    _expect(not strays, f"paths touched outside the work tree: {strays}")
+    _expect(any(path.endswith("Linked") for path in touched) or not links, "the link itself is read, inside")
+
+    # Windows directory junctions, simulated on any host: os.lstat reports each as a directory whose reparse tag is a
+    # name surrogate (Python sets S_IFLNK for symbolic links only), and os.readlink names its target. locate follows a
+    # junction like a symbolic link: into the trees, and never into a directory outside them.
+    junctions = {os.fspath(root / "Junction"): glm, os.fspath(root / "OutJunction"): os.fspath(outside)}
+    located = _with_junctions(junctions, lambda: trees.locate(os.fspath(root / "Junction" / "glm")))
+    _expect(located is not None and located[0] == root / "Vendor" / "Glm" / "glm" and stat.S_ISDIR(located[1]),
+            f"a junction inside the trees is followed: {located}")
+    located, touched = _with_junctions(
+        junctions, lambda: _recorded(lambda: trees.locate(os.fspath(root / "OutJunction" / "string")))
+    )
+    _expect_equal(located, None, "a junction to a directory outside the trees")
+    _expect(not [path for path in touched if outside.name in path], f"the junction's target is touched: {touched}")
+    _expect_equal([is_link(mode, tag) for mode, tag in (
+        (stat.S_IFDIR | 0o755, 0), (stat.S_IFLNK | 0o777, 0), (stat.S_IFDIR | 0o755, _IO_REPARSE_TAG_MOUNT_POINT),
+        (stat.S_IFREG | 0o644, _IO_REPARSE_TAG_SYMLINK), (stat.S_IFREG | 0o644, 0x80000013))],
+        [False, True, True, True, False], "links: symbolic links and name surrogates, not other reparse points")
+    targets = {
+        "\\\\?\\C:\\Repo\\Vendor": "C:\\Repo\\Vendor",
+        "\\\\?\\UNC\\server\\share\\Repo": "\\\\server\\share\\Repo",
+        "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\Repo": (
+            "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\Repo"),
+        "..\\Vendor": "..\\Vendor",
+    }
+    _expect_equal({target: link_target(target, windows=True) for target in targets}, targets,
+                  "a Windows link target in the trees' spelling")
+    _expect_equal(link_target("\\\\?\\C:\\Repo", windows=False), "\\\\?\\C:\\Repo",
+                  "a POSIX name keeps its backslashes")
+
+    sandbox.write(root, {"Vendor/Glm/VERSION": "Name: GLM\n",
+                         "build/probe/Generated/String/Config.h": "#pragma once\n"})
+    failed = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+    _expect_equal(failed.returncode, 1, f"a VERSION fails ({failed.stdout}{failed.stderr})")
+    for fragment in (
+        "Vendor/Glm/VERSION: [IncludeDirectories] its name is the standard header <version> when letter case is "
+        "ignored, so on the case-insensitive file systems of macOS and Windows a compiler can find it before its own "
+        "<version>: Vendor/Glm is an include directory of 4 compile commands (the first compiles Source/Main.cpp)",
+        "build/probe/Generated/String: [IncludeDirectories] its name is the standard header <string>",
+        "CheckFiles: include-directories: 2 entries in 2 of 4 include directories take a standard header's name",
+    ):
+        _expect(fragment in failed.stdout, f"no {fragment!r} in {failed.stdout!r}")
+    _expect(outside.name not in failed.stdout, f"the directory outside is reported: {failed.stdout!r}")
+
+    # A response file outside the trees is refused before it is opened.
+    stray_arguments = ["c++", f"@{outside / 'Outside.rsp'}", "-c", main]
+    stray_commands = [DatabaseCommand(os.fspath(build), tuple(stray_arguments), main)]
+    error, touched = _recorded(
+        lambda: _expect_raises(lambda: check_include_directories(stray_commands, trees, headers))
+    )
+    _expect("is not a file inside the work tree or the build tree" in error, f"the response file's error: {error}")
+    _expect(not [path for path in touched if outside.name in path], f"the outside response file is touched: {touched}")
+    OnyxJSON.write_file(
+        build / COMPILE_DATABASE_NAME, [{"arguments": stray_arguments, "directory": os.fspath(build), "file": main}]
+    )
+    refused = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+    _expect_equal(refused.returncode, 1, f"a response file outside ({refused.stdout}{refused.stderr})")
+
+    # Only directories outside the trees: the database describes another tree, and the check fails.
+    elsewhere = [{"arguments": ["c++", "-I/usr/include", "-I", os.fspath(outside), "-c", main],
+                  "directory": os.fspath(build), "file": main}]
+    OnyxJSON.write_file(build / COMPILE_DATABASE_NAME, elsewhere)
+    unrelated = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+    _expect_equal(unrelated.returncode, 1, f"no include directory inside the trees ({unrelated.stdout})")
+    _expect("does not describe a build of this work tree" in unrelated.stdout, f"the reason: {unrelated.stdout!r}")
+
+    malformed: list[tuple[bytes, str]] = [
+        (b'{"directory": "/"}\n', "a compile database is an array, not an object"),
+        (OnyxJSON.dumps([{"directory": os.fspath(build), "file": main}]).encode(), "needs 'arguments' or 'command'"),
+        (OnyxJSON.dumps([{"arguments": ["c++"], "directory": "build", "file": main}]).encode(), "absolute path"),
+        (OnyxJSON.dumps([{"arguments": [], "directory": os.fspath(build), "file": main}]).encode(), "non-empty"),
+    ]
+    if os.name != "nt":
+        malformed.append(
+            (OnyxJSON.dumps([{"command": "c++ '-I", "directory": os.fspath(build), "file": main}]).encode(),
+             "cannot split the command")
+        )
+    for data, fragment in malformed:
+        (build / COMPILE_DATABASE_NAME).write_bytes(data)
+        result = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+        _expect_equal(result.returncode, 1, f"the exit code for {data!r}")
+        _expect(fragment in result.stderr, f"no {fragment!r} in {result.stderr!r}")
+    (build / COMPILE_DATABASE_NAME).unlink()
+    missing = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(build))
+    _expect_equal(missing.returncode, 1, "a build tree without compile_commands.json")
+    _expect("cannot read the file" in missing.stderr, f"the missing database's error: {missing.stderr!r}")
+    absent = sandbox.run_script(root, "include-directories", "--build-dir", os.fspath(root / "Absent"))
+    _expect_equal(absent.returncode, 2, "a --build-dir that is not a directory")
+    _expect_equal(sandbox.run_script(root, "include-directories").returncode, 2, "no --build-dir")
+
+
+def _expect_raises(action: Callable[[], object]) -> str:
+    """The message of the CompileDatabaseError that action raises."""
+    try:
+        action()
+    except CompileDatabaseError as error:
+        return str(error)
+    raise _CaseFailure("no CompileDatabaseError")
+
+
+_IO_REPARSE_TAG_MOUNT_POINT: Final = 0xA0000003
+"""The reparse tag of a Windows directory junction (winnt.h)."""
+_IO_REPARSE_TAG_SYMLINK: Final = 0xA000000C
+"""The reparse tag of a Windows symbolic link (winnt.h)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class _JunctionStatus:
+    """The os.lstat result that Windows gives a directory junction: a directory with a name-surrogate reparse tag."""
+
+    st_mode: int = stat.S_IFDIR | 0o755
+    st_reparse_tag: int = _IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _with_junctions(targets: Mapping[str, str], action: Callable[[], Any]) -> Any:
+    """action's result while os.lstat and os.readlink report a Windows directory junction at each path of targets,
+    whose os.readlink answer is the path's value; every other path reaches the real functions."""
+    original_lstat, original_readlink = os.lstat, os.readlink
+
+    def junction(path: Any) -> str | None:
+        return os.fspath(path) if isinstance(path, (str, os.PathLike)) and os.fspath(path) in targets else None
+
+    def lstat(path: Any, *arguments: Any, **keywords: Any) -> Any:
+        return _JunctionStatus() if junction(path) else original_lstat(path, *arguments, **keywords)
+
+    def readlink(path: Any, *arguments: Any, **keywords: Any) -> Any:
+        name = junction(path)
+        return targets[name] if name else original_readlink(path, *arguments, **keywords)
+
+    os.lstat, os.readlink = lstat, readlink
+    try:
+        return action()
+    finally:
+        os.lstat, os.readlink = original_lstat, original_readlink
+
+
+def _recorded(action: Callable[[], Any]) -> tuple[Any, list[str]]:
+    """action's result and every path that it passed to os.lstat, os.stat, os.readlink, os.scandir or open."""
+    touched: list[str] = []
+    originals = (os.lstat, os.stat, os.readlink, os.scandir, builtins.open)
+
+    def recording(function: Callable[..., Any]) -> Callable[..., Any]:
+        def call(path: Any, *arguments: Any, **keywords: Any) -> Any:
+            touched.append(os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else repr(path))
+            return function(path, *arguments, **keywords)
+
+        return call
+
+    os.lstat, os.stat, os.readlink, os.scandir, builtins.open = (recording(function) for function in originals)
+    try:
+        return action(), touched
+    finally:
+        os.lstat, os.stat, os.readlink, os.scandir, builtins.open = originals
 
 
 def _case_words(acronyms: frozenset[str]) -> None:
@@ -3034,8 +3802,20 @@ def _run_self_test() -> int:
             ),
             ("F14: word splitting and the acronym casing rule", lambda: _case_words(acronyms)),
             (
-                "the committed Scripts/CMakeCompat.json and Scripts/Acronyms.json are canonical and load",
+                "the committed Scripts/CMakeCompat.json, Scripts/Acronyms.json and Scripts/StandardHeaders.json are "
+                "canonical and load",
                 _case_data_files,
+            ),
+            (
+                "include-directories: the include options of GCC, Clang, cl and clang-cl, joined and separate; "
+                "commands split by the POSIX and the Windows rules",
+                _case_include_options,
+            ),
+            (
+                "include-directories: a VERSION directly in an include directory fails and VERSION.txt passes; "
+                "directories outside the trees, links (Windows junctions included) out of them and response files "
+                "outside them are never touched",
+                lambda: _case_include_directories(sandbox),
             ),
             (
                 "downloads: the json-v1 trace parser finds FetchContent_*, ExternalProject_Add* and file(DOWNLOAD)",

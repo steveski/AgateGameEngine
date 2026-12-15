@@ -1,7 +1,32 @@
 # The file-hygiene lint (docs/Design/Testing.md §9.5, §18, §19; docs/Architecture.md §2, §3.5): Scripts/CheckFiles.py
-# files over every file of the tree (rules F1-F18), its self-test, and "Lint: configure makes no downloads".
+# files over every file of the tree (rules F1-F18), its self-test, "Lint: include directories" and "Lint: configure
+# makes no downloads".
 ox_add_script_test(NAME "Lint: files" LABEL lint SCRIPT Scripts/CheckFiles.py ARGS files)
 ox_add_script_test(NAME "Lint: CheckFiles self-test" LABEL lint SCRIPT Scripts/CheckFiles.py ARGS --self-test)
+
+# "Lint: include directories" reads this build's compile_commands.json and fails when a file or directory directly
+# inside an include directory of the work tree or the build tree takes a C or C++ standard header's name, letter case
+# ignored (Scripts/StandardHeaders.json): on macOS and Windows '#include <version>' opens a VERSION file of such a
+# directory, which no Linux build notices (docs/Decisions.md, 2026-12-15). Every preset writes the database (Ninja,
+# CMAKE_EXPORT_COMPILE_COMMANDS); a build without one still registers the test, which then fails with the reason (a
+# test is never dropped, Testing.md §2.2).
+block(SCOPE_FOR VARIABLES)
+	set(testName "Lint: include directories")
+	if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles|WMake")
+		ox_add_script_test(NAME "${testName}" LABEL lint SCRIPT Scripts/CheckFiles.py
+			ARGS include-directories --build-dir "${CMAKE_BINARY_DIR}")
+	else()
+		set(reason "${testName} reads the build's compile_commands.json, which only a Ninja or Makefile ")
+		string(APPEND reason "generator with CMAKE_EXPORT_COMPILE_COMMANDS ON writes, as every configure preset ")
+		string(APPEND reason "does: this build uses '${CMAKE_GENERATOR}' with CMAKE_EXPORT_COMPILE_COMMANDS ")
+		string(APPEND reason "'${CMAKE_EXPORT_COMPILE_COMMANDS}'")
+		add_test(NAME "${testName}"
+			COMMAND "${CMAKE_COMMAND}" "-DOX_FAILURE_MESSAGE=${reason}"
+				-P "${CMAKE_SOURCE_DIR}/cmake/OnyxFailingTest.cmake"
+			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+		ox_apply_test_label("${testName}" LABEL lint)
+	endif()
+endblock()
 
 # "Lint: configure makes no downloads" configures this build's own configure preset again, into a scratch build
 # directory under TestOutput/Tmp (never this build directory), and fails on an executed FetchContent_*,

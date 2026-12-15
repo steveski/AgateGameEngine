@@ -104,9 +104,11 @@ description: Configure, build and test Onyx with the CMake presets and Scripts/R
 ## Registering tests
 
 - Test files mirror their sources (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases
-  `"<Type>: <behaviour>"`, unique and free of `*`, `?` and `;`, Testing.md §2.4); a case name is string literals only,
-  and no project macro wraps a case macro, since `Lint: files` (rule F18) fails on a `;` in a name, on any other form
-  and on a directive that names a case macro. The executables glob their directories, so a new file needs no edit.
+  `"<Type>: <behaviour>"`, unique, printable ASCII and free of `*`, `?` and `;`, Testing.md §2.4: write `x`, `->`,
+  `...` and `section` for `×`, `→`, `…` and `§`, since Windows CMake can garble other characters); a case name is
+  string literals only, and no project macro wraps a case macro, since `Lint: files` (rule F18) fails on a `;` in a
+  name, on any other form and on a directive that names a case macro. The executables glob their directories, so a new
+  file needs no edit.
 - Other tests go into the directory's `Tests.cmake` (sorted glob): `ox_add_script_test`, `ox_add_helper_test`, or
   `add_test` followed by `ox_apply_test_label`, which gives the label's properties and environment (Testing.md §2.2).
   List-valued properties never pass through `doctest_discover_tests` (D82); `Lint: DoctestProperties` proves it.
@@ -118,4 +120,7 @@ description: Configure, build and test Onyx with the CMake presets and Scripts/R
 `python3 Scripts/RunTests.py --ci-job <job>` over the merged steps of `Scripts/Ci/Jobs.json`: `linux-gcc13` (GCC 13,
 CMake 3.28: `unit lint`), `linux-clang` (Clang 17) and `linux-asan` (Clang 18: every populated default label but
 `golden`), `windows-min` (MSVC 14.38), `windows`, `macos` (Xcode 16.0) and, from WP 10.3, `release-linux`. Only the
-orchestrator pushes; it reads the results at the gate with `python3 Scripts/RunTests.py --fetch-ci`.
+orchestrator pushes; it reads the results at the gate with `python3 Scripts/RunTests.py --fetch-ci`. For each job that
+did not succeed, `--fetch-ci` also prints the job's annotations, which hold the excerpts of what `--ci-job` saw fail,
+and writes them to `CI/<job>.Annotations.json`; read them first when fixing the job or writing its known-issue file.
+The jobs' whole step logs are in their uploaded artifacts, which only a signed-in user can download.

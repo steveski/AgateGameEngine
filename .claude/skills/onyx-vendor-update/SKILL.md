@@ -14,8 +14,8 @@ the exact behaviour of every command. Every pin, license and third-party data fi
 
 1. No bump, new dependency, new data file, new download host or change of an entry's `License` without the user's
    approval at a phase gate and its `docs/Decisions.md` entry (Dependencies §1). Without that approval, stop and ask.
-2. Never edit, add or delete a file under `Vendor/<Name>/` by hand: `sync` writes the tree, its `LICENSE` and `VERSION`
-   and records the `TreeSHA256` in `Vendor/Vendor.json`. Only the Onyx-owned `Vendor/Vendor.json`,
+2. Never edit, add or delete a file under `Vendor/<Name>/` by hand: `sync` writes the tree, its `LICENSE` and
+   `VERSION.txt` and records the `TreeSHA256` in `Vendor/Vendor.json`. Only the Onyx-owned `Vendor/Vendor.json`,
    `Vendor/CMakeLists.txt` and `Vendor/Integration/` are edited directly.
 3. Every hash comes from a download that `Vendor.py` made: `update` prints it and you record it. A `SHA256` mismatch in
    `sync` is a hard stop to report, never a hash to replace. A changed archive `SHA256` with an unchanged `TreeSHA256`
@@ -37,8 +37,11 @@ the exact behaviour of every command. Every pin, license and third-party data fi
    `python3 Scripts/OnyxJSON.py --check Vendor/Vendor.json` (and `--format` to rewrite it).
 4. `python3 Scripts/Vendor.py sync <Name>`, then `python3 Scripts/Vendor.py verify`. `sync` refuses a `SHA256`
    mismatch, a `Commit` other than the one a GitHub archive records, a `Keep` or `Exclude` pattern that matches nothing,
-   a kept `VERSION`, a kept `LICENSE` outside the `License`, names that differ only in case and names that Windows
-   cannot hold. Fix the manifest, never the tree.
+   a kept `VERSION.txt` in any letter case, a kept `License` (any other case of the `LICENSE` that it writes), a kept
+   `LICENSE` outside the `License`, names that differ only in case, names that Windows cannot hold and a file or
+   directory directly in `Vendor/<Name>/` named like a C or C++ standard header when case is ignored
+   (`Scripts/StandardHeaders.json`; a `VERSION` there is `<version>` on macOS and Windows). `verify` reports such a
+   name too. Fix the manifest, never the tree.
 5. Rerun the relevant research probes as tests (NVRHI and Vulkan-Headers: `docs/Research/RHI.md` §9; Jolt, sol2 and
    miniaudio: `docs/Research/SimulationScripting.md` §6), and adjust `Vendor/CMakeLists.txt` or `Vendor/Integration/`
    where the upstream options or files changed. `OnyxVendorSmoke` compiles every vendored public header with `-Werror`.
@@ -67,8 +70,8 @@ another commit of its source is a bump, and one from a new source an addition (a
 plan.
 1. Edit the entry's `License` (its `Spdx` and its one form) in `Vendor/Vendor.json`. A form that `Vendor.py` lacks is
    first an amendment of `Scripts/Vendor.py` with a self-test case (Dependencies §7.1–§7.2).
-2. `python3 Scripts/Vendor.py sync <Name>` (offline when the download is cached) rewrites `LICENSE`, `VERSION` and the
-   `TreeSHA256`; then `python3 Scripts/Vendor.py verify`.
+2. `python3 Scripts/Vendor.py sync <Name>` (offline when the download is cached) rewrites `LICENSE`, `VERSION.txt` and
+   the `TreeSHA256`; then `python3 Scripts/Vendor.py verify`.
 3. Update the license in Dependencies §2–§3, the `Files` users or forms of §7.1 and Design/Export.md §6.3, and write
    the `docs/Decisions.md` entry; the known-issue file that the change resolves closes with it.
 

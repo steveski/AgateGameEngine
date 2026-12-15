@@ -14,8 +14,8 @@ adding -FA ^Coverage$ when coverage is not selected, -R REGEX for --tests, -j N,
 --ci, --schedule-random. Summary.json (Type TestSummary, Testing.md §10.2) is written beside the JUnit file.
 
 Pre-checks (a failed pre-check fails its step before CTest runs):
-  - every test name is unique case-insensitively and free of '*' and '?' (Testing.md §2.4), and every test carries
-    exactly one label of Scripts/TestLabels.json;
+  - every test name is unique case-insensitively, free of '*' and '?' and printable ASCII (0x20-0x7E; Testing.md
+    §2.4), and every test carries exactly one label of Scripts/TestLabels.json;
   - every test's ENVIRONMENT_MODIFICATION equals, as values (sanitizer option strings as option sets, paths
     normalized), the list that its generated <build>/Tests/<Target>-<Label>-Properties.cmake assigns, and every test
     of a label carries that label's one list, which cmake/OnyxTesting.cmake also gives the helper, script and
@@ -103,6 +103,19 @@ from the repository root with the preset's TestOutput/Tmp/ as TMPDIR and caches 
 implies --ci, applies the empty-selection rule as gates do (against HEAD's trailers) and stops at the first failed
 step; a job none of whose steps has merged passes without running anything, while a checkout whose HEAD names no
 commit, or that git refuses ("detected dubious ownership"), exits 4, since it would read as one where nothing merged.
+Each configure, build and Command step streams its output to the console as before and also writes all of it to
+Configure.log, Build.log or Command.log in its step directory, keeping only its last 200 lines in memory (output is
+decoded as UTF-8, invalid bytes replaced); once the step's process has exited, its output is read for at most 30 more
+seconds, since a process that it started can hold the pipe long after the build (one line in the log then says so).
+A failed one's check messages name that log and quote what explains the failure: Ninja's first 'FAILED:' block, else
+the first 'CMake Error' message (with the lines at column 0 that continue a 'CMake Error: ' one), else the last lines,
+at most 60 lines and 8 KiB. When GITHUB_ACTIONS is "true", the job then prints one workflow command
+'::error title=<job>: <check>::<message>' per failed check (a failed CTest run: one per failed test, with its result,
+label and output tail), at most 8 and then one that counts the rest, so GitHub shows them as annotations of the run
+(at most 10 per step); each message is cut at a line to 4000 UTF-16 code units, below the 4096 at which GitHub's
+runner cuts it without a mark, and '[...]' marks the cut (a test's keeps its first line and the end of its output).
+An error that ends the job before its checks (an unknown job, a missing tool, an invalid document) is annotated the
+same way.
 
 --fetch-ci (Arch D108, D116, D117) reads the .github/workflows/ci.yml run of HEAD's commit from GitHub's REST API for
 the GitHub repository of 'git remote get-url origin' (the URL forms of --check-origin), unauthenticated unless
@@ -111,7 +124,11 @@ minutes (one request each) and the run's jobs once it has completed (one request
 below the 60 unauthenticated requests an hour; it gives up with exit 4 and the repository's Actions URL when no run of
 HEAD exists 15 minutes after it started, and with the run's URL when the run has not completed 6 hours after it
 started. It replaces build/linux-clang-debug/TestOutput/CI/ with one <job>.json per job (Type CiJobResult: Commit,
-Conclusion, Job, Url) and prints the jobs with their conclusions.
+Conclusion, Job, Url) and prints the jobs with their conclusions. For each job that did not succeed it then reads the
+annotations of the job's check run (GET /repos/<owner>/<repo>/check-runs/<job id>/annotations, one request of up to
+100), prints each one's level, title and message under the job and writes them to <job>.Annotations.json beside
+<job>.json (Type CiJobAnnotations: Annotations[{EndLine, Level, Message, Path, RawDetails, StartLine, Title}],
+CheckRun, Job); a refused request, a network failure or an unreadable answer there is printed and the fetch goes on.
 
 --check-origin REMOTE URL (the pre-push hook, Arch D117) accepts only https://github.com/<owner>/<repo>,
 git@github.com:<owner>/<repo> and ssh://git@github.com/<owner>/<repo>, each with or without .git, reads
@@ -146,6 +163,10 @@ Environment:
   ONYX_CI_TOKEN            A GitHub token for --fetch-ci and --check-origin, sent only when set and never printed or
                            written; without it the requests are unauthenticated (the repository is public).
   ONYX_UPDATE_GOLDENS      Refused (exit 2) under --ci, --ci-job and every gate.
+  GITHUB_ACTIONS           "true" (set by GitHub Actions) makes --ci-job print its failures as error annotations.
+
+Output: stdout and stderr keep their encoding, and a character that it cannot encode (a Windows console code page)
+is written as a backslash escape instead of ending the run.
 
 Usage:
     python3 Scripts/RunTests.py [--preset P] [--labels L[,L...]] [--tests REGEX] [--jobs N] [--no-build]
@@ -185,6 +206,7 @@ if sys.version_info < (3, 12):
     sys.exit(4)
 
 import argparse
+import collections
 import contextlib
 import copy
 import datetime
@@ -199,6 +221,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -268,6 +291,27 @@ FEATURE_LABEL: Final = "feature"
 COVERAGE_FIXTURE_EXCLUSION: Final = "^Coverage$"
 OUTPUT_TAIL_LINES: Final = 40
 MAX_CHECK_MESSAGES: Final = 50
+CAPTURE_TAIL_LINES: Final = 200
+"""The lines of a --ci-job child's output kept in memory; the whole output goes to the step's log (Testing.md §10.1)."""
+OUTPUT_DRAIN_SECONDS: Final = 30.0
+"""How long a streamed child's output is still read after the child has exited. A process that the child started and
+that inherited the pipe keeps it open until that process exits (on Windows Ninja lets every command inherit its
+output, and a server that a compiler starts, such as MSVC's PDB server, can outlive the build); reading on until then
+would hold the step, up to the job's time limit."""
+CONFIGURE_LOG_NAME: Final = "Configure.log"
+BUILD_LOG_NAME: Final = "Build.log"
+COMMAND_LOG_NAME: Final = "Command.log"
+EXCERPT_LINES: Final = 60
+EXCERPT_BYTES: Final = 8 * 1024
+EXCERPT_LINE_CHARACTERS: Final = 1000
+"""The bounds of an output excerpt in a check message and a GitHub annotation."""
+ANNOTATION_MESSAGE_UNITS: Final = 4000
+"""The longest message of a GitHub annotation that --ci-job prints, in UTF-16 code units as GitHub's runner counts
+them: the runner cuts a longer message to 4096 without a mark (actions/runner, ExecutionContext.AddIssue), so --ci-job
+cuts it first, at a line, and marks the cut with '[...]'; check messages and Summary.json keep the whole excerpt."""
+MAX_ANNOTATIONS: Final = 9
+"""GitHub shows at most 10 error annotations of a step and 50 of a job: --ci-job prints at most 8 and one that counts
+the rest."""
 PACKAGE_UNAVAILABLE_EXIT_CODE: Final = 3
 """Package.py's exit code when the Linux container path cannot run (Design/Export.md §10, Arch D46)."""
 
@@ -395,11 +439,18 @@ class ProcessRunner(Protocol):
         capture: bool = True,
         echo: TextIO | None = None,
         input_text: str | None = None,
+        log: Path | None = None,
+        tail_lines: int | None = None,
     ) -> ProcessResult:
         """Runs command and waits for it. capture=False lets the child write to this process's stdout and stderr
-        (long builds and CTest runs); with capture and echo the child's stdout and stderr are merged, copied to echo
-        line by line and returned as stdout; input_text is the child's stdin (else the null device). A program that
-        cannot be started gives exit code 127 and a message on stderr."""
+        (long builds and CTest runs). With capture and any of echo, log and tail_lines, the child's stdout and stderr
+        are merged and read line by line: each line is copied to echo, written to the file log (UTF-8, LF, created or
+        replaced; its directory exists) and returned as stdout, of which only the last tail_lines lines are kept when
+        tail_lines is set. Output bytes are decoded as UTF-8 with invalid bytes replaced (MSVC prints in the console
+        code page). Once the child has exited, its output is read for at most OUTPUT_DRAIN_SECONDS more; when a
+        process that it started still holds the pipe then, one line says so in the output and the rest is not read.
+        input_text is the child's stdin (else the null device). A program that cannot be started gives exit code 127
+        and a message on stderr."""
         ...
 
     def which(self, program: str, env: Mapping[str, str]) -> str | None:
@@ -408,7 +459,11 @@ class ProcessRunner(Protocol):
 
 
 class SubprocessRunner:
-    """The real ProcessRunner."""
+    """The real ProcessRunner. drain_seconds is how long a streamed child's output is read after the child has exited
+    (OUTPUT_DRAIN_SECONDS; the self-test shortens it)."""
+
+    def __init__(self, drain_seconds: float = OUTPUT_DRAIN_SECONDS) -> None:
+        self.drain_seconds = drain_seconds
 
     def run(
         self,
@@ -419,36 +474,17 @@ class SubprocessRunner:
         capture: bool = True,
         echo: TextIO | None = None,
         input_text: str | None = None,
+        log: Path | None = None,
+        tail_lines: int | None = None,
     ) -> ProcessResult:
         arguments = [str(argument) for argument in command]
         stdin = subprocess.PIPE if input_text is not None else subprocess.DEVNULL
+        if capture and (echo is not None or log is not None or tail_lines is not None):
+            return self._stream(arguments, cwd, env, stdin, echo, input_text, log, tail_lines)
         try:
             if not capture:
                 completed = subprocess.run(arguments, cwd=cwd, env=dict(env), stdin=subprocess.DEVNULL, check=False)
                 return ProcessResult(completed.returncode, "", "")
-            if echo is not None:
-                lines: list[str] = []
-                with subprocess.Popen(
-                    arguments,
-                    cwd=cwd,
-                    env=dict(env),
-                    stdin=stdin,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                ) as process:
-                    if input_text is not None and process.stdin is not None:
-                        process.stdin.write(input_text)
-                        process.stdin.close()
-                    assert process.stdout is not None
-                    for line in process.stdout:
-                        echo.write(line)
-                        echo.flush()
-                        lines.append(line)
-                    returncode = process.wait()
-                return ProcessResult(returncode, "".join(lines), "")
             completed = subprocess.run(
                 arguments,
                 cwd=cwd,
@@ -466,6 +502,97 @@ class SubprocessRunner:
             return ProcessResult(127, "", f"{arguments[0]}: not found")
         except PermissionError as error:
             return ProcessResult(126, "", f"{arguments[0]}: {error}")
+
+    def _stream(
+        self,
+        arguments: list[str],
+        cwd: Path,
+        env: Mapping[str, str],
+        stdin: int,
+        echo: TextIO | None,
+        input_text: str | None,
+        log: Path | None,
+        tail_lines: int | None,
+    ) -> ProcessResult:
+        """run() with the merged output read line by line (see ProcessRunner.run). The log is opened before the child
+        starts, so a log that cannot be written raises OSError instead of passing for a missing program. A helper
+        thread reads the pipe while this thread writes input_text and waits for the child; after the child's exit it
+        gets drain_seconds to reach the end of the output. A process that the child left running with the pipe keeps
+        that thread (a daemon) reading until it exits, but recording nothing more; the thread closes the pipe."""
+        kept: collections.deque[str] = collections.deque(maxlen=tail_lines)
+        lock = threading.Lock()
+        stopped = threading.Event()
+        errors: list[Exception] = []
+        with contextlib.ExitStack() as stack:
+            sink = stack.enter_context(open(log, "w", encoding="utf-8", newline="\n")) if log is not None else None
+            try:
+                process = subprocess.Popen(
+                    arguments,
+                    cwd=cwd,
+                    env=dict(env),
+                    stdin=stdin,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except (FileNotFoundError, PermissionError) as error:
+                code, message = (127, "not found") if isinstance(error, FileNotFoundError) else (126, str(error))
+                if sink is not None:
+                    sink.write(f"{arguments[0]}: {message}\n")
+                return ProcessResult(code, "", f"{arguments[0]}: {message}")
+            output = process.stdout
+            assert output is not None
+
+            def record(line: str) -> None:
+                # Under the lock, so nothing is written once the calling thread has stopped the recording, before it
+                # closes the log.
+                with lock:
+                    if stopped.is_set():
+                        return
+                    if echo is not None:
+                        echo.write(line)
+                        echo.flush()
+                    if sink is not None:
+                        sink.write(line)
+                    kept.append(line)
+
+            def pump() -> None:
+                with output:
+                    for line in output:
+                        if errors:
+                            continue  # keep draining, so the child never blocks on a full pipe
+                        try:
+                            record(line)
+                        except Exception as error:  # noqa: BLE001 (raised again on the calling thread)
+                            errors.append(error)
+
+            reader = threading.Thread(target=pump, name="RunTests output", daemon=True)
+            reader.start()
+            try:
+                if input_text is not None and process.stdin is not None:
+                    process.stdin.write(input_text)
+                    process.stdin.close()
+                returncode = process.wait()
+            except BaseException:
+                process.kill()
+                process.wait()
+                with lock:
+                    stopped.set()
+                raise
+            reader.join(self.drain_seconds)
+            held = reader.is_alive()
+            if held and not errors:
+                record(
+                    f"RunTests.py: {arguments[0]} exited with code {returncode}, but a process that it started still "
+                    f"holds its output pipe, so reading stopped {self.drain_seconds:g} seconds after that exit\n"
+                )
+            with lock:
+                stopped.set()
+            if errors:
+                raise errors[0]
+        return ProcessResult(returncode, "".join(kept), "")
 
     def which(self, program: str, env: Mapping[str, str]) -> str | None:
         return shutil.which(program, path=env.get("PATH", os.defpath))
@@ -1598,12 +1725,21 @@ def parse_test_listing(text: str, source: str) -> list[RegisteredTest]:
 
 
 def check_test_names(tests: Sequence[RegisteredTest]) -> list[str]:
-    """Names unique case-insensitively and free of '*' and '?' (Testing.md §2.4)."""
+    """Names unique case-insensitively, free of '*' and '?' and printable ASCII only (Testing.md §2.4)."""
     problems: list[str] = []
     seen: dict[str, str] = {}
     for test in tests:
         if "*" in test.name or "?" in test.name:
             problems.append(f"'{test.name}': a test name must not contain '*' or '?' (they are --test-case filters)")
+        outside = next((character for character in test.name if not " " <= character <= "~"), None)
+        if outside is not None:
+            problems.append(
+                f"{ascii(test.name)}: a test name holds only printable ASCII (0x20-0x7E), not U+{ord(outside):04X}: "
+                "doctestAddTests.cmake reads the names of --list-test-cases through execute_process and sets no "
+                "policy, so on Windows CMake decodes them in the console or ANSI code page (ENCODING AUTO: CMake "
+                "before 3.31, or CMP0176 unset) and can register the name garbled, whose --test-case filter then "
+                "selects no case"
+            )
         key = test.name.casefold()
         if key in seen:
             problems.append(f"'{test.name}' duplicates '{seen[key]}' (names are unique case-insensitively)")
@@ -2631,6 +2767,186 @@ def _guarded(name: str, check: Callable[[], Check]) -> Check:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# Failure excerpts and GitHub annotations (--ci-job, Testing.md §10.1)
+
+_NINJA_STATUS: Final = re.compile(r"\[[0-9]+/[0-9]+\] ")
+"""Ninja's status line, NINJA_STATUS's default '[%f/%t] '."""
+
+ExcerptFinder = Callable[[Iterable[str]], list[str] | None]
+"""Locates the block of a child's output that explains its failure."""
+
+
+def bounded_line(line: str) -> str:
+    """line cut to EXCERPT_LINE_CHARACTERS characters, ' [...]' marking the cut."""
+    return line[:EXCERPT_LINE_CHARACTERS] + " [...]" if len(line) > EXCERPT_LINE_CHARACTERS else line
+
+
+def bounded_excerpt(lines: Sequence[str]) -> str:
+    """lines joined for a check message or an annotation: at most EXCERPT_LINES lines of at most
+    EXCERPT_LINE_CHARACTERS characters and EXCERPT_BYTES bytes of UTF-8 in all; '[...]' marks a cut."""
+    kept: list[str] = []
+    size = 0
+    for line in lines[:EXCERPT_LINES]:
+        line = bounded_line(line)
+        cost = len(line.encode("utf-8")) + 1
+        if size + cost > EXCERPT_BYTES:
+            kept.append("[...]")
+            return "\n".join(kept)
+        kept.append(line)
+        size += cost
+    if len(lines) > EXCERPT_LINES:
+        kept.append("[...]")
+    return "\n".join(kept)
+
+
+def ninja_failure_block(lines: Iterable[str]) -> list[str] | None:
+    """The first block that Ninja prints for a failed edge: its 'FAILED: <outputs>' line, the command and what the
+    command printed, up to the next status line '[n/m] ', the next 'FAILED:' line or 'ninja: build stopped'; at most
+    EXCERPT_LINES + 1 lines (bounded_excerpt marks the cut). None when the output holds no FAILED: line."""
+    block: list[str] | None = None
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if block is None:
+            if line.startswith("FAILED: "):
+                block = [line]
+            continue
+        if line.startswith(("FAILED: ", "ninja: build stopped")) or _NINJA_STATUS.match(line):
+            break
+        block.append(line)
+        if len(block) > EXCERPT_LINES:
+            break
+    return block
+
+
+def cmake_error_block(lines: Iterable[str]) -> list[str] | None:
+    """The first 'CMake Error' message: its first line and the indented, blank and 'Call Stack' lines after it, up to
+    the next line that starts at column 0 (such as '-- Configuring incomplete, errors occurred!'). A message that
+    starts 'CMake Error: ' (cmSystemTools::Error, such as 'Could not read presets from <dir>:' or a generator that
+    does not match the cache) may go on at column 0, so its non-blank lines up to a blank line, a '-- ' line or the
+    next 'CMake ' line belong to it too. At most EXCERPT_LINES + 1 lines. None when the output holds no CMake Error."""
+    block: list[str] | None = None
+    continued = False
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if block is None:
+            if line.startswith("CMake Error"):
+                block = [line]
+                continued = line.startswith("CMake Error: ")
+            continue
+        if continued and line.strip() and not line.startswith(("-- ", "CMake ")):
+            block.append(line)
+        elif line and not line[0].isspace() and not line.startswith("Call Stack"):
+            break
+        else:
+            continued = False
+            block.append(line)
+        if len(block) > EXCERPT_LINES:
+            break
+    while block and not block[-1].strip():
+        block.pop()
+    return block
+
+
+def failure_excerpt(log: Path | None, tail: str, finders: Sequence[ExcerptFinder]) -> str:
+    """What explains a failed child: the first block that one of finders locates in the log (read line by line, so
+    memory stays bounded) or, without a log, in tail; else the last EXCERPT_LINES lines of tail."""
+    for finder in finders:
+        if log is not None:
+            try:
+                with open(log, encoding="utf-8", errors="replace") as stream:
+                    block = finder(stream)
+            except OSError:
+                block = finder(tail.splitlines())
+        else:
+            block = finder(tail.splitlines())
+        if block:
+            return bounded_excerpt(block)
+    return bounded_excerpt(tail.rstrip("\n").splitlines()[-EXCERPT_LINES:])
+
+
+def escape_workflow_data(text: str) -> str:
+    """text as the message of a GitHub workflow command (the toolkit's escapeData: %, CR and LF)."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def escape_workflow_property(text: str) -> str:
+    """text as a property value of a GitHub workflow command (the toolkit's escapeProperty: also ':' and ',')."""
+    return escape_workflow_data(text).replace(":", "%3A").replace(",", "%2C")
+
+
+def error_annotation(title: str, message: str) -> str:
+    """The workflow command '::error title=<title>::<message>' that makes GitHub Actions show an error annotation."""
+    return f"::error title={escape_workflow_property(title)}::{escape_workflow_data(message)}"
+
+
+def _utf16_units(text: str) -> int:
+    """The length of text in UTF-16 code units, as .NET strings count it."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _cut_to_units(text: str, budget: int) -> str:
+    """The longest start of text of at most budget UTF-16 code units."""
+    total = 0
+    for index, character in enumerate(text):
+        total += 2 if ord(character) > 0xFFFF else 1
+        if total > budget:
+            return text[:index]
+    return text
+
+
+def annotation_message(message: str, keep_end: bool = False) -> str:
+    """message within ANNOTATION_MESSAGE_UNITS UTF-16 code units, cut at whole lines with a '[...]' line at the cut:
+    its first lines, or with keep_end its first line (a failed test's result) and its last lines (the end of the test's
+    output, which shows what failed)."""
+    if _utf16_units(message) <= ANNOTATION_MESSAGE_UNITS:
+        return message
+    marker = "[...]"
+    lines = message.split("\n")
+    if keep_end and len(lines) > 1:
+        budget = ANNOTATION_MESSAGE_UNITS - _utf16_units(lines[0]) - _utf16_units(marker) - 2
+        ending: list[str] = []
+        for line in reversed(lines[1:]):
+            cost = _utf16_units(line) + 1
+            if cost > budget:
+                break
+            ending.append(line)
+            budget -= cost
+        if ending:
+            return "\n".join([lines[0], marker, *reversed(ending)])
+    budget = ANNOTATION_MESSAGE_UNITS - _utf16_units(marker) - 1
+    kept: list[str] = []
+    for line in lines:
+        cost = _utf16_units(line) + 1
+        if cost > budget:
+            if not kept:
+                kept.append(_cut_to_units(line, budget - 1))
+            break
+        kept.append(line)
+        budget -= cost
+    return "\n".join([*kept, marker])
+
+
+def capped_annotations(job: str, items: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    """At most MAX_ANNOTATIONS (title, message) pairs: the first MAX_ANNOTATIONS - 1 and one that names the rest."""
+    if len(items) <= MAX_ANNOTATIONS:
+        return list(items)
+    shown = list(items[: MAX_ANNOTATIONS - 1])
+    rest = items[MAX_ANNOTATIONS - 1 :]
+    names = [title.removeprefix(f"{job}: ") for title, _ in rest]
+    message = bounded_excerpt([f"{len(rest)} more failures, listed in the job log and Summary.json:", *names])
+    shown.append((f"{job}: and {len(rest)} more", annotation_message(message)))
+    return shown
+
+
+def annotate_fatal_error(context: Context, job: str | None, message: str) -> None:
+    """In a GitHub Actions run of --ci-job, the error that ends RunTests.py before its checks report (an unknown job,
+    a missing tool, an invalid document) as an error annotation; elsewhere nothing."""
+    if job is not None and context.environ.get("GITHUB_ACTIONS") == "true":
+        text = annotation_message(bounded_excerpt(message.splitlines()))
+        print(error_annotation(f"{job}: RunTests.py", text), file=context.out, flush=True)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # Running a plan
 
 
@@ -2749,7 +3065,40 @@ class PlanExecution:
         exit_code = self.exit_code()
         self._write_summaries(exit_code)
         self._report(exit_code)
+        if plan.job is not None and context.environ.get("GITHUB_ACTIONS") == "true":
+            for title, message in self.annotations():
+                context.say(error_annotation(title, message))
         return exit_code
+
+    def annotations(self) -> list[tuple[str, str]]:
+        """The (title, message) of each GitHub annotation of a --ci-job run, at most MAX_ANNOTATIONS: every failed
+        check of the run, then of each step in order, with "<job>: <check>" titles and the check's messages (a failed
+        configure, build or Command step's include the excerpt of its output); a failed CTest run gives one per
+        failed test instead, with its result, label and output tail. Each message fits annotation_message's bound,
+        a test's keeping the end of its output."""
+        job = self.plan.job or "run"
+        items: list[tuple[str, str]] = []
+        for check in self.checks:
+            if check.failed:
+                excerpt = bounded_excerpt("\n".join(check.messages).splitlines())
+                items.append((f"{job}: {check.name}", annotation_message(excerpt)))
+        for outcome in self.outcomes:
+            for check in outcome.checks:
+                if not check.failed:
+                    continue
+                if check.name == "CTest" and outcome.failures:
+                    for failure in outcome.failures:
+                        label = failure["Label"] or "none"
+                        header = (f"{failure['Reason']} (label {label}; step {outcome.plan.number}: "
+                                  f"{outcome.plan.describe()})")
+                        tail = str(failure["OutputTail"]).splitlines()[-(EXCERPT_LINES - 1) :]
+                        text = "\n".join([bounded_line(header), *(bounded_line(line) for line in tail)])
+                        items.append((f"{job}: {failure['Name']}", annotation_message(text, keep_end=True)))
+                    continue
+                lines = [f"Step {outcome.plan.number}: {outcome.plan.describe()}"]
+                lines.extend("\n".join(check.messages).splitlines())
+                items.append((f"{job}: {check.name}", annotation_message(bounded_excerpt(lines))))
+        return capped_annotations(job, items)
 
     def exit_code(self) -> int:
         code = EXIT_PASSED
@@ -2898,11 +3247,12 @@ class PlanExecution:
         # records (Arch D47: the record names exactly the tested content).
         existing = is_configured(preset)
         context.say(f"-- cmake --preset {preset.name}")
-        result = context.processes.run(
-            [cmake, "--preset", preset.name], cwd=context.root, env=context.child_environment(), capture=False
-        )
+        result, log = self._run_step_command(step, [cmake, "--preset", preset.name], CONFIGURE_LOG_NAME)
         if result.returncode != 0:
-            outcome.fail(configure, [f"cmake --preset {preset.name} exited {result.returncode}"], EXIT_BUILD)
+            messages = self._failure_messages(
+                f"cmake --preset {preset.name} exited {result.returncode}", result, log, (cmake_error_block,)
+            )
+            outcome.fail(configure, messages, EXIT_BUILD)
             return False
         configure.messages.append(f"cmake --preset {preset.name} {'reconfigured' if existing else 'configured'} "
                                   f"{context.path_text(preset.binary_directory)}")
@@ -2916,12 +3266,49 @@ class PlanExecution:
             if self.plan.build_jobs is not None:
                 command += ["-j", str(self.plan.build_jobs)]
             context.say(f"-- {' '.join(['cmake'] + command[1:])}")
-            result = context.processes.run(command, cwd=context.root, env=context.child_environment(), capture=False)
+            result, log = self._run_step_command(step, command, BUILD_LOG_NAME)
             if result.returncode != 0:
-                outcome.fail(build, [f"cmake --build --preset {preset.name} exited {result.returncode}"], EXIT_BUILD)
+                messages = self._failure_messages(
+                    f"cmake --build --preset {preset.name} exited {result.returncode}",
+                    result,
+                    log,
+                    (ninja_failure_block, cmake_error_block),
+                )
+                outcome.fail(build, messages, EXIT_BUILD)
                 return False
         outcome.build_id = read_build_id(preset)
         return True
+
+    def _run_step_command(
+        self, step: StepPlan, command: Sequence[str], log_name: str, environment: Mapping[str, str] | None = None
+    ) -> tuple[ProcessResult, Path | None]:
+        """Runs a configure, build or Command step command from the repository root. Under --ci-job it is captured
+        while it streams to the console: its whole output goes to <step directory>/<log_name> and only
+        CAPTURE_TAIL_LINES lines stay in memory, so a failure can quote it (Testing.md §10.1); otherwise configure and
+        build write straight to the console, as before. Returns the result and the log, if any."""
+        context = self.context
+        env = environment if environment is not None else context.child_environment()
+        if self.plan.job is None or step.directory is None:
+            if step.kind == "command":
+                return context.processes.run(command, cwd=context.root, env=env, echo=context.out), None
+            return context.processes.run(command, cwd=context.root, env=env, capture=False), None
+        step.directory.mkdir(parents=True, exist_ok=True)
+        log = step.directory / log_name
+        result = context.processes.run(
+            command, cwd=context.root, env=env, echo=context.out, log=log, tail_lines=CAPTURE_TAIL_LINES
+        )
+        return result, log
+
+    def _failure_messages(
+        self, summary: str, result: ProcessResult, log: Path | None, finders: Sequence[ExcerptFinder]
+    ) -> list[str]:
+        """The messages of a failed configure, build or Command step: the summary and, under --ci-job, where the
+        whole output is and the excerpt that explains the failure (Ninja's FAILED: block, the first CMake Error, or
+        the last lines)."""
+        if log is None:
+            return [summary]
+        return [f"{summary}; the whole output is in {self.context.path_text(log)}",
+                failure_excerpt(log, result.tail(CAPTURE_TAIL_LINES), finders)]
 
     def _execute_ctest_step(self, step: StepPlan) -> StepOutcome:
         context = self.context
@@ -2942,8 +3329,10 @@ class PlanExecution:
             [ctest, "--preset", preset.name, "--show-only=json-v1"], cwd=context.root, env=context.child_environment()
         )
         if result.returncode != 0:
+            # Under --ci-job the check's message is the job's annotation, so it quotes more of CTest's error.
+            tail = result.tail(EXCERPT_LINES) if self.plan.job is not None else result.tail(5)
             outcome.fail(listing, [f"ctest --preset {preset.name} --show-only=json-v1 exited {result.returncode}: "
-                                   f"{result.tail(5)}"], EXIT_BUILD)
+                                   f"{bounded_excerpt(tail.splitlines())}"], EXIT_BUILD)
             return outcome
         try:
             tests = parse_test_listing(result.stdout, f"ctest --preset {preset.name} --show-only=json-v1")
@@ -3148,11 +3537,15 @@ class PlanExecution:
         environment = demo_environment(context, step.preset) if step.preset is not None else None
         command = resolve_command(context, step.command, self.tools)
         context.say(f"-- {' '.join(step.command)}")
-        result = context.processes.run(
-            command, cwd=context.root, env=environment or context.child_environment(), echo=context.out
-        )
+        result, log = self._run_step_command(step, command, COMMAND_LOG_NAME, environment)
         if result.returncode != 0:
-            outcome.fail(command_check, [f"exited {result.returncode}: {result.tail(10)}"], EXIT_FAILED)
+            if log is None:
+                messages = [f"exited {result.returncode}: {result.tail(10)}"]
+            else:
+                messages = self._failure_messages(
+                    f"exited {result.returncode}", result, log, (ninja_failure_block, cmake_error_block)
+                )
+            outcome.fail(command_check, messages, EXIT_FAILED)
         return outcome
 
     def _finish_gate(self) -> None:
@@ -3727,12 +4120,15 @@ class WorkflowRun:
 
 @dataclass(frozen=True)
 class CiJobResult:
-    """build/linux-clang-debug/TestOutput/CI/<job>.json (Type CiJobResult, Testing.md §10.1, Arch D108)."""
+    """build/linux-clang-debug/TestOutput/CI/<job>.json (Type CiJobResult, Testing.md §10.1, Arch D108). check_run is
+    the job's id in GitHub's answer, which is also its check run's (--fetch-ci reads the annotations with it); the
+    document does not hold it."""
 
     commit: str
     conclusion: str
     job: str
     url: str
+    check_run: int | None = field(default=None, compare=False)
 
     @property
     def passed(self) -> bool:
@@ -3846,6 +4242,7 @@ def read_run_jobs(context: Context, repository: GitHubRepository, run: WorkflowR
             conclusion = job.get("conclusion")
             status = job.get("status")
             url_value = job.get("html_url")
+            identifier = job.get("id")
             results.append(
                 CiJobResult(
                     commit=head,
@@ -3853,6 +4250,8 @@ def read_run_jobs(context: Context, repository: GitHubRepository, run: WorkflowR
                                                                                else "unknown"),
                     job=name,
                     url=url_value if isinstance(url_value, str) else run.url,
+                    check_run=identifier if isinstance(identifier, int) and not isinstance(identifier, bool)
+                    and identifier > 0 else None,
                 )
             )
         if len(results) >= total or not jobs:
@@ -3860,9 +4259,79 @@ def read_run_jobs(context: Context, repository: GitHubRepository, run: WorkflowR
         page += 1
 
 
+CI_ANNOTATIONS_TYPE: Final = "CiJobAnnotations"
+CI_ANNOTATIONS_SUFFIX: Final = ".Annotations"
+ANNOTATIONS_PER_PAGE: Final = 100
+"""One request reads every annotation of a job: GitHub keeps at most 50 of a job (10 errors and 10 warnings a step)."""
+_ANNOTATION_LEVELS: Final = frozenset({"notice", "warning", "failure"})
+
+
+def parse_annotations(document: Any, url: str) -> list[dict[str, Any]]:
+    """The annotations of a check run, GET /repos/<o>/<r>/check-runs/<id>/annotations, as CiJobAnnotations entries:
+    {EndLine, Level, Message, Path, RawDetails, StartLine, Title} (absent text "", absent lines null). Raises
+    GitHubError when the answer is not a list of annotations with a level and a message."""
+    if not isinstance(document, list):
+        raise GitHubError(f"GitHub's answer for {url} is not a list of annotations")
+    annotations: list[dict[str, Any]] = []
+    for item in document:
+        level = item.get("annotation_level") if isinstance(item, dict) else None
+        message = item.get("message") if isinstance(item, dict) else None
+        if level not in _ANNOTATION_LEVELS or not isinstance(message, str):
+            raise GitHubError(f"GitHub's answer for {url} holds an annotation without an annotation_level (notice, "
+                              "warning or failure) and a message")
+        assert isinstance(item, dict)
+
+        def text(key: str, annotation: dict[str, Any] = item) -> str:
+            value = annotation.get(key)
+            return value if isinstance(value, str) else ""
+
+        def line(key: str, annotation: dict[str, Any] = item) -> int | None:
+            value = annotation.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+        annotations.append({"EndLine": line("end_line"), "Level": level, "Message": message, "Path": text("path"),
+                            "RawDetails": text("raw_details"), "StartLine": line("start_line"),
+                            "Title": text("title")})
+    return annotations
+
+
+def fetch_job_annotations(context: Context, repository: GitHubRepository, directory: Path, result: CiJobResult) -> None:
+    """Prints the annotations of a job that did not succeed, the errors that --ci-job and the runner reported
+    (Testing.md §10.1), and writes them to <directory>/<job>.Annotations.json (Type CiJobAnnotations: Annotations,
+    CheckRun, Job). One request; a refusal, a network failure or an unreadable answer is printed and the fetch goes
+    on, since the job results are written already."""
+    context.say(f"Annotations of {result.job} ({result.conclusion}, {result.url}):")
+    if result.check_run is None:
+        context.say("  GitHub's answer gave the job no id, so its annotations cannot be read")
+        return
+    query = urllib.parse.urlencode({"per_page": ANNOTATIONS_PER_PAGE})
+    url = f"{repository.api_url}/check-runs/{result.check_run}/annotations?{query}"
+    try:
+        annotations = parse_annotations(github_json(context, url, f"the check run of the job {result.job}"), url)
+    except GitHubError as error:
+        context.say(f"  {error}")
+        return
+    path = directory / f"{result.job}{CI_ANNOTATIONS_SUFFIX}.json"
+    OnyxJSON.write_file(path, {"Annotations": annotations, "CheckRun": result.check_run,
+                               "FormatVersion": FORMAT_VERSION, "Job": result.job, "Type": CI_ANNOTATIONS_TYPE})
+    if not annotations:
+        context.say(f"  none (written to {context.path_text(path)})")
+        return
+    for annotation in annotations:
+        where = annotation["Path"]
+        if annotation["StartLine"] is not None:
+            where += f":{annotation['StartLine']}"
+        title = annotation["Title"] or "(no title)"
+        context.say(f"  {annotation['Level']}: {title} [{where}]")
+        for line in bounded_excerpt(annotation["Message"].splitlines()).splitlines():
+            context.say(f"    {line}")
+    context.say(f"  ({len(annotations)} annotations, written to {context.path_text(path)})")
+
+
 def fetch_ci(context: Context) -> int:
-    """--fetch-ci (Testing.md §10.1, Arch D108, D116, D117): waits for the ci.yml run of HEAD on origin and replaces
-    build/linux-clang-debug/TestOutput/CI/ with one CiJobResult per job; exit 0 when every job succeeded."""
+    """--fetch-ci (Testing.md §10.1, Arch D108, D116, D117): waits for the ci.yml run of HEAD on origin, replaces
+    build/linux-clang-debug/TestOutput/CI/ with one CiJobResult per job and prints and writes the annotations of each
+    job that did not succeed; exit 0 when every job succeeded."""
     url = context.git.remote_url(CI_REMOTE)
     if url is None:
         raise EnvironmentProblem(f"the repository has no remote '{CI_REMOTE}', so --fetch-ci has no CI run to read "
@@ -3895,6 +4364,13 @@ def fetch_ci(context: Context) -> int:
         if result.job in names:
             raise DataError(f"two jobs of {run.url} are named '{result.job}'")
         names.add(result.job)
+    # <job>.Annotations.json must never be another job's <job>.json, also where letter case is ignored.
+    folded = {name.casefold(): name for name in names}
+    for name in sorted(names):
+        other = folded.get(f"{name}{CI_ANNOTATIONS_SUFFIX}".casefold())
+        if other is not None:
+            raise DataError(f"the job '{other}' of {run.url} would share its file {other}.json with the annotations of "
+                            f"the job '{name}'")
     remove_tree(context, directory)
     directory.mkdir(parents=True)
     for result in results:
@@ -3903,6 +4379,9 @@ def fetch_ci(context: Context) -> int:
     context.say(f"CI results of {head} ({run.url}), written to {context.path_text(directory)}/:")
     for result in sorted(results, key=lambda item: item.job):
         context.say(f"  {result.job:<{width}}  {result.conclusion:<15}  {result.url}")
+    for result in sorted(results, key=lambda item: item.job):
+        if not result.passed:
+            fetch_job_annotations(context, repository, directory, result)
     failed = sorted(result.job for result in results if not result.passed)
     if failed:
         context.say(f"--fetch-ci: {len(failed)} of {len(results)} jobs did not succeed ({', '.join(failed)}); fix each "
@@ -4867,6 +5346,8 @@ class _FakePreset:
     tests: list[_FakeTest] = field(default_factory=list)
     configure_exit: int = 0
     build_exit: int = 0
+    configure_output: str = ""
+    build_output: str = ""
     property_overrides: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     junit_text: str | None = None
 
@@ -4929,7 +5410,23 @@ class _FakeWorld:
         capture: bool = True,
         echo: TextIO | None = None,
         input_text: str | None = None,
+        log: Path | None = None,
+        tail_lines: int | None = None,
     ) -> ProcessResult:
+        result = self._play(command, env, input_text)
+        if not capture or (echo is None and log is None and tail_lines is None):
+            return result
+        # As SubprocessRunner: stdout and stderr merged, each line echoed and logged, the last tail_lines kept.
+        merged = result.stdout + ("\n" if result.stdout and result.stderr and not result.stdout.endswith("\n") else "")
+        lines = (merged + result.stderr).splitlines(keepends=True)
+        if echo is not None:
+            echo.write("".join(lines))
+        if log is not None:
+            log.write_text("".join(lines), encoding="utf-8", newline="\n")
+        kept = lines[-tail_lines:] if tail_lines is not None else lines
+        return ProcessResult(result.returncode, "".join(kept), "")
+
+    def _play(self, command: Sequence[str], env: Mapping[str, str], input_text: str | None) -> ProcessResult:
         arguments = [str(argument) for argument in command]
         self.calls.append(arguments)
         self.environments.append((" ".join(arguments[:3]), dict(env)))
@@ -4983,7 +5480,7 @@ class _FakeWorld:
             self.events.append(f"configure {preset.name}" + (" fresh" if fresh else ""))
             fake = self.preset(preset.name)
             if fake.configure_exit:
-                return ProcessResult(fake.configure_exit, "", "CMake Error: configure failed")
+                return ProcessResult(fake.configure_exit, fake.configure_output, "CMake Error: configure failed")
             binary = preset.binary_directory
             (binary / "TestOutput" / "Tmp").mkdir(parents=True, exist_ok=True)
             sanitize = preset.cache_variables.get("OX_SANITIZE", "")
@@ -5008,18 +5505,18 @@ class _FakeWorld:
                     '\t\tPROPERTIES ENVIRONMENT_MODIFICATION "${OX_TEST_ENVIRONMENT_MODIFICATION}")\nendif()\n',
                     encoding="utf-8",
                 )
-            return ProcessResult(0, "", "")
+            return ProcessResult(0, fake.configure_output, "")
         if arguments[:2] == ["--build", "--preset"]:
             preset = self.presets.get(arguments[2])
             self.events.append(f"build {preset.name}")
             fake = self.preset(preset.name)
             if fake.build_exit:
-                return ProcessResult(fake.build_exit, "", "ninja: build stopped: subcommand failed.")
+                return ProcessResult(fake.build_exit, fake.build_output, "ninja: build stopped: subcommand failed.")
             generated = preset.binary_directory / "Generated"
             generated.mkdir(parents=True, exist_ok=True)
             (generated / "BuildInfo.inc").write_text(f'#define OX_BUILD_INFO_BUILD_ID "{self.build_id}"\n',
                                                      encoding="utf-8")
-            return ProcessResult(0, "", "")
+            return ProcessResult(0, fake.build_output, "")
         return ProcessResult(2, "", f"cmake {' '.join(arguments)}: not played by the fake")
 
     def _ctest(self, arguments: list[str]) -> ProcessResult:
@@ -6045,11 +6542,26 @@ def _case_names_and_labels(fixture: _Fixture) -> None:
         RegisteredTest("Log: twice", ("unit", "lint"), None, None),
         RegisteredTest("Log: unknown", ("nightly",), None, None),
         RegisteredTest("OnyxUnitTests_NOT_BUILT-d3647c8", (), ("OnyxUnitTests_NOT_BUILT-d3647c8",), None),
+        RegisteredTest("Log: 8 threads \u00d7 10,000 messages", ("unit",), None, None),
+        RegisteredTest("Log: V0 \u2192 V1", ("unit",), None, None),
+        RegisteredTest("Log: a\ttab", ("unit",), None, None),
+        RegisteredTest("Log: a delete\x7f", ("unit",), None, None),
+        RegisteredTest("Log: every printable ASCII character !\"#$%&'()+,-./09:<=>@AZ[\\]^_`az{|}~", ("unit",), None,
+                       None),
     ]
-    names = "\n".join(check_test_names(tests))
+    problems = check_test_names(tests)
+    names = "\n".join(problems)
     _expect_in("'log: writes' duplicates 'Log: Writes'", names, "a case-insensitive duplicate")
     _expect_in("'Log: matches *': a test name must not contain '*' or '?'", names, "'*'")
     _expect_in("'Log: any?'", names, "'?'")
+    for name, character in (("'Log: 8 threads \\xd7 10,000 messages'", "U+00D7"), ("'Log: V0 \\u2192 V1'", "U+2192"),
+                            ("'Log: a\\ttab'", "U+0009"), ("'Log: a delete\\x7f'", "U+007F")):
+        _expect_in(f"{name}: a test name holds only printable ASCII (0x20-0x7E), not {character}", names,
+                   f"the name {name}")
+    _expect_in("on Windows CMake decodes them in the console or ANSI code page", names, "the reason")
+    _expect(all(problem.isascii() for problem in problems), "the messages quote a name in ASCII escapes")
+    _expect(not any("every printable ASCII character" in problem for problem in problems),
+            "every character from 0x20 to 0x7E is accepted (but '*' and '?', the filters)")
     labels = "\n".join(check_test_labels(tests, read_test_labels(REPOSITORY_ROOT)))
     _expect_in("'Log: unlabelled' has no label", labels, "no label")
     _expect_in("'Log: twice' has several labels", labels, "several labels")
@@ -6612,8 +7124,9 @@ def _case_black_box(fixture: _Fixture) -> None:
         repository = fixture.directory("BlackBox")
         scripts = repository / "Scripts"
         scripts.mkdir()
+        # CheckFiles.py imports CheckLayering.py and Vendor.py (the standard header list of include-directories).
         for name in ("RunTests.py", "OnyxJSON.py", "OnyxGit.py", "TestLabels.json", "CheckFiles.py",
-                     "CheckLayering.py"):
+                     "CheckLayering.py", "Vendor.py"):
             shutil.copyfile(_SCRIPTS_DIRECTORY / name, scripts / name)
         OnyxJSON.write_file(scripts / "ToolVersions.json", _FIXTURE_TOOL_VERSIONS)
         for name in (PRESETS_PATH, ".gitignore"):
@@ -6662,6 +7175,14 @@ def _case_black_box(fixture: _Fixture) -> None:
         _expect_equal(summary["Pending"], [{"File": "Tests/Unit/Core/LogTests.cpp", "Line": 3,
                                             "Name": "Log: SetFile appends", "WorkPackage": "2.4"}],
                       "the marker that the real CheckFiles.py lists")
+
+        # A console whose encoding lacks a character of the help ('§') prints an escape instead of failing.
+        environment.pop("PYTHONUTF8", None)
+        environment["PYTHONIOENCODING"] = "ascii:strict"
+        completed = subprocess.run([sys.executable, str(scripts / "RunTests.py"), "--help"], cwd=repository,
+                                   env=environment, capture_output=True, check=False)
+        _expect_equal(completed.returncode, 0, f"--help on an ASCII console; stderr:\n{completed.stderr!r}")
+        _expect(b"Arch \\xa716.6" in completed.stdout and completed.stdout.isascii(), "the help escapes '\u00a7'")
 
 
 def _fake_tool_main(specification: str, program: str, arguments: Sequence[str]) -> int:
@@ -6831,6 +7352,347 @@ def _case_ci_job(fixture: _Fixture) -> None:
                   "python3 is this interpreter")
 
 
+_FIXTURE_NINJA_OUTPUT: Final = (
+    "[1/4] Building CXX object Onyx/CMakeFiles/Onyx.dir/A.cpp.o\n"
+    "FAILED: Onyx/CMakeFiles/Onyx.dir/B.cpp.o \n"
+    "/usr/bin/clang++ -IVendor/GLM -c Onyx/Source/B.cpp\n"
+    "In file included from Onyx/Source/B.cpp:1:\n"
+    "Vendor/GLM/VERSION:1:1: error: unknown type name 'Name'\n"
+    "[2/4] Building CXX object Onyx/CMakeFiles/Onyx.dir/C.cpp.o\n"
+    "FAILED: Onyx/CMakeFiles/Onyx.dir/D.cpp.o \n"
+    "/usr/bin/clang++ -c Onyx/Source/D.cpp\n"
+)
+"""A Ninja build with two failed edges, as the build output of a fake preset (the fake adds Ninja's last line)."""
+
+_FIXTURE_CMAKE_OUTPUT: Final = (
+    "-- The C compiler identification is Clang 23.1.2\n"
+    "CMake Error at cmake/OnyxTesting.cmake:30 (message):\n"
+    "  OnyxTesting.cmake needs doctest_discover_tests\n"
+    "Call Stack (most recent call first):\n"
+    "  CMakeLists.txt:40 (include)\n"
+    "\n"
+    "\n"
+    "-- Configuring incomplete, errors occurred!\n"
+)
+
+
+def _annotation_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.startswith("::")]
+
+
+def _workflow_message(command: str) -> str:
+    """The message of a '::error title=...::<message>' workflow command, its escapes undone as the runner does."""
+    message = command.split("::", 2)[2]
+    return message.replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%")
+
+
+def _case_ci_diagnostics(fixture: _Fixture) -> None:
+    def job_world(name: str) -> tuple[Path, _FakeWorld]:
+        root = fixture.repository(name)
+        (root / "Scripts" / "Ci").mkdir()
+        OnyxJSON.write_file(root / CI_JOBS_PATH, _FIXTURE_CI_JOBS)
+        world = _FakeWorld(root)
+        world.add("linux-gcc-debug", _FakeTest("Lint: passes", "lint"))
+        world.add("linux-clang-debug", _FakeTest("Lint: passes", "lint"),
+                  _FakeTest("Unit: named", "unit", target="OnyxUnitTests"))
+        world.scripts["Fixture.py"] = (0, "the fixture command passed\n")
+        return root, world
+
+    head = frozenset({"1.gate", "2.0", "2.3"})
+    actions = {"PATH": "/fake/bin", "GITHUB_ACTIONS": "true"}
+
+    # A failed build: the output streams, Build.log holds all of it, the check quotes Ninja's first FAILED: block and
+    # GitHub gets it as one annotation.
+    root, world = job_world("BuildFailure")
+    world.preset("linux-gcc-debug").build_exit = 1
+    world.preset("linux-gcc-debug").build_output = _FIXTURE_NINJA_OUTPUT
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture", environ=actions)
+    _expect_code(run, EXIT_BUILD, "a CI job whose build fails")
+    log = world.presets.get("linux-gcc-debug").test_output / "CI-linux-fixture-1" / BUILD_LOG_NAME
+    _expect_equal(log.read_text(encoding="utf-8"), _FIXTURE_NINJA_OUTPUT + "ninja: build stopped: subcommand failed.",
+                  "Build.log holds the whole output")
+    _expect_in("[1/4] Building CXX object Onyx/CMakeFiles/Onyx.dir/A.cpp.o\nFAILED:", run.out, "the build streams")
+    result, messages = _check_messages(_step_document(run.summary("linux-gcc-debug", "CI-linux-fixture-1"), 0), "Build")
+    block = ("FAILED: Onyx/CMakeFiles/Onyx.dir/B.cpp.o \n/usr/bin/clang++ -IVendor/GLM -c Onyx/Source/B.cpp\n"
+             "In file included from Onyx/Source/B.cpp:1:\nVendor/GLM/VERSION:1:1: error: unknown type name 'Name'")
+    _expect_equal((result, messages), ("Failed", "cmake --build --preset linux-gcc-debug exited 1; the whole output is "
+                                       "in build/linux-gcc-debug/TestOutput/CI-linux-fixture-1/Build.log\n" + block),
+                  "the Build check quotes the first failed edge only")
+    expected = error_annotation("linux-fixture: Build", "Step 1: linux-gcc-debug: unit lint\n" + messages)
+    _expect_equal(_annotation_lines(run.out), [expected], "one annotation for the failed build")
+    _expect(expected.startswith("::error title=linux-fixture%3A Build::Step 1: linux-gcc-debug: unit lint%0Acmake "),
+            f"the workflow command's escapes: {expected[:120]}")
+    _expect("\n" not in expected and "%0AFAILED: Onyx/CMakeFiles/Onyx.dir/B.cpp.o %0A" in expected,
+            "one line, with the block's line breaks escaped")
+
+    # Without GITHUB_ACTIONS the job prints no workflow command; the log and the excerpt stay.
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture")
+    _expect_code(run, EXIT_BUILD, "the failed build outside GitHub Actions")
+    _expect_equal((_annotation_lines(run.out), log.is_file()), ([], True), "no annotation outside GitHub Actions")
+
+    # A run outside --ci-job lets configure and build write to the console: no log, no excerpt, no annotation.
+    run = _run(root, world, fixture.git(root, head_merged=head), "--preset", "linux-gcc-debug", "--labels", "lint",
+               environ=actions)
+    _expect_code(run, EXIT_BUILD, "the failed build in the run form")
+    output = world.presets.get("linux-gcc-debug").test_output
+    _expect_equal((_annotation_lines(run.out), (output / BUILD_LOG_NAME).exists(), "[1/4]" in run.out),
+                  ([], False, False), "the run form neither captures nor annotates")
+    _expect_equal(_check_messages(_step_document(run.summary("linux-gcc-debug"), 0), "Build")[1],
+                  "cmake --build --preset linux-gcc-debug exited 1", "the run form's Build message")
+
+    # A failed configure quotes its first CMake Error message, up to the next line at column 0.
+    root, world = job_world("ConfigureFailure")
+    world.preset("linux-gcc-debug").configure_exit = 1
+    world.preset("linux-gcc-debug").configure_output = _FIXTURE_CMAKE_OUTPUT
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture", environ=actions)
+    _expect_code(run, EXIT_BUILD, "a CI job whose configure fails")
+    directory = world.presets.get("linux-gcc-debug").test_output / "CI-linux-fixture-1"
+    _expect_equal(((directory / CONFIGURE_LOG_NAME).read_text(encoding="utf-8"), (directory / BUILD_LOG_NAME).exists()),
+                  (_FIXTURE_CMAKE_OUTPUT + "CMake Error: configure failed", False), "Configure.log; no build ran")
+    messages = _check_messages(_step_document(run.summary("linux-gcc-debug", "CI-linux-fixture-1"), 0), "Configure")[1]
+    _expect(messages.endswith("\nCMake Error at cmake/OnyxTesting.cmake:30 (message):\n  OnyxTesting.cmake needs "
+                              "doctest_discover_tests\nCall Stack (most recent call first):\n  CMakeLists.txt:40 "
+                              "(include)"), f"the CMake Error block, without the lines around it:\n{messages}")
+    _expect_equal(len(_annotation_lines(run.out)), 1, "one annotation for the failed configure")
+
+    # A failed Command step logs its output and quotes its last lines when no block explains it.
+    root, world = job_world("CommandFailure")
+    world.scripts["Fixture.py"] = (1, "".join(f"check {number}\n" for number in range(1, 81)))
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture", environ=actions)
+    _expect_code(run, EXIT_FAILED, "a CI job whose Command step fails")
+    directory = world.presets.get("linux-clang-debug").test_output / "CI-linux-fixture-4"
+    _expect_equal(len((directory / COMMAND_LOG_NAME).read_text(encoding="utf-8").splitlines()), 80, "Command.log")
+    summary = run.summary("linux-gcc-debug", "CI-linux-fixture-1")
+    messages = _check_messages(_step_document(summary, 3), "python3 Scripts/Fixture.py --check")[1].splitlines()
+    _expect_equal((messages[1], messages[-1], len(messages)), ("check 21", "check 80", 1 + EXCERPT_LINES),
+                  "the last 60 lines")
+    _expect_equal(len(_annotation_lines(run.out)), 1, "one annotation for the failed command")
+
+    # Failed tests: one annotation each with result, label and output tail, at most 8, then one that counts the rest.
+    root, world = job_world("TestFailures")
+    world.add("linux-gcc-debug", *(_FakeTest(f"Unit: fails {number}", "unit", status="Failed",
+                                             output=f"TestCase {number}\nCHECK( {number} == 0 ) is NOT correct!\n")
+                                   for number in range(10)))
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture", environ=actions)
+    _expect_code(run, EXIT_FAILED, "a CI job whose tests fail")
+    lines = _annotation_lines(run.out)
+    _expect_equal(len(lines), MAX_ANNOTATIONS, "8 test annotations and one for the rest")
+    message = "Failed (label unit; step 1: linux-gcc-debug: unit lint)\nTestCase 0\nCHECK( 0 == 0 ) is NOT correct!"
+    _expect_equal(lines[0], error_annotation("linux-fixture: Unit: fails 0", message), "a failed test's annotation")
+    _expect(lines[-1].startswith("::error title=linux-fixture%3A and 2 more::2 more failures, listed in the job log "
+                                 "and Summary.json:%0AUnit: fails 8%0AUnit: fails 9"), f"the last one: {lines[-1]}")
+
+    # A failed test's long output: its annotation keeps the first line and the end of the output within the bound
+    # that GitHub's runner keeps (4096 UTF-16 code units), and marks the cut.
+    root, world = job_world("LongTestOutput")
+    long_output = "".join(f"line {number}: {'x' * 300}\n" for number in range(39)) + "the end of the output\n"
+    world.add("linux-gcc-debug", _FakeTest("Unit: fails loudly", "unit", status="Failed", output=long_output))
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixture", environ=actions)
+    _expect_code(run, EXIT_FAILED, "a CI job whose test fails with a long output")
+    message = _workflow_message(_annotation_lines(run.out)[0])
+    _expect(len(message.encode("utf-16-le")) // 2 <= ANNOTATION_MESSAGE_UNITS, f"bounded: {len(message)} units")
+    _expect(message.startswith("Failed (label unit; step 1: linux-gcc-debug: unit lint)\n[...]\nline ")
+            and message.endswith("\nthe end of the output"), f"the first line and the end of the output: {message}")
+    failures = _step_document(run.summary("linux-gcc-debug", "CI-linux-fixture-1"), 0)["Failures"]
+    _expect(str(failures[0]["OutputTail"]).rstrip("\n").endswith("the end of the output")
+            and len(str(failures[0]["OutputTail"])) > ANNOTATION_MESSAGE_UNITS, "Summary.json keeps the whole tail")
+
+    # An error that ends the job before its checks is annotated too.
+    run = _run(root, world, fixture.git(root, head_merged=head), "--ci-job", "linux-fixtur", environ=actions)
+    _expect_code(run, EXIT_USAGE, "an unknown job")
+    _expect_equal(_annotation_lines(run.out)[:1], [error_annotation("linux-fixtur: RunTests.py", (
+        "unknown CI job 'linux-fixtur'; did you mean 'linux-fixture'? (Scripts/Ci/Jobs.json has linux-fixture, "
+        "release-fixture)"))], "the fatal error's annotation")
+    run = _run(root, world, fixture.git(root, head_merged=head), "--preset", "linux-fixtur", environ=actions)
+    _expect_equal((run.code, _annotation_lines(run.out)), (EXIT_USAGE, []), "no annotation outside --ci-job")
+
+    # The workflow-command escapes of the toolkit, and the bounds of an excerpt.
+    _expect_equal((escape_workflow_data("a:b,c%d\r\ne"), escape_workflow_property("a:b,c%d\r\ne")),
+                  ("a:b,c%25d%0D%0Ae", "a%3Ab%2Cc%25d%0D%0Ae"), "escapeData and escapeProperty")
+    many = [f"line {number}" for number in range(100)]
+    _expect_equal(bounded_excerpt(many).splitlines(), many[:EXCERPT_LINES] + ["[...]"], "at most 60 lines")
+    wide = bounded_excerpt(["x" * 5000, "y" * 5000])
+    _expect(len(wide.encode("utf-8")) <= EXCERPT_BYTES + 20 and wide.endswith("[...]"), "at most 8 KiB")
+    _expect_equal(bounded_excerpt(["z" * 2000]), "z" * EXCERPT_LINE_CHARACTERS + " [...]", "a long line is cut")
+    _expect_equal((ninja_failure_block(["[1/2] ok", "ninja: no work to do."]), cmake_error_block(["-- done"])),
+                  (None, None), "no block in output without one")
+    _expect_equal(failure_excerpt(None, "a\nb\n", (ninja_failure_block,)), "a\nb", "the tail without a block")
+    _expect_equal(ninja_failure_block(["FAILED: x", *(f"{number}" for number in range(100))]),
+                  ["FAILED: x", *(f"{number}" for number in range(EXCERPT_LINES))], "a block stops after 61 lines")
+
+    # A 'CMake Error: ' message (cmSystemTools::Error) goes on at column 0 up to a blank, '-- ' or 'CMake ' line.
+    presets = ["-- preamble", "CMake Error: Could not read presets from D:/a/Onyx/Onyx:",
+               'Invalid preset: "windows-msvc-debug"', "", "CMake Error: a second message"]
+    _expect_equal(cmake_error_block(presets), presets[1:3], "the presets error with its reason")
+    generator = ["CMake Error: Error: generator : Ninja",
+                 "Does not match the generator used previously: Unix Makefiles",
+                 "Either remove the CMakeCache.txt file and CMakeFiles directory or choose a different binary "
+                 "directory.",
+                 "-- Configuring incomplete, errors occurred!"]
+    _expect_equal(cmake_error_block(generator), generator[:3], "the generator mismatch with its reason")
+    located = ["CMake Error at CMakeLists.txt:3 (message):", "  why", "Unindented text"]
+    _expect_equal(cmake_error_block(located), located[:2], "a 'CMake Error at' message ends at column 0")
+
+    # Annotation messages fit the 4096 UTF-16 code units that GitHub's runner keeps: whole lines and a marked cut.
+    def units(text: str) -> int:
+        return len(text.encode("utf-16-le")) // 2
+
+    short = "Step 1: a short message\nwith two lines"
+    _expect_equal(annotation_message(short), short, "a short message stays whole")
+    head = annotation_message("\n".join(f"{number:03d} {'h' * 96}" for number in range(100)))
+    _expect(units(head) <= ANNOTATION_MESSAGE_UNITS and head.startswith("000 h") and head.endswith("h\n[...]"),
+            f"the first lines and the marker: {head[-40:]!r}")
+    tail_lines = [f"{number:03d} {'t' * 96}" for number in range(99)]
+    tail = annotation_message("\n".join(["Failed (label unit)", *tail_lines]), keep_end=True)
+    _expect(units(tail) <= ANNOTATION_MESSAGE_UNITS and tail.startswith("Failed (label unit)\n[...]\n")
+            and tail.endswith("098 " + "t" * 96), f"the first line and the last lines: {tail[:60]!r}")
+    wide = annotation_message("\U0001d11e" * 3000)
+    _expect(units(wide) <= ANNOTATION_MESSAGE_UNITS and wide.endswith("\U0001d11e\n[...]"),
+            "a line beyond the bound is cut in UTF-16 code units")
+
+
+def _case_subprocess_streaming(fixture: _Fixture) -> None:
+    """SubprocessRunner with echo, log and tail_lines on a real child: merged streams, UTF-8 with replacement, LF."""
+    directory = fixture.directory("Streaming")
+    child = ("import sys\n"
+             "sys.stderr.buffer.write(b'from stderr\\n')\n"
+             "sys.stderr.flush()\n"
+             "out = sys.stdout.buffer\n"
+             "out.write(b'caf\\xe9 \\xe2\\x86\\x92\\r\\n')\n"
+             "for index in range(300):\n"
+             "    out.write(b'line %d\\n' % index)\n"
+             "out.write(b'last line without a newline')\n"
+             "sys.exit(3)\n")
+    echo = io.StringIO()
+    log = directory / "Child.log"
+    result = SubprocessRunner().run([sys.executable, "-c", child], cwd=directory, env=dict(os.environ), echo=echo,
+                                    log=log, tail_lines=CAPTURE_TAIL_LINES)
+    lines = (["from stderr\n", "caf� →\n"] + [f"line {index}\n" for index in range(300)]
+             + ["last line without a newline"])
+    _expect_equal(result.returncode, 3, "the child's exit code")
+    _expect_equal(log.read_bytes(), "".join(lines).encode("utf-8"), "the log: every line, UTF-8, LF, invalid bytes "
+                  "replaced")
+    _expect_equal(echo.getvalue(), "".join(lines), "every line is echoed")
+    _expect_equal((result.stdout, result.stderr), ("".join(lines[-CAPTURE_TAIL_LINES:]), ""),
+                  "only the last 200 lines stay")
+    missing = SubprocessRunner().run([str(directory / "NoSuchProgram")], cwd=directory, env=dict(os.environ),
+                                     log=directory / "Missing.log", tail_lines=CAPTURE_TAIL_LINES)
+    _expect_equal((missing.returncode, missing.stderr), (127, f"{directory / 'NoSuchProgram'}: not found"),
+                  "a program that cannot start")
+    _expect_equal(failure_excerpt(directory / "Missing.log", missing.tail(CAPTURE_TAIL_LINES), ()),
+                  f"{directory / 'NoSuchProgram'}: not found", "its excerpt names it")
+
+    # A process that the child starts inherits the output pipe and outlives the child: the run returns once the drain
+    # time after the child's exit has passed, says why in the output and the log, and records nothing after that. The
+    # grandchild gets the pipe as its stdout explicitly (on Windows Popen passes a pipe on only so), and it waits for a
+    # release file (at most 600 s), so it still holds the pipe when the run returns.
+    release = directory / "Release"
+    grandchild = ("import os, sys, time\n"
+                  "deadline = time.monotonic() + 600\n"
+                  "while not os.path.exists(sys.argv[1]) and time.monotonic() < deadline:\n"
+                  "    time.sleep(0.05)\n"
+                  "print('grandchild released', flush=True)\n")
+    parent = ("import subprocess, sys\n"
+              f"subprocess.Popen([sys.executable, '-c', {grandchild!r}, sys.argv[1]], stdin=subprocess.DEVNULL,\n"
+              "                 stdout=sys.stdout, stderr=subprocess.STDOUT)\n"
+              "print('child done', flush=True)\n")
+    held_echo = io.StringIO()
+    try:
+        held = SubprocessRunner(drain_seconds=0.2).run(
+            [sys.executable, "-c", parent, os.fspath(release)], cwd=directory, env=dict(os.environ), echo=held_echo,
+            log=directory / "Held.log", tail_lines=CAPTURE_TAIL_LINES)
+    finally:
+        release.write_text("released\n", encoding="utf-8")
+    notice = "but a process that it started still holds its output pipe, so reading stopped 0.2 seconds after that exit"
+    _expect_equal(held.returncode, 0, "the child's exit code while its grandchild holds the pipe")
+    _expect("child done\n" in held.stdout and notice in held.stdout, f"the output says why: {held.stdout!r}")
+    _expect(notice in (directory / "Held.log").read_text(encoding="utf-8") and notice in held_echo.getvalue(),
+            "the log and the echo say why")
+    # The released grandchild prints and exits, and the reader thread then reaches the end of the pipe and ends,
+    # having recorded nothing after the run returned.
+    for thread in threading.enumerate():
+        if thread.name == "RunTests output":
+            thread.join(60)
+    _expect(not any(thread.name == "RunTests output" for thread in threading.enumerate()), "the reader thread ended")
+    late = held_echo.getvalue() + (directory / "Held.log").read_text(encoding="utf-8")
+    _expect("grandchild released" not in late, f"nothing is recorded after the run returned: {late!r}")
+
+    # A console in a code page without the character writes an escape instead of raising UnicodeEncodeError.
+    strict = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    _expect_raises(lambda: strict.write("V0 → V1\n"), UnicodeEncodeError, "can't encode")
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252")
+    configure_console(stream, io.StringIO())
+    stream.write("V0 → V1, § kept\n")
+    stream.flush()
+    _expect_equal((raw.getvalue(), stream.encoding), (b"V0 \\u2192 V1, \xa7 kept\n", "cp1252"),
+                  "backslash escapes in the stream's own encoding")
+
+
+def _case_fetch_ci_annotations(fixture: _Fixture) -> None:
+    root = fixture.repository()
+    world = _FakeWorld(root)
+    git = fixture.git(root)
+    results = world.presets.get(CI_RESULTS_PRESET).test_output / "CI"
+    github = _FakeGitHub(_FakeClock())
+    github.jobs = [("linux-gcc13", "success"), ("macos", "failure"), ("windows", "failure"),
+                   ("windows-min", "cancelled"), ("zz-unreadable", "failure")]
+    github.annotations[2] = [
+        {"annotation_level": "failure", "blob_href": "https://github.com/o/r/blob/c/.github", "end_column": None,
+         "end_line": 1, "message": "Step 1: macos-debug: unit\ncmake --build --preset macos-debug exited 3",
+         "path": ".github", "raw_details": None, "start_column": None, "start_line": 1, "title": "macos: Build"},
+        {"annotation_level": "failure", "end_line": 39, "message": "Process completed with exit code 3.",
+         "path": ".github", "start_line": 39, "title": None},
+    ]
+    github.annotation_refusals[3] = 403
+    github.annotations[5] = {"message": "not a list"}
+    run = _run(root, world, git, "--fetch-ci", opener=github, clock=github.clock)
+    _expect_code(run, EXIT_FAILED, "a run with failed jobs")
+    reads = [request.url for request in github.requests if "/check-runs/" in request.url]
+    _expect_equal(reads, [f"{GITHUB_API_ROOT}/repos/{_FAKE_REPOSITORY}/check-runs/{number}/annotations?per_page=100"
+                          for number in (2, 3, 4, 5)], "one request for each job that did not succeed, by name")
+    _expect_in("Annotations of macos (failure, " + f"{github.run_url()}/job/2):\n"
+               "  failure: macos: Build [.github:1]\n"
+               "    Step 1: macos-debug: unit\n"
+               "    cmake --build --preset macos-debug exited 3\n"
+               "  failure: (no title) [.github:39]\n"
+               "    Process completed with exit code 3.\n"
+               "  (2 annotations, written to build/linux-clang-debug/TestOutput/CI/macos.Annotations.json)\n",
+               run.out, "the annotations under their job")
+    _expect_in("Annotations of windows (failure, ", run.out, "the refused job")
+    _expect_in("answered 403 Forbidden", run.out, "the refusal is printed and the fetch goes on")
+    _expect_in("  none (written to build/linux-clang-debug/TestOutput/CI/windows-min.Annotations.json)", run.out,
+               "a cancelled job without annotations")
+    _expect_in("is not a list of annotations", run.out, "an unreadable answer")
+    path = results / "macos.Annotations.json"
+    _expect_equal(OnyxJSON.read_file(path), {
+        "Annotations": [
+            {"EndLine": 1, "Level": "failure", "Message": "Step 1: macos-debug: unit\ncmake --build --preset "
+             "macos-debug exited 3", "Path": ".github", "RawDetails": "", "StartLine": 1, "Title": "macos: Build"},
+            {"EndLine": 39, "Level": "failure", "Message": "Process completed with exit code 3.", "Path": ".github",
+             "RawDetails": "", "StartLine": 39, "Title": ""},
+        ],
+        "CheckRun": 2, "FormatVersion": 1, "Job": "macos", "Type": CI_ANNOTATIONS_TYPE}, "the annotations document")
+    text = path.read_text(encoding="utf-8")
+    _expect_equal(text, OnyxJSON.dumps(OnyxJSON.loads(text)), "written in the canonical layout")
+    _expect_equal(sorted(entry.name for entry in results.iterdir()),
+                  ["linux-gcc13.json", "macos.Annotations.json", "macos.json", "windows-min.Annotations.json",
+                   "windows-min.json", "windows.json", "zz-unreadable.json"], "no file for a refused or unreadable one")
+    _expect_equal(read_ci_job_result(results / "macos.json", "macos.json").document()["Conclusion"], "failure",
+                  "the CiJobResult is unchanged by the annotations")
+    _expect_raises(lambda: parse_annotations([{"annotation_level": "error", "message": "m"}], "u"), GitHubError,
+                   "without an annotation_level")
+
+    # <job>.Annotations.json never overwrites another job's result, also where letter case is ignored.
+    github = _FakeGitHub(_FakeClock())
+    github.jobs = [("macos", "failure"), ("Macos.annotations", "success")]
+    run = _run(root, world, git, "--fetch-ci", opener=github, clock=github.clock)
+    _expect_code(run, EXIT_FAILED, "a job named like another job's annotations")
+    _expect_in("the job 'Macos.annotations' of", run.err, "the colliding job")
+    _expect_in("would share its file Macos.annotations.json with the annotations of the job 'macos'", run.err,
+               "message")
+
+
 class _FakeClock:
     """A monotonic clock that only sleep() advances; every sleep is recorded."""
 
@@ -6884,9 +7746,10 @@ _FAKE_REPOSITORY: Final = "onyx-fixture/onyx"
 
 class _FakeGitHub:
     """A stubbed urllib opener playing GitHub's REST API for one repository: GET /repos/<o>/<r>, the workflow runs of a
-    commit (the ci.yml run's status follows timeline on the fake clock) and the run's jobs, which it refuses to list
-    before the run completed. failure makes every request answer that status with those headers, network_failure
-    raise URLError. Each request is recorded with its headers (lower-case names) and the clock's time."""
+    commit (the ci.yml run's status follows timeline on the fake clock), the run's jobs, which it refuses to list
+    before the run completed, and the annotations of a job's check run (the job's id; annotation_refusals answers
+    that status instead). failure makes every request answer that status with those headers, network_failure raise
+    URLError. Each request is recorded with its headers (lower-case names) and the clock's time."""
 
     def __init__(self, clock: _FakeClock | None = None) -> None:
         self.clock = clock if clock is not None else _FakeClock()
@@ -6896,6 +7759,8 @@ class _FakeGitHub:
         self.jobs: list[tuple[str, str]] = [("linux-gcc13", "success"), ("windows", "success")]
         self.failure: tuple[int, dict[str, str]] | None = None
         self.network_failure = False
+        self.annotations: dict[int, Any] = {}
+        self.annotation_refusals: dict[int, int] = {}
         self.requests: list[_FakeRequest] = []
 
     def open(self, fullurl: Any, data: Any = None, timeout: float | None = None) -> _FakeHttpResponse:
@@ -6921,6 +7786,16 @@ class _FakeGitHub:
             return self._json(self._runs(query))
         if parts.path == f"{base}/actions/runs/{_FAKE_RUN_ID}/jobs":
             return self._json(self._jobs(query))
+        annotations = re.fullmatch(rf"{re.escape(base)}/check-runs/([1-9][0-9]*)/annotations", parts.path)
+        if annotations is not None:
+            check_run = int(annotations.group(1))
+            if query != {"per_page": str(ANNOTATIONS_PER_PAGE)}:
+                raise _CaseFailure(f"the annotations are read in one page of {ANNOTATIONS_PER_PAGE}: {url}")
+            status = self.annotation_refusals.get(check_run)
+            if status is not None:
+                raise urllib.error.HTTPError(url, status, http.client.responses.get(status, ""), _http_headers({}),
+                                             io.BytesIO(b'{"message": "Fixture refusal"}'))
+            return self._json(self.annotations.get(check_run, []))
         raise urllib.error.HTTPError(url, 404, "Not Found", _http_headers({}), io.BytesIO(b'{"message": "Not Found"}'))
 
     def status(self) -> str | None:
@@ -7647,7 +8522,8 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("pending markers: a merged WP fails --gate wp, any marker --gate phase; the run lists them", _case_pending_rule),
     ("environment pre-check: property files as values; wrong lists and missing variables fail",
      _case_environment_precheck),
-    ("test names unique case-insensitively without * or ?; one known label per test", _case_names_and_labels),
+    ("test names unique case-insensitively, without * or ?, printable ASCII; one known label per test",
+     _case_names_and_labels),
     ("T27: empty labels before and after their first-test WP, beside populated ones, in the WP's worktree",
      _case_empty_selection),
     ("gate steps: separate JUnit files per step that the GateRecord lists; the gate's summary",
@@ -7674,10 +8550,16 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("black box: the command line with fake tools leaves git status unchanged, no __pycache__", _case_black_box),
     ("--ci-job: steps whose From WP merged on HEAD, Exclude as -E, Tests and Command steps, T27, strict Jobs.json",
      _case_ci_job),
+    ("--ci-job: logs, the excerpt of a failed configure, build or command, GitHub annotations capped at 9",
+     _case_ci_diagnostics),
+    ("SubprocessRunner: echo, log and a bounded tail on a real child; console streams escape what they cannot encode",
+     _case_subprocess_streaming),
     ("--check-origin: each GitHub URL form public, private and other hosts refused, 401/403/404, rate limit, network",
      _case_check_origin),
     ("--fetch-ci: runs every 5 min, jobs after completion, token only when set, 15-minute and 6-hour limits, refusals",
      _case_fetch_ci),
+    ("--fetch-ci: the annotations of each job that did not succeed, printed and written; refusals do not stop it",
+     _case_fetch_ci_annotations),
     ("--check-requirements: the Requirements.md grammar ('or', (N), ',' in backticks) and the real file",
      _case_requirements_grammar),
     ("--check-requirements accepts: mid-name glob, ASan-only test, Empty step, D118, working-tree acceptances",
@@ -7863,10 +8745,22 @@ def default_context(environ: Mapping[str, str] | None = None) -> Context:
     )
 
 
+def configure_console(*streams: TextIO) -> None:
+    """Makes each stream write a character that its encoding lacks as a backslash escape instead of raising
+    UnicodeEncodeError, keeping the encoding: a Windows console in code page 1252 cannot print every test name, path
+    or compiler message, and a crash there would hide the failure being reported."""
+    for stream in streams:
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main(argv: Sequence[str] | None = None, context: Context | None = None) -> int:
+    if context is None:
+        configure_console(sys.stdout, sys.stderr)
     parser = _parser()
     arguments = parser.parse_args(argv)
     context = context or default_context()
+    job: str | None = arguments.ci_job
     try:
         mode = _mode(arguments)
         _check_mode_options(mode, arguments)
@@ -7909,16 +8803,20 @@ def main(argv: Sequence[str] | None = None, context: Context | None = None) -> i
     except UsageError as error:
         parser.print_usage(context.err)
         print(f"RunTests.py: error: {error}", file=context.err)
+        annotate_fatal_error(context, job, str(error))
         return EXIT_USAGE
     except EnvironmentProblem as error:
         for line in str(error).splitlines():
             print(f"RunTests.py: error: {line}", file=context.err)
+        annotate_fatal_error(context, job, str(error))
         return EXIT_ENVIRONMENT
     except OnyxGit.GitError as error:
         print(f"RunTests.py: error: {error}", file=context.err)
+        annotate_fatal_error(context, job, str(error))
         return EXIT_ENVIRONMENT
     except (DataError, OnyxJSON.JSONError) as error:
         print(f"RunTests.py: error: {error}", file=context.err)
+        annotate_fatal_error(context, job, str(error))
         return EXIT_FAILED
     except KeyboardInterrupt:
         print("RunTests.py: interrupted", file=context.err)

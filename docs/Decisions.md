@@ -5,6 +5,65 @@ decision, consequences, affected documents. The affected documents are updated i
 history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
 edit this file (Roadmap §0).
 
+## 2026-12-15 — First CI run fixes and diagnostics (2.amend-5)
+
+**Context.** At the Phase 2 gate the user pushed `main` (4f1c8e6) to the public `origin` (Arch D116, D117), and the
+first CI run, 49412299157, completed: `linux-clang`, `linux-gcc13` and `release-linux` passed; `linux-asan` failed
+with exit 1 after 612 s in its `RunTests.py` step; `macos` (14 s), `windows` (102 s) and `windows-min` (82 s) failed
+with exit 3 (`EXIT_BUILD`). `--fetch-ci` showed only the conclusions, GitHub refuses job logs and artifacts to
+unauthenticated requests, and the check runs' annotations said only `Process completed with exit code N`, so the
+causes were diagnosed from each job's failed step, exit code and duration and from the tree:
+1. `macos`, `windows` and `windows-min` (certain: two independent audits of the tree and a local parse probe).
+   `Vendor.py` wrote `Vendor/<Name>/VERSION`, and nine tree roots are include directories (`GLM`, `Miniaudio`, `Stb`,
+   `ImGui`, `Cgltf`, `MikkTSpace`, `JoltPhysics` through `Build/..`, `Glslang` and `Doctest`). APFS and NTFS ignore
+   letter case, and user, `-isystem` and `/external:I` directories are searched before the toolchain's own headers, so
+   there `#include <version>` opened `Vendor/GLM/VERSION` and parsed `Name: GLM` as C++. Every libc++ public header
+   includes `<version>`, and so do nlohmann's `json.hpp` (lines 2422-2423, reached from `Onyx/Core/JSON.h` in every
+   target's precompiled header), EnTT, Asio and doctest. Linux file systems are case-sensitive, so no Linux job, gate
+   or dev-box build could see it.
+2. `linux-asan` (strongly indicated). The dev box ran the same labels in `linux-clang-asan` and passed 236 of 236.
+   `Lint: tidy` runs clang-tidy 23 over that preset's compile database, in which
+   `Tests/Unit/Sanitizers/SanitizerDefaultsTests.cpp:18-23` includes `<sanitizer/lsan_interface.h>` under
+   `__has_feature(address_sanitizer)`. clang-tidy resolves that header in its own resource directory,
+   `/usr/lib/llvm-23/lib/clang/23/include/sanitizer/`, which only `libclang-rt-23-dev` installs, and the job installed
+   `libclang-rt-18-dev` alone (for Clang 18, its compiler).
+Orchestrator amendment 2.amend-5 fixes both, keeps a standard header's name out of every include directory from now
+on, and makes the next failure readable from the run itself. No pin, URL, download host or tool version changed, and
+the CMake version of the `macos` and Windows jobs stays as it is; MSVC and Apple Clang problems that are only suspected
+are left to the next run. No Arch decision is added: Arch §2, §8.2 and §16.7 are refined (Arch §17.6).
+
+### Orchestrator decisions
+
+| ID | Decision | Affected documents |
+|---|---|---|
+| J-a | `Vendor.py` names its metadata file `VERSION.txt`: an extension that no standard header has, so no tree root can shadow one. `sync` writes it, `verify` compares it and leaves it out of `TreeSHA256` as before (so every `TreeSHA256` and `Vendor/Vendor.json` stay byte-identical), and the refusal of a kept file with that name now ignores letter case (`version.TXT` is refused), as does the one of a kept file named like the `LICENSE` that `sync` writes (a kept `License` is refused, since macOS and Windows would merge the two). The 24 trees were regenerated offline from the download cache by `Vendor.py sync`, and `Vendor.py verify` passes: under `Vendor/` exactly the 24 `VERSION` files became `VERSION.txt` with the same bytes. `ox_require_vendored` checks `<Name>/VERSION.txt`. | Dependencies §7.1, §7.2, §7.3; Arch §2 (the tree layout line); Research/AssetsAndBuild.md; `Scripts/Vendor.py`; `Vendor/CMakeLists.txt`; `Tests/Vendor/Tests.cmake` (comment); skill `onyx-vendor-update`; `Vendor/*/VERSION.txt` |
+| J-b | Standard header names. The new `Scripts/StandardHeaders.json` (Type `StandardHeaders`, read strictly) lists C23's standard headers (7.1.2), the C++26 library headers with the `<cxxx>` headers ([headers]: C++23's lists of ISO/IEC 14882:2024 less the two headers that C++26 removes and with the ten that it adds, each named with its paper) and the C++ headers that C++20 and C++26 removed. `Vendor.py sync` refuses a kept file or directory directly in `Vendor/<Name>/` whose case-folded name is one of them, and `verify` reports one, since a tree root is often an include directory. | Arch §8.2; Dependencies §7.2; `Scripts/StandardHeaders.json`; `Scripts/Vendor.py` |
+| J-c | `Lint: include directories` (`CheckFiles.py include-directories --build-dir DIR`, label `lint`, every preset) reads the build's `compile_commands.json`, finds every include directory of every compile command (both database forms with POSIX or Windows splitting, compiler launchers, response files, every GCC, Clang, `cl` and `clang-cl` include option) and fails when an entry directly inside one takes a standard header's name with case ignored. It lists only directories inside the work tree or the build tree, resolving each component with `lstat` and `readlink` (on Windows a directory junction or another name-surrogate reparse point is a link too, and an extended-length target is read in the trees' spelling), so beyond resolving the two tree roots themselves it never lists, opens or stats anything outside them. On the pre-amendment tree it reports exactly the nine roots of the context. | Testing.md §9.5, §18; `Scripts/CheckFiles.py`; `Tests/Lint/Files/Tests.cmake` |
+| J-d | `linux-asan` also installs `libclang-rt-<tidy major>-dev` (today `libclang-rt-23-dev`) and fails its install step with an annotation when clang-tidy's `lsan_interface.h` is missing, so a later package change fails there with a message that names the package instead of deep inside `Lint: tidy`. The workflow sets `PYTHONUTF8=1` for every job, so the scripts' streams, files and pipes use UTF-8 on the Windows runners too. | Testing.md §12; `.github/workflows/ci.yml` |
+| J-e | Diagnosable CI failures. Annotations are the one failure detail that GitHub serves without a token, so `--ci-job` puts the cause into them, and every job uploads its whole step logs for the user, who can download them signed in. Under `--ci-job` each configure, build and `Command` step streams its output as before and also writes it whole to `Configure.log`, `Build.log` or `Command.log` in its step directory (UTF-8 with invalid bytes replaced, only 200 lines in memory), read on a helper thread that stops 30 s after the step's process has exited, since a process that inherited the pipe could otherwise hold the job until its time limit (on Windows Ninja lets every command inherit its output, and MSVC's PDB server can outlive the build); a failed step's check messages name the log and quote Ninja's first `FAILED:` block, else the first `CMake Error` message (a `CMake Error: ` one with its lines at column 0), else the last lines (at most 60 lines and 8 KiB). With `GITHUB_ACTIONS=true` the job prints each failed check as an `::error` workflow command (one per failed test, at most 8 and one that counts the rest; an error that ends the job is annotated too), each message cut at a line to 4000 UTF-16 code units, below the 4096 at which GitHub's runner cuts it without a mark. `--fetch-ci` reads the annotations of each job that did not succeed (one request each), prints them and writes `<job>.Annotations.json` (Type `CiJobAnnotations`) beside the job's `CiJobResult`; a refusal there is printed and the fetch goes on, and the phase gate reads them first. `RunTests.py` writes characters that its console cannot encode as backslash escapes instead of failing. | Arch §8.2, §16.7; Testing.md §2.4, §10.1, §12, §14, §18; `Scripts/RunTests.py`; `.github/workflows/ci.yml`; skills `onyx-build-test` and `onyx-phase-gate` |
+| J-f | Test names are printable ASCII (0x20–0x7E), a rule of Testing.md §2.4 that `RunTests.py`'s name pre-check enforces: `doctestAddTests.cmake` reads the names of `--list-test-cases` through `execute_process` and sets no policy, so on Windows CMake decodes them in the console or ANSI code page (CMake before 3.31, or CMP0176 unset) and can register a name garbled. Seven cases are renamed, their bodies unchanged: `ErrorCode: names and wire codes match Arch section 12.2`, `Image: a new image is zero-filled and a moved-from image is 0 x 0`, `Log: 8 threads x 10,000 messages give gap-free Seq`, `MigrateDocument: the MigrationTest V0 -> V1 -> V2 fixtures migrate, a missing Type is ParseError and a newer version is VersionTooNew`, `Reflection: {"Postion": ...} fails with pointer /Postion and suggests Translation through the synonym Position`, `FileSystem: ValidateProjectPath accepts and rejects the section 3.1 cases with their codes` and `FileSystem: ProjectPathSet reports Assets/A.lua vs assets/a.LUA and non-ASCII names that differ only in case`. Two proofs of `docs/Requirements.md` become ASCII too, with their quotes in Scene.md §15, Scripting.md §20 and Roadmap Phase 9: `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz.Ry.Rx` (B15) and `Lifecycle: trace matches Arch section 5` (B33), since the requirements check matches proofs exactly (D107) and the work packages that register them (3.3, 9.1) cannot change that file. Any other design document that quotes a later test's name with `×`, `→`, `−`, `–`, `…`, `·`, `≤` or `§` keeps it as it is: the work package that registers the test writes the name in ASCII (`x`, `->`, `-`, `...`, `.`, `<=`, `section`), as Testing.md §2.4 says, and the pre-check holds it to that. | Testing.md §2.4, §18; Core.md §9; Scene.md §15; Scripting.md §20; Roadmap Phase 9; `docs/Requirements.md` (B15, B33); `Scripts/RunTests.py`; skill `onyx-build-test`; `docs/KnownIssues/KI-2.4-1.md`; the six test sources |
+| J-g | Known issues. `KI-2.3-3` records what run 49412299157 verified and what stays open. `KI-2.1-1` and `KI-2.4-3` record that the macOS and Windows builds failed on the `VERSION` collision, so none of their MSVC and macOS items was verified (no job log was read; `KI-2.4-3`'s files cannot have compiled, since each waits for its target's precompiled header), and `KI-2.1-1` now covers MSVC and macOS alone, since `linux-gcc13` and `linux-clang` verified the minimum compilers. All three stay open until a CI run passes them. The new `KI-2-1` records that the macOS universal build compiles Jolt's x86_64 slice below the x86-64-v2 floor that `Vendor/CMakeLists.txt` and Physics.md §2 declare (Jolt's flags skip every build whose `CMAKE_OSX_ARCHITECTURES` matches `arm64`), for WP 8.2 to fix; Physics.md §10 cites it. `KI-2.1-5` cites the line of `Vendor/CMakeLists.txt` that J-a moved. | `docs/KnownIssues/{KI-2.3-3,KI-2.1-1,KI-2.1-5,KI-2.4-3,KI-2-1}.md`; Physics.md §10 |
+
+**Consequences.** The `macos`, `windows` and `windows-min` builds no longer meet a vendored `VERSION` file, and no
+later pin can bring a standard header's name into a tree root (J-b) or into any include directory of a build (J-c),
+which the Linux gates now catch. A failed CI job shows its cause on the run page and in `--fetch-ci`'s output and
+`CI/` files, without the job log, which matters most for the platforms that the dev box cannot build. `--fetch-ci`
+sends one more request per failed job, still far below GitHub's 60 unauthenticated requests an hour. `--ci-job`'s
+configure and build output now passes through Python on its way to the console, and a process that a step leaves
+holding the output costs the job at most 30 s; gates and local runs keep writing it straight to the console. Two
+requirement proofs carry their ASCII names before their tests exist. The phase gate pushes again, and `--fetch-ci`
+decides whether `linux-asan` passes and what MSVC and Apple Clang report next.
+
+**Affected documents.** Arch §2, §8.2, §16.7, §17.6; Dependencies §7.1, §7.2, §7.3; Testing.md §2.4, §9.5, §10.1, §12,
+§14, §18; Core.md §9; Physics.md §10; Scene.md §15; Scripting.md §20; Roadmap Phase 9; `docs/Requirements.md` (B15,
+B33); Research/AssetsAndBuild.md; skills `onyx-build-test`, `onyx-phase-gate` and `onyx-vendor-update`;
+`docs/KnownIssues/{KI-2.3-3,KI-2.1-1,KI-2.1-5,KI-2.4-1,KI-2.4-3}.md` and the new `KI-2-1.md`;
+`.github/workflows/ci.yml`; the new `Scripts/StandardHeaders.json`; `Scripts/Vendor.py`, `Scripts/CheckFiles.py` and
+`Scripts/RunTests.py` with their self-tests; `Vendor/CMakeLists.txt`; `Vendor/*/VERSION.txt` (renamed from `VERSION`);
+`Tests/Lint/Files/Tests.cmake`; `Tests/Vendor/Tests.cmake`;
+`Tests/Unit/Core/{ErrorCodeTests,ImageTests,LogTests,MigrationsTests,ReflectionTests}.cpp` and
+`Tests/Unit/Platform/FileSystemTests.cpp` (names only).
+
 ## 2026-12-14 — Test write guard and root refusal (2.amend-4)
 
 **Context.** During WP 2.4's review rounds (the WP 2.4 entry below), a fixer reverted a safety fix to prove that its

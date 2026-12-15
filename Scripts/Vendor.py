@@ -11,23 +11,28 @@ carries) and the TreeSHA256 of Vendor/<Name>/.
 Commands:
   sync [NAME ...]  For every named entry (default: all), take each source from the download cache or download it,
                    check its SHA-256, extract the files that Keep minus Exclude selects into a staging directory, write
-                   LICENSE, compute the TreeSHA256, write VERSION last and swap the staging directory into
+                   LICENSE, compute the TreeSHA256, write VERSION.txt last and swap the staging directory into
                    Vendor/<Name>/; the TreeSHA256 is then recorded in Vendor.json. Downloads use HTTPS, the
                    User-Agent "OnyxVendor/1" and only the hosts in ApprovedHosts, redirect targets included: any other
                    host is a hard failure naming the host and the URL. Unselected archive members are skipped unread;
                    a selected symlink, hardlink or device, an absolute path or a '..' component fails the sync, as do
                    a Keep or Exclude pattern that matches no file, a SHA-256 mismatch, a Commit that differs from
-                   the commit ID a GitHub archive records, a kept file named VERSION, a kept LICENSE that the License
-                   neither is nor lists in Files, two names that differ only in letter case and a name that Windows
-                   cannot hold (< > : " | ? * or a control character, a trailing period or space, a device name such
-                   as CON or aux.c).
+                   the commit ID a GitHub archive records, a kept file named VERSION.txt in any letter case or named
+                   LICENSE in another letter case ('License'), a kept LICENSE that the License neither is nor lists in
+                   Files, two names that differ only in letter case,
+                   a name that Windows cannot hold (< > : " | ? * or a control character, a trailing period or space,
+                   a device name such as CON or aux.c) and a file or directory directly in Vendor/<Name>/ whose name
+                   is a C or C++ standard library header's when letter case is ignored (Scripts/StandardHeaders.json):
+                   on macOS and Windows, which fold case, '#include <version>' opens a VERSION file of any include
+                   directory that the compiler searches before its own headers.
   verify [NAME ...]
                    Offline: check that Vendor.json is canonical, recompute the TreeSHA256 of every entry (or of the
-                   named ones) as SHA-256 over the sorted lines 'path\\0sha256(bytes)\\n' of every file except VERSION,
-                   check that every LICENSE is what sync writes from its License form and the kept files (for a Files
-                   list that names the kept LICENSE, every part but that file's replaced text) and that every VERSION
-                   is what sync writes, and fail on any file or directory under Vendor/ that no entry lists.
-                   Vendor/Integration/, Vendor/CMakeLists.txt and Vendor/Vendor.json are ignored.
+                   named ones) as SHA-256 over the sorted lines 'path\\0sha256(bytes)\\n' of every file except
+                   VERSION.txt, check that every LICENSE is what sync writes from its License form and the kept files
+                   (for a Files list that names the kept LICENSE, every part but that file's replaced text) and that
+                   every VERSION.txt is what sync writes, and fail on any file or directory under Vendor/ that no entry
+                   lists and on a standard header's name directly in Vendor/<Name>/, as sync does. Vendor/Integration/,
+                   Vendor/CMakeLists.txt and Vendor/Vendor.json are ignored.
   update NAME [--source N] [--ref TAG_OR_SHA]
                    Download source N of NAME afresh (1-based; required when NAME has several sources) and print its
                    URL, SHA-256 and the resulting TreeSHA256 for review. --ref moves a GitHub archive or raw-file URL
@@ -61,6 +66,7 @@ import argparse
 import contextlib
 import dataclasses
 import email.message
+import functools
 import hashlib
 import http.client
 import io
@@ -103,7 +109,13 @@ KINDS: Final = ("Source", "Binary", "File")
 DISTRIBUTIONS: Final = ("Player", "Editor", "Build", "Test")
 PLATFORMS: Final = ("Linux", "Windows", "macOS")
 LICENSE_NAME: Final = "LICENSE"
-VERSION_NAME: Final = "VERSION"
+VERSION_NAME: Final = "VERSION.txt"
+"""The metadata file that sync writes into every tree; never 'VERSION', which macOS and Windows file systems fold to the
+standard header <version> (docs/Decisions.md 2026-12-15, 2.amend-5)."""
+STANDARD_HEADERS_PATH: Final = _SCRIPTS_DIRECTORY / "StandardHeaders.json"
+"""The C and C++ standard library header names (Type StandardHeaders), shared with CheckFiles.py
+include-directories."""
+STANDARD_HEADERS_TYPE: Final = "StandardHeaders"
 VENDOR_DIRECTORY: Final = "Vendor"
 MANIFEST_NAME: Final = "Vendor.json"
 # Onyx-owned paths under Vendor/ that verify ignores (docs/Dependencies.md §6).
@@ -272,6 +284,52 @@ def windows_name_problem(path: str) -> str | None:
         if segment.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:
             return f"its name '{segment}' is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any extension)"
     return None
+
+
+def load_standard_headers(path: Path = STANDARD_HEADERS_PATH) -> dict[str, str]:
+    """The header names of a StandardHeaders document {CHeaders, CppHeaders, Description, FormatVersion,
+    RemovedCppHeaders, Sources, Type}, read strictly, keyed by their case-folded form. Raises VendorError."""
+    display = _display_path(path)
+    try:
+        reader = OnyxJSON.ObjectReader(OnyxJSON.read_file(path), "StandardHeaders", source=display)
+        if reader.get("Type", str) != STANDARD_HEADERS_TYPE or reader.get("FormatVersion", int) != 1:
+            raise reader.error(f'a StandardHeaders document has Type "{STANDARD_HEADERS_TYPE}" and FormatVersion 1')
+        reader.get("Description", str)
+        reader.get("Sources", list)
+        lists = [reader.get(key, list) for key in ("CHeaders", "CppHeaders", "RemovedCppHeaders")]
+        reader.finish()
+    except OnyxJSON.JSONError as error:
+        raise VendorError(str(error)) from None
+    except OSError as error:
+        raise VendorError(f"{display}: cannot read the file: {error.strerror or error}") from None
+    headers: dict[str, str] = {}
+    for names in lists:
+        for name in names:
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.h)?", name):
+                raise VendorError(f"{display}: {name!r} is no standard header name")
+            if name in headers:
+                raise VendorError(f"{display}: the header '{name}' is listed twice")
+            headers[name] = name
+    return headers
+
+
+@functools.cache
+def standard_headers() -> dict[str, str]:
+    """Scripts/StandardHeaders.json, read once per process. Raises VendorError."""
+    return load_standard_headers()
+
+
+def standard_header_problem(name: str, headers: Mapping[str, str]) -> str | None:
+    """Why a file or directory named name directly in an include directory is refused, or None: its case-folded name
+    is a standard library header's, so a case-insensitive file system (macOS, Windows) lets a compiler find it before
+    the header. The words hold for both kinds: '#include <version>' opens a file VERSION, while Clang and GCC pass over
+    a directory and MSVC's handling of one is unverified."""
+    header = headers.get(name.casefold())
+    if header is None:
+        return None
+    return (f"its name '{name}' is the standard header <{header}> when letter case is ignored, so on the "
+            f"case-insensitive file systems of macOS and Windows a compiler can find it before its own <{header}> "
+            "wherever its directory is an include directory")
 
 
 def compile_pattern(pattern: str) -> re.Pattern[str]:
@@ -834,11 +892,12 @@ class Workspace:
 
 
 class _Outputs:
-    """The files written into one entry's directory, checked for duplicates, case-only collisions and names that a
-    Windows checkout cannot hold."""
+    """The files written into one entry's directory, checked for duplicates, case-only collisions, names that a
+    Windows checkout cannot hold and a root entry that would shadow a standard library header."""
 
-    def __init__(self, label: str) -> None:
+    def __init__(self, label: str, headers: Mapping[str, str]) -> None:
         self.label = label
+        self.headers = headers
         self.origins: dict[str, str] = {}
         self._folded: dict[str, str] = {}
 
@@ -851,6 +910,13 @@ class _Outputs:
         problem = windows_name_problem(path)
         if problem:
             raise VendorError(f"{self.label}: '{path}' from {origin} cannot be checked out on Windows: {problem}")
+        root_entry = path.split("/", 1)[0]
+        problem = standard_header_problem(root_entry, self.headers)
+        if problem:
+            raise VendorError(
+                f"{self.label}: '{path}' from {origin} puts '{root_entry}' directly in Vendor/{self.label}/, and "
+                f"{problem}; exclude it in Vendor.json"
+            )
         other = self._folded.setdefault(path.casefold(), path)
         if other != path:
             raise VendorError(
@@ -1055,7 +1121,8 @@ def _list_files(directory: Path, display: str) -> list[str]:
 
 
 def compute_tree_sha256(directory: Path, files: Iterable[str]) -> str:
-    """SHA-256 over the lines 'path\\0sha256(bytes)\\n' of files (sorted by UTF-8 bytes), without the root VERSION."""
+    """SHA-256 over the lines 'path\\0sha256(bytes)\\n' of files (sorted by UTF-8 bytes), without the root
+    VERSION.txt."""
     digest = hashlib.sha256()
     for relative in sorted(files, key=lambda relative: relative.encode("utf-8")):
         if relative == VERSION_NAME:
@@ -1065,7 +1132,7 @@ def compute_tree_sha256(directory: Path, files: Iterable[str]) -> str:
 
 
 def version_text(dependency: Dependency, sources: Sequence[Source], tree_sha256: str | None) -> str:
-    """The VERSION file: Name, Version, Commit, each source with its SHA-256, and the TreeSHA256."""
+    """The VERSION.txt file: Name, Version, Commit, each source with its SHA-256, and the TreeSHA256."""
     lines = [f"Name: {dependency.name}", f"Version: {dependency.version}", f"Commit: {dependency.commit or 'none'}"]
     for source in sources:
         lines.append(f"Source: {source.describe()}")
@@ -1082,10 +1149,11 @@ def build_tree(
     downloader: Downloader,
     staging: Path,
 ) -> tuple[str, int]:
-    """Fills the empty directory staging with the entry's files from sources, LICENSE and finally VERSION; returns the
-    TreeSHA256 and the number of files. A GitHub archive that records its commit ID must have been made from commit."""
+    """Fills the empty directory staging with the entry's files from sources, LICENSE and finally VERSION.txt; returns
+    the TreeSHA256 and the number of files. A GitHub archive that records its commit ID must have been made from
+    commit."""
     label = dependency.name
-    outputs = _Outputs(label)
+    outputs = _Outputs(label, standard_headers())
     for source in sources:
         if source.sha256 is None:
             raise VendorError(
@@ -1116,8 +1184,18 @@ def build_tree(
             )
         outputs.claim(source.output, source.describe())
         _write_file(staging / source.output, data)
-    if VERSION_NAME in outputs:
-        raise VendorError(f"{label}: a kept file is named {VERSION_NAME}, which Vendor.py writes itself")
+    # Compared case-insensitively: macOS and Windows file systems would merge a kept 'version.TXT' with VERSION.txt, and
+    # a kept 'License' with the LICENSE written below (a kept LICENSE itself is _license_bytes's to judge).
+    metadata = [path for path in outputs.origins if path.casefold() == VERSION_NAME.casefold()]
+    metadata += [
+        path for path in outputs.origins if path != LICENSE_NAME and path.casefold() == LICENSE_NAME.casefold()
+    ]
+    if metadata:
+        written = VERSION_NAME if metadata[0].casefold() == VERSION_NAME.casefold() else LICENSE_NAME
+        raise VendorError(
+            f"{label}: a kept file is named '{metadata[0]}', which is {written} when letter case is ignored "
+            "(macOS and Windows), the file that Vendor.py writes itself; exclude it in Vendor.json"
+        )
     license_data = _license_bytes(dependency.license, staging, outputs, label)
     if license_data is not None:
         _write_file(staging / LICENSE_NAME, license_data)
@@ -1272,6 +1350,12 @@ def _verify_dependency(workspace: Workspace, dependency: Dependency) -> list[str
     for path in files:
         if path not in kept and path not in (LICENSE_NAME, VERSION_NAME):
             problems.append(f"{display}/{path} is an unlisted file: no source of {name} selects it")
+    # Every entry directly in the tree, empty directories included: on macOS and Windows a compiler can find each one
+    # before the standard header of the same name wherever the tree's root is an include directory.
+    for entry in sorted(path.name for path in directory.iterdir()):
+        problem = standard_header_problem(entry, standard_headers())
+        if problem:
+            problems.append(f"{display}/{entry}: {problem}; exclude it in {workspace.manifest_display}, then {restore}")
     if LICENSE_NAME not in files:
         problems.append(f"{display}/{LICENSE_NAME} is missing; {restore}")
     else:
@@ -1804,7 +1888,13 @@ class _Fixture:
             )
         )
         add("Tau", [("file", "tau/include/Tau.h", b"int Tau;\n"), ("file", "tau/include/tau.h", b"int tau;\n")])
-        add("Upsilon", [("file", "upsilon/VERSION", b"9.9\n")], Keep=["include/**", "VERSION"])
+        add("Upsilon", [("file", "upsilon/version.TXT", b"9.9\n")], Keep=["include/**", "version.TXT"])
+        # Archaic Greek letters, since the 24 classical ones are taken: a root file and a root directory whose names
+        # fold to standard headers.
+        add("Digamma", [("file", "digamma/Version", b"1.0\n")], Keep=["include/**", "Version"])
+        add("Koppa", [("file", "koppa/String/text.h", b"int text;\n")], Keep=["include/**", "String/**"])
+        # A kept root file that macOS and Windows would merge with the LICENSE that sync writes.
+        add("Sampi", [("file", "sampi/License", b"Sampi License\n")], Keep=["include/**", "License"])
         phi_url, phi = self._bad_archive("Phi", [("file", "phi/LICENSE", b"Phi License\n")])
         entries.append(
             _entry(
@@ -1846,7 +1936,7 @@ def _case_sync_source(fixture: _Fixture) -> None:
     tree = _tree(workspace, "Alpha")
     _expect_equal(
         sorted(tree),
-        ["LICENSE", "LICENSE.txt", "VERSION", "include/alpha.h", "include/detail/impl.h", "src/alpha.c"],
+        ["LICENSE", "LICENSE.txt", "VERSION.txt", "include/alpha.h", "include/detail/impl.h", "src/alpha.c"],
         "Vendor/Alpha files",
     )
     _expect_equal(tree["LICENSE"], _ALPHA_LICENSE, "LICENSE copied from License.File")
@@ -1854,14 +1944,14 @@ def _case_sync_source(fixture: _Fixture) -> None:
     lines = b"".join(
         path.encode() + b"\0" + _sha256_bytes(tree[path]).encode() + b"\n"
         for path in sorted(tree)
-        if path != "VERSION"
+        if path != VERSION_NAME
     )
     _expect_equal(tree_sha256, _sha256_bytes(lines), "TreeSHA256 recorded in Vendor.json")
     expected_version = (
         f"Name: Alpha\nVersion: 1.0\nCommit: {_ALPHA_COMMIT}\nSource: {_ALPHA_URL}\n"
         f"SHA256: {_sha256_bytes(fixture.alpha)}\nTreeSHA256: {tree_sha256}\n"
     )
-    _expect_equal(tree["VERSION"].decode(), expected_version, "VERSION")
+    _expect_equal(tree[VERSION_NAME].decode(), expected_version, VERSION_NAME)
     _expect_equal(fixture.transport.user_agents, {USER_AGENT}, "User-Agent")
     log = workspace.out.getvalue()
     _expect("redirected to https://codeload.github.com/" in log, "the redirect to codeload.github.com is logged")
@@ -1879,16 +1969,16 @@ def _case_unselected_symlink(fixture: _Fixture) -> None:
 def _case_sync_binary(fixture: _Fixture) -> None:
     sync(fixture.good, ["Beta"])
     tree = _tree(fixture.good, "Beta")
-    expected_files = ["Beta/LICENSE", "Beta/lib/libbeta.dylib", "LICENSE", "VERSION"]
+    expected_files = ["Beta/LICENSE", "Beta/lib/libbeta.dylib", "LICENSE", "VERSION.txt"]
     _expect_equal(sorted(tree), expected_files, "Vendor/Beta files")
     _expect_equal(tree["Beta/lib/libbeta.dylib"], b"\xcf\xfa\xed\xfe" + bytes(range(256)), "binary content")
     _expect_equal(tree["LICENSE"], b"Beta License\n", "LICENSE")
-    _expect("Commit: none\n" in tree["VERSION"].decode(), "VERSION of an entry without a commit")
+    _expect("Commit: none\n" in tree[VERSION_NAME].decode(), "VERSION.txt of an entry without a commit")
 
 
 def _case_platforms(fixture: _Fixture) -> None:
     _expect_equal(fixture.good.load_manifest().find("Beta").platforms, ("macOS",), "Beta platforms")
-    _expect((fixture.good.vendor / "Beta" / "VERSION").is_file(), "a macOS-only entry is vendored on every host")
+    _expect((fixture.good.vendor / "Beta" / VERSION_NAME).is_file(), "a macOS-only entry is vendored on every host")
     document = _json_copy(OnyxJSON.read_file(fixture.good.manifest_path))
     document["Dependencies"][1]["Platforms"] = ["Linux", "Solaris"]
     path = fixture.scratch / "Platforms.json"
@@ -1899,11 +1989,11 @@ def _case_platforms(fixture: _Fixture) -> None:
 def _case_sync_file_downloads(fixture: _Fixture) -> None:
     sync(fixture.good, ["Gamma"])
     tree = _tree(fixture.good, "Gamma")
-    _expect_equal(sorted(tree), ["LICENSE", "Second.bin", "VERSION", "first.bin"], "Vendor/Gamma files")
+    _expect_equal(sorted(tree), ["LICENSE", "Second.bin", "VERSION.txt", "first.bin"], "Vendor/Gamma files")
     _expect_equal((tree["first.bin"], tree["Second.bin"]), (fixture.first, fixture.second), "downloaded files")
     _expect_equal(tree["LICENSE"], _GAMMA_TEXT.encode(), "License.Text written verbatim")
-    version = tree["VERSION"].decode()
-    _expect(version.count("Source: https://downloads.example.com/data/") == 2, "VERSION lists both sources")
+    version = tree[VERSION_NAME].decode()
+    _expect(version.count("Source: https://downloads.example.com/data/") == 2, "VERSION.txt lists both sources")
 
 
 def _case_sync_archive_member(fixture: _Fixture) -> None:
@@ -1912,18 +2002,18 @@ def _case_sync_archive_member(fixture: _Fixture) -> None:
     requested = fixture.transport.requests[before:]
     _expect_equal(requested, [_FONT_URL.format(commit=_FONT_COMMIT_1)], "requests (Alpha's archive is cached)")
     tree = _tree(fixture.good, "Delta")
-    _expect_equal(sorted(tree), ["AlphaLicense.txt", "LICENSE", "OFL.txt", "VERSION"], "Vendor/Delta files")
+    _expect_equal(sorted(tree), ["AlphaLicense.txt", "LICENSE", "OFL.txt", "VERSION.txt"], "Vendor/Delta files")
     _expect_equal(tree["AlphaLicense.txt"], _ALPHA_LICENSE, "member written under its As name")
     expected = b"----- AlphaLicense.txt -----\n" + _ALPHA_LICENSE + b"\n----- OFL.txt -----\n" + _OFL_1 + b"\n\n"
     _expect_equal(tree["LICENSE"], expected, "License.Files joined in order with header lines")
     member_lines = f"Source: Alpha archive, member LICENSE.txt\nSHA256: {_sha256_bytes(_ALPHA_LICENSE)}\n"
-    _expect(member_lines in tree["VERSION"].decode(), "VERSION names the archive member and its own hash")
+    _expect(member_lines in tree[VERSION_NAME].decode(), "VERSION.txt names the archive member and its own hash")
 
 
 def _case_sync_extract(fixture: _Fixture) -> None:
     sync(fixture.good, ["Epsilon"])
     tree = _tree(fixture.good, "Epsilon")
-    _expect_equal(sorted(tree), ["LICENSE", "VERSION", "header.h"], "Vendor/Epsilon files")
+    _expect_equal(sorted(tree), ["LICENSE", "VERSION.txt", "header.h"], "Vendor/Epsilon files")
     expected = (
         b"Copyright (c) 2026 Alpha Authors\n *\n * Permission is hereby granted, free of charge.\n"
         b" * THE SOFTWARE IS PROVIDED AS IS, ... OTHER DEALINGS IN THE SOFTWARE.\n"
@@ -1934,7 +2024,7 @@ def _case_sync_extract(fixture: _Fixture) -> None:
 def _case_sync_files_with_kept_license(fixture: _Fixture) -> None:
     sync(fixture.good, ["Sigma"])
     tree = _tree(fixture.good, "Sigma")
-    expected_files = ["LICENSE", "VERSION", "include/bundled/fmt.license.rst", "include/sigma.h"]
+    expected_files = ["LICENSE", "VERSION.txt", "include/bundled/fmt.license.rst", "include/sigma.h"]
     _expect_equal(sorted(tree), expected_files, "Vendor/Sigma files (README.md is not kept)")
     expected = (
         b"----- LICENSE -----\n" + _SIGMA_LICENSE + b"\n"
@@ -1997,13 +2087,30 @@ def _case_verify_problems(fixture: _Fixture) -> None:
 
     version = workspace.vendor / "Gamma" / VERSION_NAME
     version.write_bytes(version.read_bytes() + b"Note: edited by hand\n")
-    problems("problem: Vendor/Gamma/VERSION does not match Vendor/Vendor.json")
+    problems("problem: Vendor/Gamma/VERSION.txt does not match Vendor/Vendor.json")
     (workspace.vendor / "Gamma" / LICENSE_NAME).unlink()
     log = problems("problem: Vendor/Gamma/LICENSE is missing", "Vendor/Gamma/: TreeSHA256 is")
     _expect("sync Gamma" in log, "the problems name the restoring command")
     before = len(fixture.transport.requests)
     sync(workspace, ["Gamma"])
     _expect_equal(fixture.transport.requests[before:], [], "the restoring sync uses only the cache")
+    verify(workspace)
+
+    # A root file and an empty root directory whose names fold to standard headers, as an old tree's VERSION does.
+    seeded_file = workspace.vendor / "Gamma" / "Version"
+    seeded_directory = workspace.vendor / "Gamma" / "Math.H"
+    seeded_file.write_bytes(b"1.0\n")
+    seeded_directory.mkdir()
+    problems(
+        "problem: Vendor/Gamma/Version: its name 'Version' is the standard header <version> when letter case is "
+        "ignored, so on the case-insensitive file systems of macOS and Windows a compiler can find it before its own "
+        "<version> wherever its directory is an include directory",
+        "problem: Vendor/Gamma/Math.H: its name 'Math.H' is the standard header <math.h>",
+        "exclude it in Vendor/Vendor.json, then run 'python3 Scripts/Vendor.py sync Gamma'",
+        "problem: Vendor/Gamma/Version is an unlisted file",
+    )
+    seeded_file.unlink()
+    seeded_directory.rmdir()
     verify(workspace)
 
     edited = _json_copy(document)
@@ -2107,9 +2214,12 @@ def _case_commit_mismatch(fixture: _Fixture) -> None:
 def _case_sync_refusals(fixture: _Fixture) -> None:
     refusals = {
         "Tau": ("'include/Tau.h' and 'include/tau.h' differ only in letter case",),
-        "Upsilon": ("a kept file is named VERSION, which Vendor.py writes itself",),
+        "Upsilon": ("a kept file is named 'version.TXT', which is VERSION.txt when letter case is ignored",),
         "Phi": ('a kept file is named LICENSE; make it the license with "File": "LICENSE" or name it in a "Files"',),
         "Chi": ("'include/aux.h'", "cannot be checked out on Windows", "is a Windows device name"),
+        "Digamma": ("'Version' from", "puts 'Version' directly in Vendor/Digamma/", "the standard header <version>"),
+        "Koppa": ("'String/text.h' from", "puts 'String' directly in Vendor/Koppa/", "the standard header <string>"),
+        "Sampi": ("a kept file is named 'License', which is LICENSE when letter case is ignored",),
     }
     for name, fragments in refusals.items():
         _expect_error(lambda: sync(fixture.bad, [name]), VendorError, f"{name}: ", *fragments)
@@ -2136,6 +2246,40 @@ def _case_windows_names(_: _Fixture) -> None:
         _expect(problem is not None and fragment in problem, f"{path!r} is refused for {fragment!r}: {problem!r}")
     for path in ("include/auxiliary.h", "console.c", "com0.h", "lpt10.h", ".gitignore", "a b/c.d.e"):
         _expect_equal(windows_name_problem(path), None, f"Windows accepts {path!r}")
+
+
+def _case_standard_headers(fixture: _Fixture) -> None:
+    headers = load_standard_headers()
+    shadowing = {
+        "VERSION": "version",
+        "Version": "version",
+        "String": "string",
+        "MATH.H": "math.h",
+        "stdckdint.h": "stdckdint.h",
+        "CStdBool": "cstdbool",
+        "strstream": "strstream",
+        "Inplace_Vector": "inplace_vector",
+    }
+    for name, header in shadowing.items():
+        problem = standard_header_problem(name, headers)
+        _expect(problem is not None and f"<{header}>" in problem, f"{name!r} shadows <{header}>: {problem!r}")
+    for name in (VERSION_NAME, "version.h", "include", "Strings", "LICENSE", "stdio", "src", "Build", "Jolt"):
+        _expect_equal(standard_header_problem(name, headers), None, f"{name!r} shadows no standard header")
+    data = STANDARD_HEADERS_PATH.read_bytes()
+    _expect_equal(OnyxJSON.dumps(OnyxJSON.loads(data)).encode("utf-8"), data, "the layout of StandardHeaders.json")
+    document = OnyxJSON.loads(data)
+    path = fixture.scratch / "StandardHeaders.json"
+    mutations: list[tuple[Callable[[dict[str, Any]], None], str]] = [
+        (lambda edited: edited["CHeaders"].append("stdio.h"), "the header 'stdio.h' is listed twice"),
+        (lambda edited: edited["CppHeaders"].append("Vector"), "'Vector' is no standard header name"),
+        (lambda edited: edited.update({"Extra": []}), "has no field 'Extra'"),
+        (lambda edited: edited.update({"Type": "Headers"}), 'Type "StandardHeaders"'),
+    ]
+    for mutate, fragment in mutations:
+        edited = _json_copy(document)
+        mutate(edited)
+        OnyxJSON.write_file(path, edited)
+        _expect_error(lambda: load_standard_headers(path), VendorError, fragment)
 
 
 def _case_download_failures(fixture: _Fixture) -> None:
@@ -2297,7 +2441,11 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("verify: passes on the synced trees", _case_verify_passes),
     ("verify: detects a modified vendored file; sync restores it offline", _case_verify_modified),
     ("verify: detects an unlisted extra file and directory", _case_verify_unlisted),
-    ("verify: a non-canonical manifest, an edited VERSION, a missing LICENSE, another License", _case_verify_problems),
+    (
+        "verify: a non-canonical manifest, an edited VERSION.txt, a missing LICENSE, a root name that folds to a "
+        "standard header, another License",
+        _case_verify_problems,
+    ),
     ("update --source in a multi-source entry (raw-file URL, --ref commit)", _case_update_multi_source),
     ("update --ref resolves a tag of a GitHub archive URL", _case_update_ref),
     ("refused host: a direct download", _case_refused_host),
@@ -2307,8 +2455,14 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("a Keep (or Exclude) pattern matching nothing fails the sync", _case_keep_matches_nothing),
     ("a SHA-256 mismatch (download or member) fails and changes nothing", _case_sha256_mismatch),
     ("a Commit that differs from the archive's commit ID fails", _case_commit_mismatch),
-    ("a case-only collision, a kept VERSION, a kept LICENSE or a Windows device name fails", _case_sync_refusals),
+    (
+        "a case-only collision, a kept version.TXT, a kept LICENSE or License, a Windows device name or a root file or "
+        "directory named like a standard header fails",
+        _case_sync_refusals,
+    ),
     ("Windows names: reserved characters, a trailing period or space, device names", _case_windows_names),
+    ("standard headers: case-folded names shadow them; StandardHeaders.json is canonical and read strictly",
+     _case_standard_headers),
     ("downloads: an HTTP 404, a body shorter than Content-Length, a damaged cache file", _case_download_failures),
     ("sync of every entry is offline once the cache holds the sources", _case_offline_cache),
     ("manifest validation: unknown keys, forms, paths, references", _case_manifest_validation),

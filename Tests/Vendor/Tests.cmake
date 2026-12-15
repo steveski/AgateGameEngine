@@ -1,9 +1,10 @@
 # Vendor tests, the vendor label (docs/Design/Testing.md §2.1, §9.6; docs/Dependencies.md §7.2; Arch D19, D99, D115).
 # "Vendor: verify" runs Scripts/Vendor.py verify offline over every entry of Vendor/Vendor.json: the canonical manifest,
-# each tree's TreeSHA256, LICENSE and VERSION, and no unlisted file under Vendor/. "Vendor: verify detects a modified
-# file" proves that check on a copy below TestOutput/Tmp/: VerifyDetectsModifiedFile.cmake copies Vendor.json and the
-# small MikkTSpace tree, checks that the copy verifies, flips one bit of mikktspace.c and expects exit 1 with the
-# changed TreeSHA256 reported; ox_apply_test_label gives it the vendor label's properties and environment.
+# each tree's TreeSHA256, LICENSE and VERSION.txt, no unlisted file under Vendor/ and no name directly in a tree that
+# folds to a standard library header's. "Vendor: verify detects a modified file" proves that check on a copy below
+# TestOutput/Tmp/: VerifyDetectsModifiedFile.cmake copies Vendor.json and the small MikkTSpace tree, checks that the
+# copy verifies, flips one bit of mikktspace.c and expects exit 1 with the changed TreeSHA256 reported;
+# ox_apply_test_label gives it the vendor label's properties and environment.
 ox_add_script_test(NAME "Vendor: verify" LABEL vendor SCRIPT Scripts/Vendor.py ARGS verify)
 
 add_test(NAME "Vendor: verify detects a modified file"
