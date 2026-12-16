@@ -50,29 +50,32 @@ namespace Onyx {
 		// fails its reader's check (§5): ReadCookedPayload's magic, type, version, size and CRC-32 for .oxmesh, .oxtex,
 		// .oxenv, .oxmodel and .oxclip, the strict DeserializeMaterial for .oxmat. Where a cook function exists (the
 		// editor), a missing or corrupt entry is a miss: one cook per source and key inputs (A12), then a second
-		// read; that cook logs nothing, and its diagnostics and sub-asset changes go into the next Scan's report.
-		// NotFound "<path>: not imported: run asset.refresh" when a product is missing and cannot be cooked or its
-		// cook failed, InvalidArgument for a type without runtime bytes (Other, built-ins made by code), ParseError
-		// for a corrupt entry without a cook function (the player), IOError when reading fails. A project font passes
-		// a gate where a cook function exists: its bytes are served only when their SHA-256 equals the SourceDigest of
-		// a successful validation in this process; otherwise one validation runs (A12) and the file is read again, and
-		// bytes that still match no validated digest give that NotFound, so stb_truetype never sees bytes that skipped
-		// or failed the checks, even when the file changes between the check and the read. Without a cook function
-		// (the player running a project directory) a font is served as read, unvalidated (the accepted risk of §14).
-		// Logs nothing.
+		// read; that cook logs nothing, and its diagnostics and sub-asset changes go into the next Scan's report. A
+		// cook that rewrites the sub-asset table rewrites the .meta, but registry, const here, learns the table only
+		// at the next Scan, so until then the product's key names the old table and the second read misses.
+		// NotFound "<path>: not imported: run asset.refresh" when a product is missing and cannot be cooked, its cook
+		// failed or the second read missed, InvalidArgument for a type without runtime bytes (Other, built-ins made
+		// by code), ParseError for a corrupt entry without a cook function (the player), IOError when reading fails. A
+		// project font passes a gate where a cook function exists: its bytes are served only when their SHA-256 equals
+		// the SourceDigest of a successful validation in this process; otherwise one validation runs (A12) and the
+		// file is read again, and bytes that still match no validated digest give that NotFound, so stb_truetype never
+		// sees bytes that skipped or failed the checks, even when the file changes between the check and the read.
+		// Without a cook function (the player running a project directory) a font is served as read, unvalidated (the
+		// accepted risk of §14). Logs nothing.
 		virtual Result<Buffer> ReadRuntimeData(const AssetMetadata& metadata, const AssetRegistry& registry) = 0;
 		// GUI editor hot reload (§6, Arch §9.3): stats the registered files, .meta files and directories under Assets/
 		// round-robin for about budgetMilliseconds (a monotonic clock; never simulation state) and returns true when
 		// it finds a change since the last Scan. It applies the racy-clean rule as Scan does: a file modified no
 		// earlier than 2 s before the scan that recorded it is re-hashed, resumably across calls within the budget; a
-		// racily clean directory is re-listed and its names compared; an entry returns to stat-only checks once a hash
-		// taken at least 2 s after its modification time matches. Detects only and never changes the registry:
-		// AssetManager latches the result and the GUI submits asset.refresh. False for data that never changes.
+		// directory is re-listed and its children compared, since directory modification times are not trusted; an
+		// entry returns to stat-only checks once a hash taken at least 2 s after its modification time matches. Detects
+		// only and never changes the registry: AssetManager latches the result and the GUI submits asset.refresh. False
+		// for data that never changes.
 		virtual bool PollForChanges(float budgetMilliseconds) = 0;
 		// The diagnostics of the last cook of the registered source file source in this process, a Font or Script
 		// validation included (§6, A12): a failed cook's until one of its key inputs changes, a successful cook's until
-		// the next cook. Empty after a cache hit, in a pak, and for sub-assets, built-ins and unknown handles. Logs
-		// nothing.
+		// the next cook. Empty after a cache hit on key inputs that no cook of this process used, in a pak, and for
+		// sub-assets, built-ins and unknown handles. Logs nothing.
 		virtual std::vector<AssetDiagnostic> GetCookDiagnostics(AssetHandle source) const = 0;
 		// True when the source never writes (player); a writable source writes .meta files and the cook cache
 		virtual bool IsReadOnly() const = 0;

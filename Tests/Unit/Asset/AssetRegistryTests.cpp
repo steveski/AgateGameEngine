@@ -397,10 +397,15 @@ namespace Onyx {
 			const std::string tooNew = "{\"AssetType\": \"Script\", \"FormatVersion\": 2, \"Handle\": "
 									   "\"3f9a0c4e1b2d5e67\", \"Importer\": {}, \"SubAssets\": [], \"Type\": "
 									   "\"AssetMeta\"}\n";
+			// Only a Model has sub-assets (§2.1), so a Texture .meta that lists one cannot be read either
+			const std::string textureWithSubAssets = MakeMetaText(AssetType::Texture, ShipHandle,
+				{ SubAssetRecord{ .Handle = HullHandle, .Kind = AssetType::Mesh, .Index = 0, .Name = "Hull" } });
 			project.WriteText("Assets/A.lua", "return 1\n");
 			project.WriteText("Assets/A.lua.meta", corrupt);
 			project.WriteText("Assets/B.lua", "return 2\n");
 			project.WriteText("Assets/B.lua.meta", tooNew);
+			project.WriteText("Assets/C.png", "png bytes");
+			project.WriteText("Assets/C.png.meta", textureWithSubAssets);
 			AssetRegistry registry;
 			const AssetRefreshReport report = project.Scan(registry, ProjectAccess::ReadWrite);
 
@@ -414,6 +419,20 @@ namespace Onyx {
 			const std::string tooNewAfter = project.ReadText("Assets/B.lua.meta");
 			CHECK(corruptAfter == corrupt);
 			CHECK(tooNewAfter == tooNew);
+
+			// The texture's .meta: one Error at its table, nothing registered, and its bytes as they were
+			const AssetDiagnostic* subAssetsError =
+				FindDiagnostic(report, DiagnosticSeverity::Error, "Assets/C.png.meta");
+			REQUIRE(subAssetsError != nullptr);
+			CHECK(subAssetsError->Pointer == "/SubAssets/0");
+			CHECK(subAssetsError->Message.find("only a Model has sub-assets") != std::string::npos);
+			CHECK(CountDiagnostics(report, DiagnosticSeverity::Error, "Assets/C.png.meta") == 1);
+			CHECK(CountDiagnostics(report, DiagnosticSeverity::Warning, "Assets/C.png.meta") == 0);
+			CHECK(registry.FindByPath("Assets/C.png") == AssetHandle());
+			CHECK(registry.Find(ShipHandle) == nullptr);
+			CHECK(registry.Find(HullHandle) == nullptr);
+			const std::string textureAfter = project.ReadText("Assets/C.png.meta");
+			CHECK(textureAfter == textureWithSubAssets);
 		}
 
 		TEST_CASE("AssetRegistry: an extension change keeps the handle")
@@ -752,6 +771,86 @@ namespace Onyx {
 			RequireOk(registry.Add(MakeModelMetadata(ShipHandle, "Assets/Boats/SHIP.glb")));
 		}
 
+		TEST_CASE("AssetRegistry: Add and Replace refuse a sub-asset of a file that is no Model")
+		{
+			// Only a Model file has sub-assets (§2.1): Add refuses one under any other file, and Replace refuses
+			// another type than Model for a file that has some
+			constexpr AssetHandle WallHandle = AssetHandle(0x10003);
+			constexpr AssetHandle NewHandle = AssetHandle(0x10001);
+			AssetRegistry registry;
+			RequireOk(registry.Add(MakeScriptMetadata(ScriptHandle, "Assets/Scripts/Player.lua")));
+			RequireOk(registry.Add(MakeTextureMetadata(WallHandle, "Assets/Textures/Wall.png")));
+			RequireOk(registry.Add(MakeModelMetadata(ShipHandle, "Assets/Models/Ship.glb")));
+			RequireOk(registry.Add(MakeShipSubAsset(HullHandle, AssetType::Mesh, 0, "Hull")));
+
+			// Under a Script or a Texture, with the parent's path and a sub-asset kind, so only the parent is wrong
+			const std::array<AssetHandle, 2> parents = { ScriptHandle, WallHandle };
+			for (const AssetHandle parent : parents)
+			{
+				const AssetMetadata* file = registry.Find(parent);
+				REQUIRE(file != nullptr);
+				CAPTURE(file->Path);
+				AssetMetadata subAsset = MakeShipSubAsset(NewHandle, AssetType::Mesh, 0, "Hull");
+				subAsset.Parent = parent;
+				subAsset.Path = file->Path;
+				const Result<void> added = registry.Add(subAsset);
+				REQUIRE_FALSE(added.IsOk());
+				CHECK(added.GetError().Code == ErrorCode::InvalidArgument);
+				CHECK(added.GetError().Message.find("only a Model has sub-assets") != std::string::npos);
+				CHECK(added.GetError().Message.find(GetAssetTypeName(file->Type)) != std::string::npos);
+				CHECK_FALSE(added.GetError().Hint.empty());
+				CHECK(registry.GetSubAssets(parent).empty());
+			}
+			CHECK(registry.Find(NewHandle) == nullptr);
+			CHECK(registry.GetCount() == 4);
+
+			// A file with sub-assets stays a Model, alone or together with a new path
+			const std::vector<AssetMetadata> retyped = {
+				MakeScriptMetadata(ShipHandle, "Assets/Models/Ship.glb"),
+				MakeTextureMetadata(ShipHandle, "Assets/Models/Ship.glb"),
+				MakeScriptMetadata(ShipHandle, "Assets/Models/Ship.lua"),
+			};
+			for (const AssetMetadata& metadata : retyped)
+			{
+				CAPTURE(metadata.Path);
+				CAPTURE(GetAssetTypeName(metadata.Type));
+				const Result<void> replaced = registry.Replace(metadata);
+				REQUIRE_FALSE(replaced.IsOk());
+				CHECK(replaced.GetError().Code == ErrorCode::InvalidArgument);
+				CHECK(replaced.GetError().Message.find("only a Model has sub-assets") != std::string::npos);
+				CHECK_FALSE(replaced.GetError().Hint.empty());
+			}
+
+			// A failed Replace changes nothing
+			const AssetMetadata* ship = registry.Find(ShipHandle);
+			REQUIRE(ship != nullptr);
+			CHECK(ship->Type == AssetType::Model);
+			CHECK(ship->Path == "Assets/Models/Ship.glb");
+			CHECK(registry.FindByPath("Assets/Models/Ship.glb") == ShipHandle);
+			CHECK(registry.FindByPath("Assets/Models/Ship.lua") == AssetHandle());
+			CHECK(registry.FindSubAsset(ShipHandle, AssetType::Mesh, 0) == HullHandle);
+			const AssetMetadata* hull = registry.Find(HullHandle);
+			REQUIRE(hull != nullptr);
+			CHECK(hull->Path == "Assets/Models/Ship.glb");
+
+			// Without its sub-assets the file may change its type, and then it takes none
+			registry.Remove(HullHandle);
+			RequireOk(registry.Replace(MakeScriptMetadata(ShipHandle, "Assets/Models/Ship.lua")));
+			AssetMetadata underScript = MakeShipSubAsset(HullHandle, AssetType::Mesh, 0, "Hull");
+			underScript.Path = "Assets/Models/Ship.lua";
+			const Result<void> readded = registry.Add(underScript);
+			REQUIRE_FALSE(readded.IsOk());
+			CHECK(readded.GetError().Code == ErrorCode::InvalidArgument);
+			CHECK(readded.GetError().Message.find("only a Model has sub-assets") != std::string::npos);
+			CHECK(registry.GetSubAssets(ShipHandle).empty());
+			CHECK(registry.GetCount() == 3);
+
+			// Back to a Model, it takes sub-assets again
+			RequireOk(registry.Replace(MakeModelMetadata(ShipHandle, "Assets/Models/Ship.glb")));
+			RequireOk(registry.Add(MakeShipSubAsset(HullHandle, AssetType::Mesh, 0, "Hull")));
+			CHECK(registry.FindSubAsset(ShipHandle, AssetType::Mesh, 0) == HullHandle);
+		}
+
 		TEST_CASE("AssetRegistry: GetAll lists files in path order, each followed by its sub-assets in .meta order")
 		{
 			// Added out of order; "Ship Copy.glb" sorts before "Ship.glb" (' ' < '.')
@@ -968,6 +1067,38 @@ namespace Onyx {
 				CHECK(read.GetError().Pointer == change.Pointer);
 				CHECK(read.GetError().Message.find("AssetRegistry.json") != std::string::npos);
 			}
+		}
+
+		TEST_CASE("AssetRegistry: the AssetRegistry document refuses a sub-asset whose parent entry is no Model")
+		{
+			// Only a Model has sub-assets (§2.1). Ship.glb's entry becomes a Prefab without settings, which keeps the
+			// document's order ("Prefab" sorts after "Mesh" too), so its first sub-asset fails at its Parent.
+			JSON document = SerializeAssetRegistryDocument(MakeRegistryEntries());
+			JSON& ship = document["Assets"][3];
+			REQUIRE(ship.value("AssetType", "") == "Model");
+			ship["AssetType"] = "Prefab";
+			ship["Settings"] = JSON::object();
+			const Result<std::vector<AssetRegistryEntry>> read =
+				DeserializeAssetRegistryDocument(document, "AssetRegistry.json");
+			REQUIRE_FALSE(read.IsOk());
+			const Error& error = read.GetError();
+			CHECK(error.Code == ErrorCode::ParseError);
+			CHECK(error.Pointer == "/Assets/1/Parent");
+			CHECK(error.Message.find("AssetRegistry.json") != std::string::npos);
+			CHECK(error.Message.find("Prefab") != std::string::npos);
+			CHECK(error.Message.find("only a Model has sub-assets") != std::string::npos);
+			CHECK_FALSE(error.Hint.empty());
+
+			// Without its sub-asset entries the Prefab reads
+			JSON& assets = document["Assets"];
+			assets.erase(assets.begin() + 1, assets.begin() + 3);
+			const Result<std::vector<AssetRegistryEntry>> alone =
+				DeserializeAssetRegistryDocument(document, "AssetRegistry.json");
+			if (!alone.IsOk())
+				FAIL(alone.GetError().ToString());
+			REQUIRE(alone.GetValue().size() == 4);
+			CHECK(alone.GetValue()[1].AssetType == AssetType::Prefab);
+			CHECK(alone.GetValue()[1].Handle == ShipHandle);
 		}
 	}
 

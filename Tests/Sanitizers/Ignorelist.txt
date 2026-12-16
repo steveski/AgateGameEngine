@@ -9,5 +9,7 @@
 [address]
 
 [undefined]
+# mikktspace.c rotates its sort seed by 32 bits when the seed is a multiple of 32 (lines 1460, 1667); KI-3-2
+src:*/Vendor/MikkTSpace/*
 
 [thread]

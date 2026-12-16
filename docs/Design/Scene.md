@@ -117,10 +117,15 @@ nested overrides (Arch §1); additive or streamed scenes; EnTT groups, snapshots
 - **Colors:** channels in [0, 1] (sRGB, Arch D15); readers also accept `"#RRGGBB"` (color3, or color4 with alpha 1) and
   `"#RRGGBBAA"` (color4); writers emit arrays. **Strings:** well-formed UTF-8 without control characters, which are
   Unicode's Cc (U+0000–U+001F and U+007F–U+009F; `UIText.Text` allows `\n`), checked by one Scene-internal function
-  (`O/Scene/Internal/Core/`, WP 3.3) that `ValidateEntityName`, `ValidateTag` and every descriptor read share; the JSON
-  Schema subset has no `pattern` (Arch D39), so each such field's `description` states the rule (Automation.md §2.2);
-  lengths count Unicode code points (Arch D39): `Name` 1–256, tags 1–64 and unique per entity (schema `minLength`,
-  `maxLength`, `uniqueItems`); `RigidBody.Layer` names a project layer (§9).
+  that `ValidateEntityName`, `ValidateTag` and every descriptor read share: `Utils::ValidateSceneString` with a
+  `SceneStringRule` (`O/Scene/Internal/Core/SceneStringRule.h`, WP 3.3), a strict RFC 3629 decoder that rejects
+  truncated sequences, overlongs, surrogates and values above U+10FFFF, counts code points and rejects Cc controls,
+  except U+000A where the rule's `AllowsLineFeed` is set; it is pure and never logs, and its error carries the caller's
+  code and pointer and names the first bad byte's offset, the control as `U+XXXX` at its offset or the count against
+  the bound (docs/Decisions.md, WP 3.3, S-i); the JSON Schema subset has no `pattern` (Arch D39), so each such field's
+  `description` states the rule (Automation.md §2.2); lengths count Unicode code points (Arch D39): `Name` 1–256, tags
+  1–64 and unique per entity (schema `minLength`, `maxLength`, `uniqueItems`); `RigidBody.Layer` names a project layer
+  (§9).
 - **Cross-field rules** (`TypeBuilder::Constraint`, Core.md §2.6): `FarClip > NearClip`; `InnerConeAngle <
   OuterConeAngle`; auto-exposure min ≤ max; `MaxDistance ≥ MinDistance`; `MeshCollider.IsTrigger` requires `Convex`; a
   Dynamic body keeps a free axis; every `|Scale|` component ≥ 1e-6.
@@ -324,24 +329,24 @@ pointer = {}, code = InvalidArgument)`, so commands and documents share them (Ar
 | `Entity::ReplaceComponent<T>()` | A queued request (§5.3) whose flush runs `OnComponentRemoving`, then `OnComponentAdded`, for the stored data (the runtime's `Script.Script` write, Runtime.md §3.3); skipped when the entity or the component is gone by then |
 | `Entity::GetUUID`, `GetName`, `SetName(const std::string&)`, `GetParent`, `GetEntityHandle`, `IsValid`, `explicit operator bool`, `operator entt::entity`, `operator==`, `GetScene` | `SetName` asserts `ValidateEntityName`; `GetParent` is invalid for roots; `IsValid` = scene set and slot alive |
 | `Entity::IsActive`, `IsActiveInHierarchy`, `SetActive(bool)` | Own flag; effective state (§5.2); forwards to `Scene::SetActive` |
-| `Entity::HasTag(std::string_view)`, `AddTag(const std::string&) → bool`, `RemoveTag(std::string_view) → bool` | `AddTag` asserts `ValidateTag`, adds `TagComponent` if needed, false if present; `RemoveTag` keeps the component |
+| `Entity::HasTag(std::string_view)`, `AddTag(const std::string&) → bool`, `RemoveTag(std::string_view) → bool` | `AddTag` asserts `ValidateTag`, false if present; on an entity without tags it adds `TagComponent` with the tag already in it, so `OnComponentAdded` sees the complete component; `RemoveTag` keeps the component, even when it becomes empty (docs/Decisions.md, WP 3.3, S-f) |
 | `explicit Scene(std::string name = "Untitled")`, `~Scene()` | The destructor notifies nobody; the runtime tears its systems down first |
 | `Scene::CreateEntity(const std::string& name, UUID uuid) → Entity` | Active root after the last root with ID, Name, Relationship, Transform and WorldTransform. Asserts a valid name and a non-null, unused UUID. Immediate even while deferring; `OnEntitiesCreated`, then §5.3's end-of-call flush. Invalid Entity and an error log at `MaxEntities` |
 | `Scene::DestroyEntity(Entity)` | Subtree, children first (§5.3); queued while deferring; repeats are no-ops |
 | `Scene::Instantiate(const Prefab&, Entity parent, const InstantiateOptions&) → Entity`, `DuplicateEntity(Entity, const InstantiateOptions&) → Entity` | §7 |
 | `Scene::InstantiateModel(const ModelData&, const std::string& rootName, Entity parent, const InstantiateOptions&) → Entity` | §8 |
 | `Scene::FindEntityByUUID(UUID)`, `FindEntityByName(std::string_view)`, `Resolve(const EntityHandle&)` | Invalid when absent; by name = first in scene order; `Resolve` needs index, version and UUID to match |
-| `Scene::GetEntityIndex(Entity) → uint32_t`, `FindEntityByIndex(uint32_t) → Entity` | The EnTT entity index (`entt::to_entity`); `ObjectData.EntityID` = index + 1 (Arch §13.3). `FindEntityByIndex` returns the live entity in that slot or an invalid one; an index may be recycled, so the editor maps picked IDs to UUIDs with the table captured when it rendered the pick (Editor.md §6.3) |
+| `Scene::GetEntityIndex(Entity) → uint32_t`, `FindEntityByIndex(uint32_t) → Entity` | The EnTT entity index (`entt::to_entity`); `ObjectData.EntityID` = index + 1 (Arch §13.3). `FindEntityByIndex` returns the live entity in that slot or an invalid one, also for an index at or beyond EnTT's null index (`entity_mask`, S-i); an index may be recycled, so the editor maps picked IDs to UUIDs with the table captured when it rendered the pick (Editor.md §6.3) |
 | `Scene::FindAllWithTag(std::string_view) → std::vector<Entity>` | Scene order |
 | `Scene::FindPrimaryCamera()`, `FindFirstActive<T>()` | First active-in-hierarchy match in scene order (Camera with `Primary`; Environment, PostProcess, AudioListener) |
-| `Scene::GetSceneOrder() → std::vector<Entity>`, `ForEachInSceneOrder<C...>(F&&)` | Depth-first pre-order; the callback must not create, destroy or reparent (asserted); queued requests are fine |
-| `Scene::GetAllEntitiesWith<C...>()` (with an optional exclude list; const overloads), `GetEntityCount()` | EnTT view in unspecified order, for order-free work only; live entity count |
+| `Scene::GetSceneOrder() → std::vector<Entity>`, `ForEachInSceneOrder<C...>(F&&)` | Depth-first pre-order; the callback must not create, destroy or reparent (asserted); queued requests are fine. During a walk `DestroyEntity` asserts unless the scene defers, and a flush asserts before it applies a `Destroy` of a live entity, which stays queued (S-d) |
+| `Scene::GetAllEntitiesWith<C...>()` (with an optional exclude list; const overloads), `GetEntityCount()` | EnTT view in unspecified order, for order-free work only; live entity count, queued destructions included (the entity storage's `free_list()`, S-i) |
 | `Scene::SetParent(Entity child, Entity parent, bool keepWorldTransform, uint32_t siblingIndex = AppendSibling) → Result<void>` | The only relationship mutator. A default parent makes a root and a stale one asserts; the index is clamped to the sibling count (within one parent: the index after removal). `InvalidArgument` for a cycle, a foreign entity, or a child or parent whose destruction is being applied (inside `OnEntitiesDestroying`). Immediate; flips are reported, then `OnParentChanged`, then §5.3's end-of-call flush; a call that changes nothing (the same parent and position) is a no-op without callbacks, and a move within one parent sends `OnParentChanged` without keep-world decomposition. Costs: the cycle check O(min(depth of the new parent, size of the child's subtree)); unlinking and inserting O(1) amortized at the back of a parent's children and at either end of the roots, else O(siblings); `keepWorldTransform` O(depth of the child + depth of the new parent); the subtree is walked only when its active state flips |
 | `Scene::GetChildren`, `GetRootEntities` (`std::vector<Entity>`), `GetSiblingIndex(Entity) → uint32_t`, `IsDescendantOf(Entity, Entity ancestor)` | Sibling order |
 | `Scene::SetActive(Entity, bool)` | Own flag and `InactiveInHierarchy` maintenance (§5.2); queued while deferring |
 | `Scene::UpdateWorldTransforms()`, `UpdateWorldTransforms(Entity root)` | Whole scene, or one subtree whose parent's stored matrix is current; parents first |
 | `Scene::ComputeWorldTransform(Entity) const → glm::mat4` | From the ancestors' locals; always current; O(depth) |
-| `Scene::BeginDeferral()`, `EndDeferral()`, `IsDeferring()`; RAII `DeferralScope(Scene&)` | Nestable deferral depth |
+| `Scene::BeginDeferral()`, `EndDeferral()`, `IsDeferring()`; RAII `DeferralScope(Scene&)` | Nestable deferral depth. The callers' levels and the scene's own, which it holds during every observer callback, are counted apart: `IsDeferring` is true while either is held, and `EndDeferral` asserts a caller's level, so no caller ends the scene's (S-c) |
 | `Scene::FlushStructuralChanges()`, `SetObserver(SceneObserver*)` | §5.3, asserts `!IsDeferring()`; the observer is non-owning, `nullptr` detaches |
 | `Scene::CheckInvariants(std::string& failure) const → bool`, `GetName()`, `SetName()` | §10 in O(n) for tests; the document's `Name` |
 
@@ -351,24 +356,35 @@ pointer = {}, code = InvalidArgument)`, so commands and documents share them (Ar
   **Scene order** = depth-first pre-order from the roots, siblings in `Children` order (Arch §10.2); it depends on the
   hierarchy only, never on EnTT ids. `SetParent` validates, unlinks and inserts; with `keepWorldTransform` it sets
   `Local = Decompose(inverse(newParentWorld) · oldWorld)` (both from `ComputeWorldTransform`); it then refreshes active
-  state and notifies. Stored world matrices of the subtree stay stale until the next `UpdateWorldTransforms`.
+  state and notifies. Stored world matrices of the subtree stay stale until the next `UpdateWorldTransforms`. When
+  that relative matrix is not finite (every `|Scale|` ≥ 1e-6 is valid, so products along a deep chain or the inverse
+  can overflow), `SetParent` keeps the child's local transform instead, relinks, succeeds and logs one warning naming
+  the child, since decomposing would write NaN or Inf into the Transform (§10, invariant 3; docs/Decisions.md, WP 3.3,
+  S-a).
 - `ComputeLocalMatrix(t) = T · R · S`, `R = Rz·Ry·Rx = glm::mat4_cast(glm::quat(glm::radians(Rotation)))`: glm's Euler
   constructor composes `qz·qy·qx` (`glm/detail/type_quat.inl:220-229`, glm 1.0.3). `World = ParentWorld · Local`.
-  Authored Euler values are stored as written.
+  Authored Euler values are stored as written. The matrix is built column by column, the rotation's columns times
+  `Scale`, then `Translation`; for finite values it equals `translate · mat4_cast · scale` up to the sign of a zero
+  entry (S-g).
 - `bool DecomposeTransform(const glm::mat4&, TransformComponent&)` is the canonical inverse, used by keep-world
   reparenting, gizmo drags (Editor.md §6.2 adds an Euler-continuity post-process), the physics post-sync and glTF import
   (`OnyxTools`); `glm::vec3 ComputeEulerAngles(const glm::quat&)` returns the same canonical degrees for a rotation
   alone. Decomposition: translation = column 3; scale = column lengths, computed without overflow (each column divided
   by its largest absolute entry first; a length above `FLT_MAX` becomes `FLT_MAX`), with X carrying the sign when
   `det < 0` (negative scale mirrors; the renderer flags `det < 0`, Arch §13.3), `|s|` clamped to ≥
-  `TransformComponent::MinimumScale` (1e-6); columns orthonormalized X → Y → Z; with `Rrc` = row r, column c (glm
-  `m[c][r]`): `β = asin(clamp(−R20, −1, 1))`; if `|R20| < 1 − 1e-6` then `α = atan2(R21, R22)` and
-  `γ = atan2(R10, R00)`, else `γ = 0` and `α = atan2(−R12, R11)`; Rotation = degrees(α, β, γ). A degenerate matrix (a
-  zero column or two parallel ones) still gives finite output, and the function returns false.
+  `TransformComponent::MinimumScale` (1e-6); columns orthonormalized X → Y, and Z = X × Y, so the result is
+  right-handed; with `Rrc` = row r, column c (glm `m[c][r]`): `β = asin(clamp(−R20, −1, 1))`; if `|R20| < 1 − 1e-6`
+  then `α = atan2(R21, R22)` and `γ = atan2(R10, R00)`, else `γ = 0` and `α = atan2(−R12, R11)`; Rotation =
+  degrees(α, β, γ), an angle of −0 written as +0. A degenerate matrix (a zero column or two parallel ones) still gives
+  finite output, and the function returns false: an axis whose column is zero or parallel to an earlier one is completed
+  deterministically (the cross product of the two axes found; with one, the next standard axis in cyclic order made
+  perpendicular to it, or the one after when that lies too close; with none, the identity). The decomposition runs in
+  double, and `ComputeEulerAngles` applies the same extraction to `mat4_cast(rotation)` (S-g).
 - **Shear:** normalized columns with `|dot| > 1e-4` lose their shear and the function returns false; `SetParent` logs
   one warning naming the child and the nearest non-uniformly scaled ancestor, searched on the new parent's chain first,
-  then on the old one, since keep-world shear can come from either, and still succeeds. Rendering handles shear exactly;
-  physics warns on its own (Sim §1.4).
+  then on the old one, since keep-world shear can come from either, and still succeeds; "non-uniformly scaled" uses the
+  shear tolerance, a relative 1e-4, and the warning names "none" when neither chain holds such an ancestor (S-h).
+  Rendering handles shear exactly; physics warns on its own (Sim §1.4).
 
 ### 5.2 Active state
 
@@ -387,7 +403,9 @@ flipped go to `OnActiveInHierarchyChanged` in scene order. Inactive entities sta
   call (`CreateEntity`, `Instantiate`, `DuplicateEntity`, `InstantiateModel`, `SetParent`) ends with one flush only when
   its own callbacks queued requests and no deferral level is held, and that flush applies the whole FIFO in order; a
   call that notified nobody never flushes, and `Entity::AddComponent` and `AddTag` never flush, since they read the
-  component after `OnComponentAdded` returns. Edit scenes hold no other deferral level. `SceneRuntime` holds a
+  component after `OnComponentAdded` returns. A call learns that its callbacks queued requests from the FIFO's size
+  before its first callback, which holds because nothing flushes while the scene's level is held; the callers' levels
+  and the scene's own are counted apart (§5, S-c). Edit scenes hold no other deferral level. `SceneRuntime` holds a
   `DeferralScope` around every step that iterates or runs scripts, the script system around every callback, and the
   runtime flushes at the Arch §5 flush points and after each frame-boundary command (Runtime.md). Queries see pending
   entities until the flush.
@@ -399,7 +417,12 @@ flipped go to `OnActiveInHierarchyChanged` in scene order. Inactive entities sta
   component is gone. Requests made by callbacks join the same flush; beyond `MaxRequestsPerFlush` requests taken
   (skipped ones count) the rest wait for the next flush with one error log, so a script that respawns forever cannot
   hang a frame. Each request is judged at its turn (a `SetActive` that changes nothing by then is a no-op), and
-  Runtime.md §3.3's 'pending' means requested earlier.
+  Runtime.md §3.3's 'pending' means requested earlier. A flush that empties the FIFO keeps its storage, and a capped
+  flush erases the consumed prefix, so the leftovers stay first in line, before any later request (S-c).
+  `OnComponentRemoving` must leave its component in place (asserted); through the API it cannot remove it, since its
+  own requests queue. The entities of the batch that `OnEntitiesDestroying` receives are marked dying, only while an
+  observer is attached, since only callbacks can see the marks; the private `IsDying` asserts a valid entity of this
+  scene, so callers check validity first (docs/Decisions.md, WP 3.3, S-d).
 - **Creation and additions are immediate** (Arch §5): one `OnEntitiesCreated` per creating call, after hierarchy,
   active state and world transforms are complete, and `OnComponentAdded` for additions to older entities. Creation may
   re-enter from callbacks; spans stay valid because destruction is queued during callbacks.
@@ -618,7 +641,12 @@ callback and no flush), `Active` and every component copied through `descriptor.
 and subtree world transforms; (8) one `OnEntitiesCreated`, then §5.3's end-of-call flush; the root is returned. Scene's
 own draws (`Instantiate`, `DuplicateEntity`, model instantiation) draw again when a drawn UUID is in use in the scene,
 equals `RootID` or was drawn earlier in the same call, so no collision reaches `CreateEntity`'s assert and a given scene
-and seed still give one result; callers that draw UUIDs for `CreateEntity` do the same.
+and seed still give one result; callers that draw UUIDs for `CreateEntity` do the same. Steps (3) and (8) are Scene's
+private `CreateEntityUnannounced` and `AnnounceCreatedSubtree`: an entity created unannounced with `active = false`
+gets both `Disabled` and `InactiveInHierarchy`, so an unannounced root is consistent before the announcement brings in
+its parent's state; callbacks sent meanwhile leave out still-unannounced entities, except `OnEntitiesCreated`, and are
+not sent when none remains; `AnnounceCreatedSubtree` clears the marks of the root's whole subtree and announces all of
+it once, so a subtree built silently is announced at its root (docs/Decisions.md, WP 3.3, S-e).
 
 | Reference in the copy | Target inside the subtree | Target outside |
 |---|---|---|
@@ -661,7 +689,7 @@ with one warning naming the node.
 | `Translation` (m, Model `Scale` baked in), `Rotation` (canonical Euler degrees), `Scale` | `Transform` (a `\|scale\|` below 1e-6 is clamped with a warning) |
 | `Mesh`, `Materials` (sub-asset handles) | `MeshRenderer {Mesh, Materials}` |
 | `Light` (color clamped to [0, 1] per channel, then sRGB by the exact OETF; intensity clamped to Arch §10.3; `Range` = `range × Scale` when positive and finite, else √(I / 0.01 lx) and at least 0.1 m; cones in degrees, outer clamped to [1, 89], inner to [0, outer − 1]) | `DirectionalLight`, `PointLight` or `SpotLight` with the same field names |
-| `Camera` (`VerticalFieldOfView` in degrees, `NearClip` = znear × Scale clamped to [0.001, 1e30], `FarClip` = zfar × Scale when above `NearClip`, else (glTF's infinite zfar included) max(1000, 1000 × `NearClip`), `OrthographicSize` = 2 · ymag · Scale) | `Camera` with `Primary = false`, so an import never takes over the game camera |
+| `Camera` (`VerticalFieldOfView` in degrees, `NearClip` = znear × Scale clamped to [0.001, 1e30], `FarClip` = zfar × Scale when that product is finite and above `NearClip`, else (glTF's infinite zfar included, and a finite zfar whose product overflows, with one warning) max(1000, 1000 × `NearClip`), `OrthographicSize` = 2 · ymag · Scale, an overflowing product clamped to `FLT_MAX` with one warning (docs/Decisions.md, WP 3.1, T-t)) | `Camera` with `Primary = false`, so an import never takes over the game camera |
 | skins, morphs, animations, extras | Not in `ModelData` (Arch §1, Assets §2.3) |
 
 ## 9. ProjectSettings (`O/Runtime/ProjectSettings.h`; `Project.oxproj`, Type `Project`, version 1)
@@ -718,6 +746,12 @@ names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer
 4. While deferring, `Destroy`, `RemoveComponent` and `SetActive` change nothing until the flush.
 5. `JSONWriter(Serialize(Deserialize(bytes)))` = `bytes` for canonical bytes; scene order depends on the hierarchy only.
 
+`CheckInvariants` checks rules 1–3 in O(n), with a mark array sized to the highest live index; it reads only through
+EnTT's `try_get`, `all_of`, `valid` and `find`, so it never asserts and always ends, even on a corrupted scene. Its
+message starts with "Invariant N (rule):" and names an entity as `'name' (uuid)`, an invalid name in fmt's escaped
+form (`{:?}`) and a missing one as `<no name>`; the test helper `Testing::GetComponentLabel` names a descriptor outside
+`AllComponents` "UnknownComponent" (docs/Decisions.md, WP 3.3, S-h).
+
 ## 11. Threading, errors, platforms
 
 - **Threading.** Main thread only, not thread-safe (Arch §6). Separate scenes share no mutable state (tools and tests
@@ -733,8 +767,10 @@ names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer
   a `NotFound` error at its pointer (Assets.md §2.4). A full scene yields an invalid Entity and one error log naming
   `MaxEntities`; requests beyond `MaxRequestsPerFlush` stay queued for the next flush, with one error log that names
   `MaxRequestsPerFlush` (§5.3). Warnings: keep-world shear (naming the child and the nearest non-uniformly scaled
-  ancestor, §5.1), uniqueness (first-wins duplicates say "first in scene order wins"), undeclared script fields, unknown
-  handles.
+  ancestor, §5.1), keep-world with a world matrix that is not finite (naming the child, whose local transform is kept,
+  §5.1), uniqueness (first-wins duplicates say "first in scene order wins"), undeclared script fields, unknown handles.
+  Of these, the Scene core (WP 3.3) logs four lines itself: the two errors and the two keep-world warnings
+  (docs/Decisions.md, WP 3.3, S-a).
 - **Windows:** traversals are iterative, so depth never depends on the stack (Onyx links 8 MiB main-thread stacks; the
   Windows default is 1 MiB); `.gitattributes` (`* text=auto eol=lf`) keeps scene files LF, so round trips are
   byte-identical everywhere; MSVC's `__FUNCSIG__` names begin with `struct `; project names avoid device names. **All
@@ -789,7 +825,10 @@ Likewise the `ScriptLimits:` case mirrors `Script/ScriptLimits*.cpp`: it lives i
 FeatureTest.oxscene save, load, save is byte-identical`, `Robustness: 10,000 seeded mutations of FeatureTest.oxscene
 fail without crashing` and the `FeatureTest:` case) are WP 3.0 skeletons in `Tests/Unit/FeatureTest/`, pending 3.5. WP
 3.3's cases find entities by identity, never by name, and each owning WP times its million-entity case against the
-scaled `unit` label timeout (T15 has no per-case timeout). **(A)** marks a Roadmap Phase 3 acceptance item.
+scaled `unit` label timeout (T15 has no per-case timeout). WP 3.3 added 18 cases to WP 3.0's 23 skeletons, so the Scene
+core runs 41; its two `MaxEntities` cases take about 12 s each in clang debug under the wp gate's load (7.6–7.8 s
+alone, against the 60 s `unit` timeout), which the Phase 3 gate's CI run checks with KI-3-1's jobs (docs/Decisions.md,
+WP 3.3, S-k). **(A)** marks a Roadmap Phase 3 acceptance item.
 
 | Test cases | Prove |
 |---|---|
@@ -804,6 +843,9 @@ scaled `unit` label timeout (T15 has no per-case timeout). **(A)** marks a Roadm
 | `Hierarchy: SetParent refuses a dying child or parent and keeps an unchanged call silent` (3.3); `DestroyQueue: a creating call flushes the requests of its callbacks only when no deferral level is held` (3.3); `TransformMath: a Scale of 1e20 and degenerate matrices decompose to finite values` (3.3) | §5, §5.1, §5.3 rules of 3.amend-5 (Q-j, Q-k, Q-m) |
 | `Entity: a handle stops resolving after its slot is recycled 4,096 times`; `Scene: CreateEntity fails cleanly at MaxEntities` (3.3); `Scene: Instantiate fails cleanly at MaxEntities` (3.4); `Scene: FindEntityByIndex returns the live entity of GetEntityIndex and nothing for a freed slot` | Sim D8; capacity; `EntityID` lookup |
 | `Scene: invariants hold after 1,000 seeded random operations` | §10 property test |
+| `Scene: FindEntityByIndex finds nothing at EnTT's null index or beyond`; `Scene: programmer errors assert before anything changes`; `Scene: ForEachInSceneOrder asserts when the callback creates, destroys or reparents`; `Scene: ValidateEntityName and ValidateTag reject ill-formed UTF-8, surrogates, overlongs and C1 controls`; `Scene: CreateEntity at MaxEntities returns an invalid Entity with one error log`; `Scene: CheckInvariants names each corrupted rule`; `SceneStringRule: a line feed passes only where the rule allows it, and bounds apply only where set` (all 3.3) | Lookups, asserts and the string rule (§3.3, §5; S-d, S-i); capacity; §10's messages (S-h) |
+| `Entity: ReplaceComponent applied at once reports a removal, then an addition, and keeps the data`; `Hierarchy: SetParent refreshes active state, reports flips before OnParentChanged and ignores an identical call`; `Hierarchy: SetParent keeps the local transform with a warning when a world matrix is not finite`; `Hierarchy: a 100,000-deep chain and a 100,000-child fan are walked, updated and destroyed`; `TransformMath: degenerate and mirrored matrices decompose to finite values` (all 3.3) | §5, §5.1 (S-a, S-g); iterative traversals (ASan) |
+| `DestroyQueue: callbacks run deferred and the scene flushes their requests when its call ends`; `DestroyQueue: a request after a capped flush applies after the leftovers`; `DestroyQueue: reparenting into or out of a subtree being destroyed fails and changes nothing`; `DestroyQueue: flushing, changing the observer or ending an unopened deferral asserts`; `RootList: inserts and erases anywhere and keeps sibling order like a vector`; `RootList: FindSibling scans from both ends and gives the size for an absent sibling` (all 3.3; `RootList` holds the roots, `O/Scene/Internal/Core/RootList.h`) | §5.3 (S-c, S-d); the roots' sibling order |
 | `ComponentTypes: every data member is described exactly once`; `ComponentTypes: names follow Arch section 10.1`; `ComponentTypes: every synonym of section 3.1 suggests its field` | **(A)** completeness (arity of `T{ AnyField{}... }` = described count, distinct members); name rules; suggestions |
 | `ComponentLaw: non-default values survive JSON and validate against the generated schema`; `ComponentLaw: Copy equals a JSON round trip` | **(A)** component law, JSON part, for every `AllComponents` type; Copy. Both are `TEST_CASE_TEMPLATE`s registered once per component as `<name><Type>` (Requirements B20 cites a glob); the values come from WP 3.4's `NonDefaultValues.h` and the schema check from its `JSONSchemaValidator` (Testing.md §3) |
 | `ComponentRegistry: Transform cannot be removed and a second collider is rejected`; `ComponentRegistry: ApplyComponentsPatch swaps collider types and is all-or-nothing` | Constraints, patch semantics |

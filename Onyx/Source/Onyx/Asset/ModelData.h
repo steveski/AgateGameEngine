@@ -49,9 +49,12 @@ namespace Onyx {
 	{
 		CameraProjection Projection = CameraProjection::Perspective;
 		float VerticalFieldOfView = 60.0f; // deg (glTF yfov)
-		float OrthographicSize = 10.0f;    // m, full height: 2 × ymag × Model Scale
-		float NearClip = 0.1f;             // m: znear × Model Scale clamped to [0.001, 1e30]
-		// m: zfar × Model Scale when above NearClip, else (glTF's infinite zfar included) max(1000, 1000 × NearClip)
+		// m, full height: 2 × ymag × Model Scale; a finite ymag whose product overflows is clamped to FLT_MAX, the
+		// largest finite float, with one warning
+		float OrthographicSize = 10.0f;
+		float NearClip = 0.1f; // m: znear × Model Scale clamped to [0.001, 1e30]
+		// m: zfar × Model Scale when that product is finite and above NearClip, else (glTF's infinite zfar included)
+		// max(1000, 1000 × NearClip); a finite zfar whose product overflows takes the latter with one warning
 		float FarClip = 1000.0f;
 	};
 

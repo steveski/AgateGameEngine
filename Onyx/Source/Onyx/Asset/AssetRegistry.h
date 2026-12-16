@@ -53,23 +53,27 @@ namespace Onyx {
 		size_t GetCount() const;
 
 		// The registered file or built-in path that equals path under ProjectPathSet folding but differs in bytes
-		// ("Assets/a.LUA" for "Assets/A.lua"): the hint of a failed lookup. nullopt when there is none.
+		// ("Assets/a.LUA" for "Assets/A.lua"): the hint of a failed lookup. nullopt when there is none, and for a path
+		// that fails ValidateProjectPath, as for ProjectPathSet::FindEquivalent.
 		std::optional<std::string> FindEquivalentPath(std::string_view path) const;
 		// The path that resolves to handle under ResolveAssetReference: a file's or built-in's Path, or a sub-asset's
-		// "<file>/<Kind>/<Name>" when its name is non-empty and unique among its parent's entries of that kind, else
+		// "<file>/<Kind>/<Name>" when that path passes ValidateProjectPath and FindByPath reads it back as handle (so
+		// never for an empty name or one shared among its parent's entries of that kind), else
 		// "<file>/<Kind>/#<Index>". Empty for an unregistered handle. Never written to documents (writers store
 		// handles).
 		std::string GetReferencePath(AssetHandle handle) const;
 
 		// Registers metadata. InvalidArgument for a null handle, a None type, a path that fails ValidateProjectPath
-		// or lies outside Assets/ and Builtin/, and a sub-asset whose parent is unknown or is itself a sub-asset, or
-		// whose Path differs from its parent's; Conflict for a registered handle, a registered (Kind, Index) under the
-		// parent, and a file path that is registered or collides with a registered one under ProjectPathSet folding
-		// (also through a directory), naming both spellings. A failed Add changes nothing.
+		// or lies outside Assets/ and Builtin/, and a sub-asset whose parent is unknown, is itself a sub-asset or is
+		// no Model (only a Model file has sub-assets, §2.1), whose Path differs from its parent's or whose type is not
+		// Mesh, Material or Texture; Conflict for a registered handle, a registered (Kind, Index) under the parent,
+		// and a file path that is registered, collides with a registered one under ProjectPathSet folding (also
+		// through a directory), naming both spellings, or, in any spelling, equals the directory of a registered file
+		// or lies below a registered file (§2.2), so a sub-asset path names one file. A failed Add changes nothing.
 		Result<void> Add(AssetMetadata metadata);
 		// Replaces the record of metadata.Handle after the checks of Add against every other record (NotFound when
-		// the handle is not registered; its Parent must not change, InvalidArgument). A file's new Path moves its
-		// sub-assets with it. A failed Replace changes nothing.
+		// the handle is not registered; its Parent must not change, InvalidArgument; a file that has sub-assets stays
+		// a Model, InvalidArgument). A file's new Path moves its sub-assets with it. A failed Replace changes nothing.
 		Result<void> Replace(AssetMetadata metadata);
 		// Unregisters handle and, for a file, its sub-assets; nothing for an unknown handle
 		void Remove(AssetHandle handle);
@@ -104,8 +108,12 @@ namespace Onyx {
 	// Reads a parsed AssetRegistry.json strictly: MigrateDocument (ParseError, VersionTooNew), then every key with its
 	// JSON Pointer ("/Assets/4/Handle"). ParseError for an unknown, missing or ill-typed key, a None or Other type, a
 	// Handle below AssetHandle::FirstGenerated (null, built-in or reserved: built-ins are never packed) or one that
-	// repeats, Settings that are not the type's, a sub-asset whose parent is no entry, and entries out of order.
-	// Messages name sourceName. Pure; any thread.
+	// repeats, a Path or Data that fails ValidateProjectPath or a Path outside Assets/, Settings that are not the
+	// type's ({} for a sub-asset), a file entry with an Index or a Name, a file Path that AssetRegistry::Add would
+	// refuse beside the earlier ones, a sub-asset that is no Mesh, Material or Texture, whose parent is no file entry
+	// or is no Model ("/Assets/2/Parent": only a Model has sub-assets, §2.1) or whose Path differs from its
+	// parent's, and entries out of order (by Path, then AssetType name, then Index, each once). Messages name
+	// sourceName. Pure; any thread.
 	Result<std::vector<AssetRegistryEntry>> DeserializeAssetRegistryDocument(
 		const JSON& document, std::string_view sourceName);
 

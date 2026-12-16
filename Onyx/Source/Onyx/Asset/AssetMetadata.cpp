@@ -80,7 +80,7 @@ namespace Onyx {
 			.Required();
 		type.Field("SubAssets", &AssetMetaDocument::SubAssets,
 				"The sub-assets of a Model, sorted by Kind name, then Index; each (Kind, Index) and each non-null "
-				"Handle occurs once.")
+				"Handle occurs once. Empty for every other type.")
 			.Required();
 	}
 
@@ -267,6 +267,16 @@ namespace Onyx {
 			Error error = importer.GetError();
 			error.Message = fmt::format("{}: {}", sourceName, error.Message);
 			return error;
+		}
+
+		// Only a Model has sub-assets (§2.1): the import of every other type makes one product, the file's own
+		if (fields.AssetType != AssetType::Model && !fields.SubAssets.empty())
+		{
+			return MakeMetaError(sourceName,
+				fmt::format("only a Model has sub-assets, and this .meta's AssetType is {}",
+					GetAssetTypeName(fields.AssetType)),
+				AppendJSONPointer("/SubAssets", size_t{ 0 }),
+				"Write \"SubAssets\": []; the editor lists a model's sub-assets when it imports the model");
 		}
 
 		// Each (Kind, Index) and each non-null handle occurs once; null and reserved handles are the scan's to re-key

@@ -162,16 +162,18 @@ namespace Onyx {
 		// to the sibling count (within one parent: the index after removal). With keepWorldTransform, child's local
 		// transform becomes Decompose(inverse(newParentWorld) · oldWorld) (§5.1); a dropped shear logs one warning
 		// naming child and the nearest non-uniformly scaled ancestor, searched on the new parent's chain first, then on
-		// the old one, since keep-world shear can come from either, and the call still succeeds. A move within one
-		// parent only reorders, without keep-world decomposition. Then active state is refreshed, its flips are
-		// reported, the observer gets OnParentChanged, and the end-of-call flush follows (CreateEntity). A call that
-		// changes nothing (the same parent and position) is a no-op without callbacks. The only relationship mutator;
-		// immediate. Costs: the cycle check O(min(depth of the new parent, size of child's subtree)); unlinking and
-		// inserting O(1) amortized at the back of a parent's children and at either end of the roots, else
-		// O(siblings); keepWorldTransform O(depth of child + depth of the new parent); child's subtree is walked only
-		// when its active state flips. InvalidArgument for a cycle (parent in child's subtree), an entity of another
-		// scene, or a child or parent whose destruction is being applied (inside OnEntitiesDestroying); asserts a
-		// valid child.
+		// the old one, since keep-world shear can come from either, and the call still succeeds. When child's world
+		// matrix, the new parent's or the relative matrix is not finite (products of valid scales can overflow), child
+		// keeps its local transform instead, with one warning naming child, since its world transform cannot be kept,
+		// and the call still succeeds and relinks. A move within one parent only reorders, without keep-world
+		// decomposition. Then active state is refreshed, its flips are reported, the observer gets OnParentChanged, and
+		// the end-of-call flush follows (CreateEntity). A call that changes nothing (the same parent and position) is a
+		// no-op without callbacks. The only relationship mutator; immediate. Costs: the cycle check O(min(depth of the
+		// new parent, size of child's subtree)); unlinking and inserting O(1) amortized at the back of a parent's
+		// children and at either end of the roots, else O(siblings); keepWorldTransform O(depth of child + depth of the
+		// new parent); child's subtree is walked only when its active state flips. InvalidArgument for a cycle (parent
+		// in child's subtree), an entity of another scene, or a child or parent whose destruction is being applied
+		// (inside OnEntitiesDestroying); asserts a valid child.
 		Result<void> SetParent(
 			Entity child, Entity parent, bool keepWorldTransform, uint32_t siblingIndex = AppendSibling);
 		// The children of entity in sibling order
@@ -234,7 +236,8 @@ namespace Onyx {
 		// a parent, so nothing is attached to an entity about to go (Scene.md §5, §7).
 		bool IsDying(Entity entity) const;
 	private:
-		// The UUID map, roots, request FIFO, deferral depth, observer and traversal guard (Scene.cpp)
+		// The UUID map, roots, request FIFO, deferral depths, observer, traversal guard and the unannounced and dying
+		// marks (Internal/Core/SceneImplementation.h)
 		struct Implementation;
 
 		entt::registry m_Registry;

@@ -37,7 +37,7 @@ namespace Onyx {
 	// least 1. Pure; any thread.
 	uint32_t GetFullMipCount(uint32_t width, uint32_t height);
 	// Bytes of mip level mip of a width × height texture of format: max(1, width >> mip) × max(1, height >> mip) ×
-	// GetTexelSize(format). Pure; any thread.
+	// GetTexelSize(format), a mip of 32 or more being 1 × 1 (no shift by the type's width). Pure; any thread.
 	uint64_t GetMipLevelSize(uint32_t width, uint32_t height, TextureFormat format, uint32_t mip);
 
 }

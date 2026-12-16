@@ -47,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // ProjectDirectorySource and PakSource on their own (Design/Assets.md §2.2, §5, §6, §9): scans, cooks through a fake
@@ -1350,6 +1351,77 @@ namespace Onyx {
 			const std::vector<AssetDiagnostic> orphans = FindDiagnostics(deleted, "Assets/Main.lua.meta");
 			REQUIRE(orphans.size() == 1);
 			CHECK(orphans[0].Severity == DiagnosticSeverity::Warning);
+		}
+
+		TEST_CASE("ProjectDirectorySource: a model renamed to another type keeps its handle, its rewritten .meta drops "
+				  "the sub-assets, and they are reported removed")
+		{
+			// Only a Model has sub-assets (§2.1): the extension decides the type, so the editor rewrites the .meta of
+			// a model renamed to .lua as a Script without its table, and the rescan reports the table's sub-assets
+			// removed at the model's old path
+			TestProject project;
+			project.WriteText("Assets/Models/Ship.glb", "glb bytes");
+			project.WriteMeta("Assets/Models/Ship.glb", MakeShipMeta());
+			ProjectDirectorySource source(project.GetDirectory(), project.GetFileSystem(), ProjectAccess::ReadWrite);
+			AssetRegistry registry;
+			const AssetRefreshReport first = source.Scan(registry);
+			REQUIRE(first.Changes.size() == 3);
+			CHECK(first.Diagnostics.empty());
+			CHECK(registry.GetSubAssets(ShipHandle).size() == 2);
+
+			REQUIRE(
+				FileSystem::Move(project.GetPath("Assets/Models/Ship.glb"), project.GetPath("Assets/Models/Ship.lua"))
+					.IsOk());
+			REQUIRE(FileSystem::Move(
+				project.GetPath("Assets/Models/Ship.glb.meta"), project.GetPath("Assets/Models/Ship.lua.meta"))
+					.IsOk());
+			const AssetRefreshReport renamed = source.Scan(registry);
+
+			// One warning, at the .meta's AssetType
+			REQUIRE(renamed.Diagnostics.size() == 1);
+			CHECK(renamed.Diagnostics[0].Severity == DiagnosticSeverity::Warning);
+			CHECK(renamed.Diagnostics[0].Path == "Assets/Models/Ship.lua.meta");
+			CHECK(renamed.Diagnostics[0].Pointer == "/AssetType");
+
+			// One change per handle: the file is Modified under its new path and type, its sub-assets are Removed
+			REQUIRE(renamed.Changes.size() == 3);
+			CHECK(IsSortedByPath(renamed));
+			const AssetChange* ship = FindChange(renamed, ShipHandle);
+			REQUIRE(ship != nullptr);
+			CHECK(ship->Kind == AssetChangeKind::Modified);
+			CHECK(ship->Type == AssetType::Script);
+			CHECK(ship->Path == "Assets/Models/Ship.lua");
+			const std::array<std::pair<AssetHandle, AssetType>, 2> dropped = {
+				std::pair(PaintHandle, AssetType::Material),
+				std::pair(HullHandle, AssetType::Mesh),
+			};
+			for (const auto& [handle, type] : dropped)
+			{
+				CAPTURE(handle.ToString());
+				const AssetChange* change = FindChange(renamed, handle);
+				REQUIRE(change != nullptr);
+				CHECK(change->Kind == AssetChangeKind::Removed);
+				CHECK(change->Type == type);
+				CHECK(change->Path == "Assets/Models/Ship.glb");
+				CHECK(registry.Find(handle) == nullptr);
+			}
+
+			// The registry and the rewritten .meta hold a Script with the model's handle and without sub-assets
+			const AssetMetadata record = GetRecord(registry, ShipHandle);
+			CHECK(record.Type == AssetType::Script);
+			CHECK(record.Path == "Assets/Models/Ship.lua");
+			CHECK(registry.GetSubAssets(ShipHandle).empty());
+			CHECK(registry.FindByPath("Assets/Models/Ship.glb") == AssetHandle());
+			const AssetMeta rewritten = project.ReadMeta("Assets/Models/Ship.lua");
+			CHECK(rewritten.AssetType == AssetType::Script);
+			CHECK(rewritten.Handle == ShipHandle);
+			CHECK(std::holds_alternative<std::monostate>(rewritten.Importer));
+			CHECK(rewritten.SubAssets.empty());
+
+			// The rewritten .meta is read as it is: the next scan finds nothing to change or report
+			const AssetRefreshReport settled = source.Scan(registry);
+			CHECK(settled.Changes.empty());
+			CHECK(settled.Diagnostics.empty());
 		}
 
 		TEST_CASE("ProjectDirectorySource: built-in environments and fonts are read from the Engine/ mount")

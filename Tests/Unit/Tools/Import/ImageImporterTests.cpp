@@ -180,24 +180,26 @@ namespace Onyx {
 		TEST_CASE("ImageImporter: gray and RGB expand to 4 channels" * OX_TEST_PENDING("3.2"))
 		{
 			Buffer png;
+			// Each subcase assigns a whole vector: at -O3, GCC's -Wstringop-overflow reports a false overflow for the
+			// assignment of an initializer list
 			std::vector<uint8_t> expected;
 			SUBCASE("Gray")
 			{
 				constexpr std::array<uint8_t, 2> Samples = { 10, 200 };
 				png = EncodePNG(2, 1, 1, Samples);
-				expected = { 10, 10, 10, 255, 200, 200, 200, 255 };
+				expected = std::vector<uint8_t>{ 10, 10, 10, 255, 200, 200, 200, 255 };
 			}
 			SUBCASE("Gray with alpha")
 			{
 				constexpr std::array<uint8_t, 4> Samples = { 10, 20, 200, 40 };
 				png = EncodePNG(2, 1, 2, Samples);
-				expected = { 10, 10, 10, 20, 200, 200, 200, 40 };
+				expected = std::vector<uint8_t>{ 10, 10, 10, 20, 200, 200, 200, 40 };
 			}
 			SUBCASE("RGB")
 			{
 				constexpr std::array<uint8_t, 6> Samples = { 1, 2, 3, 4, 5, 6 };
 				png = EncodePNG(2, 1, 3, Samples);
-				expected = { 1, 2, 3, 255, 4, 5, 6, 255 };
+				expected = std::vector<uint8_t>{ 1, 2, 3, 255, 4, 5, 6, 255 };
 			}
 
 			// The same texels in either color space; only the format says how to sample them

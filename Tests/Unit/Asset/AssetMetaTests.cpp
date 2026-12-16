@@ -396,6 +396,54 @@ namespace Onyx {
 			CHECK(model.SubAssets[3].Kind == AssetType::Texture);
 		}
 
+		TEST_CASE("AssetMeta: only a Model has sub-assets, so another type's SubAssets row is a ParseError at "
+				  "/SubAssets/0")
+		{
+			// §2.1: the import of every other type makes one product, the file's own. Each document holds the type's
+			// default settings, so only its table is wrong.
+			constexpr std::string_view Row =
+				R"({"Handle": "ae7b8d32da1f0fff", "Index": 0, "Kind": "Mesh", "Name": "Hull"})";
+			for (const std::string_view name : GetEnumNames<AssetType>())
+			{
+				const AssetType type = ParseAssetType(name).value_or(AssetType::None);
+				if (type == AssetType::None || type == AssetType::Model)
+					continue;
+				CAPTURE(name);
+				JSON document = SerializeAssetMeta(AssetMeta{ .AssetType = type,
+					.Handle = AssetHandle(0x3f9a0c4e1b2d5e67),
+					.Importer = GetDefaultImportSettings(type) });
+				document["SubAssets"] = JSON::array({ Parse(Row) });
+				const Result<AssetMeta> meta = DeserializeAssetMeta(document, "Assets/Example.meta");
+				REQUIRE_FALSE(meta.IsOk());
+				const Error& error = meta.GetError();
+				CHECK(error.Code == ErrorCode::ParseError);
+				CHECK(error.Pointer == "/SubAssets/0");
+				CHECK(error.Message.find("Assets/Example.meta") != std::string::npos);
+				CHECK(error.Message.find("only a Model has sub-assets") != std::string::npos);
+				CHECK(error.Message.find(name) != std::string::npos);
+				CHECK_FALSE(error.Hint.empty());
+
+				// The same document with an empty table reads
+				document["SubAssets"] = JSON::array();
+				const Result<AssetMeta> empty = DeserializeAssetMeta(document, "Assets/Example.meta");
+				CHECK(empty.IsOk());
+			}
+
+			// A Model reads the same row
+			const AssetMeta model = ReadMeta(MakeModelMetaText(Row));
+			REQUIRE(model.SubAssets.size() == 1);
+			CHECK(model.SubAssets[0].Handle == AssetHandle(0xae7b8d32da1f0fff));
+
+			// The Importer is read before the table, so a document wrong in both reports its unknown Importer key
+			const Result<AssetMeta> importer = DeserializeAssetMeta(
+				Parse(R"({"AssetType": "Texture", "FormatVersion": 1, "Handle": "3f9a0c4e1b2d5e67", )"
+					  R"("Importer": {"Mips": true}, "SubAssets": [)"
+					+ std::string(Row) + R"(], "Type": "AssetMeta"})"),
+				"Assets/Example.meta");
+			REQUIRE_FALSE(importer.IsOk());
+			CHECK(importer.GetError().Pointer == "/Importer/Mips");
+		}
+
 		TEST_CASE("AssetMeta: import settings read with the caller's code and pointer, and missing keys keep defaults")
 		{
 			// Missing keys keep their defaults

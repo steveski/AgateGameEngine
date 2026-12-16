@@ -52,15 +52,17 @@ namespace Onyx {
 
 	// Loads, caches and reloads assets: synchronous loads on first use, no streaming (v1). Loaded assets are immutable:
 	// a reload replaces the cached object and holders keep the old one. The cache is strong (A11) until ReleaseUnused.
-	// A failed load is remembered per handle until its data changes, and a failed cook per source until a key input
-	// changes (A12). Never throws or asserts on data. Main thread only, asserted outside Dist (§10).
+	// A failed load is remembered per handle until its data changes (an IOError until the next Refresh, a Material's
+	// until a Refresh that finds any change), and a failed cook per source until a key input changes (A12). Never
+	// throws or asserts on data. Main thread only, asserted outside Dist (§10).
 	class AssetManager
 	{
 	public:
 		// Takes source, registers the built-ins (BuiltinAssets::Register), then scans source; the scan's report is
 		// GetInitialScanReport() and queues no change for listeners. Logging (§6): the manager logs each diagnostic of
 		// each scan report (this one and Refresh's) once, at its severity, naming its path, and skips one equal in
-		// Severity, Path, Pointer and Message to a diagnostic of its previous report, so a recurring finding logs once.
+		// Severity, Path, Pointer and Message to an earlier diagnostic of the same report or to one of its previous
+		// report, so a recurring finding logs once.
 		// Apart from those and GetOrFallback's lines, nothing in the manager, its source or its cooks logs.
 		explicit AssetManager(Scope<IAssetDataSource> source);
 		~AssetManager();
@@ -81,10 +83,11 @@ namespace Onyx {
 		// Get, else the type's fallback: Checker texture, Default material, the empty mesh or Default font. Logs once
 		// per handle until the asset changes: a warning for NotFound (missing, not imported) and an error for any
 		// other failure (a corrupt or unreadable product, a too-new format, another type). A null handle gives the
-		// fallback without a log line. The Default font is an engine file: when it cannot be loaded itself
+		// fallback without a log line of its own. The Default font is an engine file: when it cannot be loaded itself
 		// (Engine/Fonts/Roboto-Medium.ttf missing or unreadable, as with an empty file system or a broken install), a
-		// font falls back to one shared empty FontAsset, which draws nothing, after one error naming that path, also
-		// for NotFound, since the install rather than the project is broken. Never null.
+		// font falls back to one shared empty FontAsset, which draws nothing, after one error naming that path (Q-d),
+		// also for NotFound, since the install rather than the project is broken, and whichever handle asks first, a
+		// null one included. Never null.
 		template<FallbackAsset T>
 		Ref<const T> GetOrFallback(AssetHandle handle);
 		// The uncached runtime bytes of handle (prefab and scene documents, the exporter): the source's
@@ -101,13 +104,15 @@ namespace Onyx {
 
 		// Editor (asset.refresh): rescans the source (§2.2, re-hashing the files whose size or modification time
 		// changed and those modified within 2 s of the previous scan, cooking every source with a missing product),
-		// reloads the loaded assets whose data changed, forgets their remembered failures, queues the changes for
-		// listeners, clears the HasDetectedChanges latch and returns the report. The report lists each handle at most
-		// once: a move or type change under one handle is one Modified with the new Path and Type (a type change also
-		// drops the cached copy), and Removed covers only handles that are no longer registered. Changes are sorted by
-		// Path bytes, then by handle, and diagnostics and sub-asset changes stably by Path bytes (AssetRefreshReport).
-		// Every command that writes, moves or deletes files under Assets/ ends with Refresh (Automation.md §8); nothing
-		// reloads a single handle.
+		// reloads the loaded assets whose data changed, queues the changes for listeners, clears the HasDetectedChanges
+		// latch and returns the report. It forgets the remembered failures of the changed assets, every remembered
+		// IOError (a file that another program held, §10), even when nothing changed, and, when anything changed, the
+		// failures of Material assets, since other files can fix a material's texture references. The report lists
+		// each handle at most once: a move or type change under one handle is one Modified with the new Path and Type
+		// (a type change also drops the cached copy), and Removed covers only handles that are no longer registered.
+		// Changes are sorted by Path bytes, then by handle, and diagnostics and sub-asset changes stably by Path bytes
+		// (AssetRefreshReport). Every command that writes, moves or deletes files under Assets/ ends with Refresh
+		// (Automation.md §8); nothing reloads a single handle.
 		AssetRefreshReport Refresh();
 		// GUI editor only, once per frame with about 1 ms: the source's PollForChanges, which only detects (§6). The
 		// first change it detects sets the HasDetectedChanges latch, and the manager does not poll while the latch is
@@ -118,7 +123,8 @@ namespace Onyx {
 		// queue (Arch D11, Editor.md §2.2).
 		bool HasDetectedChanges() const;
 		// Frame end (Application after OnRender; the headless editor after each command): hands the queued changes to
-		// every listener in registration order, then clears the queue
+		// every listener in registration order and clears the queue; changes queued while listeners run wait for the
+		// next dispatch. Asserts when a listener calls it.
 		void DispatchChanges();
 		// Drops the cached assets that nobody else holds (after a scene switch, optionally after uploads)
 		void ReleaseUnused();
@@ -126,7 +132,8 @@ namespace Onyx {
 		size_t GetLoadedCount() const;
 		// The source's GetCookDiagnostics (asset.get, Export V9): the diagnostics of the last cook of the registered
 		// source file source in this process, a failed cook's until a key input changes and a successful cook's until
-		// the next cook. Empty after a cache hit, in a pak, and for sub-assets, built-ins and unknown handles.
+		// the next cook. Empty after a cache hit on key inputs that no cook of this process used, in a pak, and for
+		// sub-assets, built-ins and unknown handles.
 		std::vector<AssetDiagnostic> GetCookDiagnostics(AssetHandle source) const;
 		// Registers a non-owning listener; asserts that it is not registered. Remove it before it is destroyed.
 		void AddListener(IAssetListener* listener);

@@ -324,7 +324,7 @@ Keys are PascalCase, like Onyx JSON assets. `Kind` is `Source` (the default), `B
 
 ### 5.3 Warnings (Onyx targets only: INTERFACE target `OnyxWarnings` + `COMPILE_WARNING_AS_ERROR ON`)
 
-- **GCC/Clang:** `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Woverloaded-virtual -Wconversion -Wsign-conversion -Wnull-dereference -Wformat=2 -Wimplicit-fallthrough`. GCC also gets `-Wduplicated-cond -Wduplicated-branches -Wlogical-op`. **Measured:** the smoke target is clean with this set + `-Werror` against every vendored header. Exclude `-Wdouble-promotion`: Clang fires it on every `float == doctest::Approx(...)` (**measured**).
+- **GCC/Clang:** `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Woverloaded-virtual -Wconversion -Wsign-conversion -Wformat=2 -Wimplicit-fallthrough`. Clang also gets `-Wnull-dereference`; GCC gets `-Wduplicated-cond -Wduplicated-branches -Wlogical-op`. GCC's `-Wnull-dereference` is flow-sensitive: it runs only at `-O2` and `-O3` and, once EnTT's const `registry::get` is inlined, reports false positives through it (**measured**, GCC 16 in WP 3.3: 6 of the 7 Scene objects and the WP 3.0 test skeleton failed `linux-gcc-release` on it alone, and nothing with `-Wno-null-dereference`), so GCC never gets it (`3.amend-6`, Decisions S-j). **Measured:** the smoke target is clean with this set + `-Werror` against every vendored header. Exclude `-Wdouble-promotion`: Clang fires it on every `float == doctest::Approx(...)` (**measured**).
 - **MSVC:** `/W4 /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /Zc:inline /EHsc /w14265 /w14062 /w14242 /w14254 /w14287 /w14296 /w14826`.
 
 ### 5.4 Build speed and hardening

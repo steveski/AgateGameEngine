@@ -203,7 +203,8 @@ namespace Onyx {
 		type.Field("Handle", &AssetRegistryEntryDocument::Handle, "The asset's handle, at least 0x10000.").Required();
 		type.Field("Index", &AssetRegistryEntryDocument::Index, "A sub-asset's Index; 0 for a file.").Required();
 		type.Field("Name", &AssetRegistryEntryDocument::Name, "A sub-asset's name; empty for a file.").Required();
-		type.Field("Parent", &AssetRegistryEntryDocument::Parent, "The parent file's handle; null for a file.")
+		type.Field("Parent", &AssetRegistryEntryDocument::Parent,
+				"The handle of the parent file, always a Model; null for a file.")
 			.Required();
 		type.Field("Path", &AssetRegistryEntryDocument::Path, "The registry path; a sub-asset's is its parent's.")
 			.Required();
@@ -303,6 +304,14 @@ namespace Onyx {
 					.Message = fmt::format("The sub-asset {} has the path '{}', not its parent's '{}'",
 						metadata.Handle.ToString(), metadata.Path, parent->second.Path),
 					.Hint = "A sub-asset carries its parent file's path" };
+			}
+			if (parent->second.Type != AssetType::Model)
+			{
+				return Error{ .Code = ErrorCode::InvalidArgument,
+					.Message =
+						fmt::format("The sub-asset {} names '{}', a {}, as its parent: only a Model has sub-assets",
+							metadata.Handle.ToString(), parent->second.Path, GetAssetTypeName(parent->second.Type)),
+					.Hint = "Register sub-assets under the Model file whose import makes them" };
 			}
 			if (!Utils::IsSubAssetKind(metadata.Type))
 			{
@@ -542,6 +551,18 @@ namespace Onyx {
 			return {};
 		}
 
+		// Only a Model file has sub-assets (§2.1), so a file that has some stays a Model
+		if (const auto slots = registry.SubAssets.find(metadata.Handle);
+			metadata.Type != AssetType::Model && slots != registry.SubAssets.end() && !slots->second.empty())
+		{
+			return Error{ .Code = ErrorCode::InvalidArgument,
+				.Message = fmt::format("Replacing the {} '{}' with a {} would leave its {} sub-asset(s) under a file "
+									   "that is no Model: only a Model has sub-assets",
+					GetAssetTypeName(current.Type), current.Path, GetAssetTypeName(metadata.Type),
+					slots->second.size()),
+				.Hint = "Remove the file's sub-assets before it changes its type" };
+		}
+
 		if (metadata.Path != current.Path)
 		{
 			// Checked against every other record, so the file's own path leaves the folded index first, and a
@@ -706,6 +727,16 @@ namespace Onyx {
 					fmt::format("the sub-asset {} has the path '{}', not its parent's '{}'", entry.Handle.ToString(),
 						entry.Path, entries[parent->second].Path),
 					AppendJSONPointer(entryPointer, "Path"), "Export the project again with this build");
+			}
+			// Only a Model has sub-assets (§2.1)
+			if (entries[parent->second].AssetType != AssetType::Model)
+			{
+				return MakeDocumentError(sourceName,
+					fmt::format("the sub-asset {} of '{}' names the {} entry {} as its parent: only a Model has "
+								"sub-assets",
+						entry.Handle.ToString(), entry.Path, GetAssetTypeName(entries[parent->second].AssetType),
+						entry.Parent.ToString()),
+					AppendJSONPointer(entryPointer, "Parent"), "Export the project again with this build");
 			}
 		}
 		return entries;

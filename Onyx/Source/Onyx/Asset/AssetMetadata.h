@@ -85,7 +85,7 @@ namespace Onyx {
 		Onyx::AssetType AssetType = Onyx::AssetType::None;
 		AssetHandle Handle = {};
 		ImportSettings Importer = {};               // The alternative of AssetType (GetDefaultImportSettings)
-		std::vector<SubAssetRecord> SubAssets = {}; // Sorted by Kind name, then Index
+		std::vector<SubAssetRecord> SubAssets = {}; // A Model's only (§2.1); sorted by Kind name, then Index
 	};
 
 	// The enumerator names, index = value (.meta and command names)
@@ -129,8 +129,9 @@ namespace Onyx {
 	JSON SerializeAssetMeta(const AssetMeta& meta);
 	// Reads a parsed .meta document strictly: MigrateDocument (ParseError, VersionTooNew), then every key with its
 	// JSON Pointer. ParseError for a missing, unknown or ill-typed key ("/Importer/ColourSpace" with a suggestion), an
-	// AssetType that is None, and a sub-asset entry whose kind is not Mesh, Material or Texture or whose (Kind, Index)
-	// or non-null handle repeats ("/SubAssets/3/Handle"). Handles are read as written, null and reserved ones included,
+	// AssetType that is None, any sub-asset entry of an AssetType other than Model ("/SubAssets/0": only a Model has
+	// sub-assets, §2.1), and a sub-asset entry whose kind is not Mesh, Material or Texture or whose (Kind, Index) or
+	// non-null handle repeats ("/SubAssets/3/Handle"). Handles are read as written, null and reserved ones included,
 	// and left to the scan (§2.2): the editor re-keys a file with AssetHandle::Generate and a sub-asset with its
 	// first-import handle, warns and rewrites the .meta; the player reports an Error, and the asset is unavailable;
 	// OnyxCooker --meta reports an Error and exits 1. Messages name sourceName. Pure; any thread.

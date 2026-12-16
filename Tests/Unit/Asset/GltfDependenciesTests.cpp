@@ -66,8 +66,12 @@ namespace Onyx {
 			return bytes;
 		}
 
+		// Overwrites the 4 bytes at offset, little-endian. Its REQUIRE stops the case when they lie past the end, so
+		// it is called as a statement, never inside a CHECK; the bound also keeps GCC's -Warray-bounds at -O3 from
+		// reporting a write into an empty vector
 		void WriteUInt32At(std::vector<std::byte>& bytes, size_t offset, uint32_t value)
 		{
+			REQUIRE(offset + 4 <= bytes.size());
 			for (uint32_t index = 0; index < 4; ++index)
 				bytes[offset + index] = static_cast<std::byte>((value >> (8 * index)) & 0xffu);
 		}
