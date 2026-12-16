@@ -132,6 +132,7 @@ namespace Onyx {
 			.Range(0.0, 10.0);
 		type.Field("ShadowNormalBias", &DirectionalLightComponent::ShadowNormalBias,
 				"Offset of shadow lookups along the surface normal.")
+			.Units("texels")
 			.Range(0.0, 10.0);
 	}
 
@@ -172,6 +173,7 @@ namespace Onyx {
 			.Range(0.0, 10.0);
 		type.Field("ShadowNormalBias", &SpotLightComponent::ShadowNormalBias,
 				"Offset of shadow lookups along the surface normal.")
+			.Units("texels")
 			.Range(0.0, 10.0);
 		type.Constraint("InnerConeAngle must be less than OuterConeAngle.", { "InnerConeAngle", "OuterConeAngle" },
 			[](const SpotLightComponent& light) { return light.InnerConeAngle < light.OuterConeAngle; });

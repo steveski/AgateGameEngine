@@ -11,7 +11,8 @@
 // values outside the component rules are clamped as Assets.md §3.2 clamps them at import, with one warning per clamped
 // record naming the node (the Is...Clamped predicates). Its UUIDs follow the redraw rule of Scene::Instantiate (§7): a
 // drawn UUID that is in use in the scene, equals InstantiateOptions::RootID or was drawn earlier in the same call is
-// drawn again. Pure functions of their arguments; any thread.
+// drawn again. The node tree is structure, which the reader guarantees, so a Parent that is no earlier node is a
+// programmer's ModelData, which InstantiateModel asserts. Pure functions of their arguments; any thread.
 namespace Onyx {
 
 	// The Transform of node: Translation and Rotation as stored, and each Scale component whose magnitude is below

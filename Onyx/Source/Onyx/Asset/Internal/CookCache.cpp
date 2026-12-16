@@ -9,6 +9,7 @@
 #include "Onyx/Core/JSONWriter.h"
 #include "Onyx/Platform/FileSystem.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Onyx::Utils {
@@ -84,7 +85,24 @@ namespace Onyx::Utils {
 	void CookCache::SetIdentity(AssetHandle source, const std::optional<Digest256>& identity)
 	{
 		if (const auto attempt = m_Attempts.find(source); attempt != m_Attempts.end())
+		{
 			attempt->second.Identity = identity;
+			attempt->second.Unpublished.clear();
+		}
+	}
+
+	void CookCache::SetUnpublished(AssetHandle source, const Digest256& identity, std::vector<ProductID> products)
+	{
+		const auto attempt = m_Attempts.find(source);
+		if (attempt != m_Attempts.end() && attempt->second.Succeeded && attempt->second.Identity == identity)
+			attempt->second.Unpublished = std::move(products);
+	}
+
+	bool CookCache::IsUnpublished(AssetHandle source, const Digest256& identity, const ProductID& product) const
+	{
+		const CookAttempt* attempt = FindAttempt(source);
+		return attempt != nullptr && attempt->Succeeded && attempt->Identity == identity
+			&& std::ranges::find(attempt->Unpublished, product) != attempt->Unpublished.end();
 	}
 
 	void CookCache::ReconcileAttempt(AssetHandle source, const Digest256& identity)

@@ -101,7 +101,7 @@ namespace Onyx {
 		std::string Documentation = {}; // One sentence: inspector tooltip, schema description, LuaLS
 		FieldKind Kind = FieldKind::Float;
 		FieldKind OptionalKind = FieldKind::Float;  // The wrapped value's kind when Kind is Optional
-		std::string Units = {};                     // "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px" or ""
+		std::string Units = {};                     // The unit's short symbol (FieldBuilder::Units); "" for none
 		std::optional<double> Minimum = {};         // Inclusive (see MinimumExclusive), per vector component
 		std::optional<double> Maximum = {};         // Inclusive, per vector component
 		bool MinimumExclusive = false;              // Minimum is exclusive: "> 0" (Arch §10.3)
@@ -195,7 +195,8 @@ namespace Onyx {
 	class FieldBuilder
 	{
 	public:
-		// The unit shown by the inspector and the schema: "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px"
+		// The unit shown by the inspector and the schema: the short symbol that the design tables give, for example
+		// "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px", "em", "m/s²" or "texels"
 		FieldBuilder& Units(std::string_view units);
 		// Inclusive bounds of Int, UInt, Float, Vec2-4 and Color3/4 (per component), also wrapped in Optional; an
 		// infinite bound leaves that side open (Minimum or Maximum stays empty). Integer fields keep type ∩ range.

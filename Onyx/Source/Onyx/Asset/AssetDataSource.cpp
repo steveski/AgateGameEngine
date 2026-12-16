@@ -360,6 +360,36 @@ namespace Onyx {
 				PendingSubAssetChanges.end(), result.SubAssetChanges.begin(), result.SubAssetChanges.end());
 		}
 
+		// The cache entry of product of the source that mirror describes, whose cook-key sources are sources (§5)
+		std::string GetProductEntryPath(const AssetMeta& mirror, const Utils::ProductID& product,
+			const std::vector<std::optional<Digest256>>& sources) const
+		{
+			const CookKey key = ComputeCookKey(MakeCookKeyInputs(mirror, product.Type, product.Index, sources));
+			return Utils::GetCookedEntryPath(ProjectDirectory, key, product.Type);
+		}
+
+		// After a successful cook of source with the key inputs that mirror, the registry's table, and sources give,
+		// remembers the products that it did not publish, such as the textures of a glTF image that is missing or
+		// undecodable (Assets.md §3.2). The same inputs cook the same products, so until one of them changes a scan
+		// counts these as present and a read as not imported, and neither cooks again (A12). Nothing is remembered when
+		// the source's own product, whose key is the identity, has no entry: the cook then published under other
+		// inputs (a .meta that changed meanwhile), so the next scan must cook again.
+		void RememberUnpublished(
+			AssetHandle source, const AssetMeta& mirror, const std::vector<std::optional<Digest256>>& sources)
+		{
+			// The source's own product comes first
+			const std::vector<Utils::ProductID> products = Utils::GetCookedProducts(mirror);
+			if (!FileSystem::Exists(GetProductEntryPath(mirror, products.front(), sources)))
+				return;
+			std::vector<Utils::ProductID> unpublished;
+			for (size_t index = 1; index < products.size(); index++)
+			{
+				if (!FileSystem::Exists(GetProductEntryPath(mirror, products[index], sources)))
+					unpublished.push_back(products[index]);
+			}
+			Cooks.SetUnpublished(source, ComputeCookIdentity(mirror, sources), std::move(unpublished));
+		}
+
 		Result<Buffer> ReadCookedProduct(
 			const AssetMetadata& source, const Utils::ProductID& product, const AssetRegistry& registry);
 		Result<Buffer> ReadFont(const AssetMetadata& font, const AssetRegistry& registry);
@@ -411,18 +441,21 @@ namespace Onyx {
 		}
 
 		// The editor treats a miss and a corrupt entry alike: one cook per source and key inputs (A12), then a
-		// second read
+		// second read. A product that the last successful cook with these inputs did not publish is not cooked again.
 		const Digest256 identity = ComputeCookIdentity(mirror, sources.GetValue());
-		if (Cooks.HasFailed(source.Handle, identity))
+		if (Cooks.HasFailed(source.Handle, identity) || Cooks.IsUnpublished(source.Handle, identity, product))
 			return MakeNotImportedError(source.Path);
 		const CookResult result = RunCook(source, registry, identity);
 		KeepForNextScan(result);
 		if (!result.Succeeded)
 			return MakeNotImportedError(source.Path);
 		// A rewritten sub-asset table is a key input that the registry learns only with the next scan, which adopts
-		// it; until then this product's key names the old table, so the second read misses
+		// it; until then this product's key names the old table, so the second read misses. An unchanged table is the
+		// registry's, whose products the cook did not publish are remembered.
 		if (!result.SubAssetChanges.empty())
 			Cooks.SetIdentity(source.Handle, std::nullopt);
+		else
+			RememberUnpublished(source.Handle, mirror, sources.GetValue());
 		Result<Buffer> cooked = ReadCookedEntry(entryPath, product.Type);
 		if (!cooked.IsOk() && cooked.GetError().Code == ErrorCode::NotFound)
 			return MakeNotImportedError(source.Path);
@@ -541,15 +574,16 @@ namespace Onyx {
 		}
 		file.Dependencies.assign(std::next(sources.GetValue().begin()), sources.GetValue().end());
 
-		// A product is missing when its entry does not exist; a model whose .meta this scan wrote is cooked at once,
-		// so its sub-assets exist (§2.2)
+		// A product is missing when its entry does not exist, unless the last successful cook with these key inputs
+		// did not publish it (a glTF image that is missing or undecodable cooks no texture, Assets.md §3.2): the same
+		// inputs would cook the same products, so only a change of one of them cooks it again (A12). A model whose
+		// .meta this scan wrote is cooked at once, so its sub-assets exist (§2.2).
 		const Digest256 identity = ComputeCookIdentity(mirror, sources.GetValue());
 		Cooks.ReconcileAttempt(source.Handle, identity);
 		const bool isMissing = (source.Type == AssetType::Model && file.IsMetaWritten)
 			|| std::ranges::any_of(Utils::GetCookedProducts(mirror), [&](const Utils::ProductID& product) {
-				   const CookKey key =
-					   ComputeCookKey(MakeCookKeyInputs(mirror, product.Type, product.Index, sources.GetValue()));
-				   return !FileSystem::Exists(Utils::GetCookedEntryPath(ProjectDirectory, key, product.Type));
+				   return !Cooks.IsUnpublished(source.Handle, identity, product)
+					   && !FileSystem::Exists(GetProductEntryPath(mirror, product, sources.GetValue()));
 			   });
 		if (!isMissing || Cooks.HasFailed(source.Handle, identity))
 			return;
@@ -559,9 +593,15 @@ namespace Onyx {
 		report.SubAssetChanges.insert(
 			report.SubAssetChanges.end(), result.SubAssetChanges.begin(), result.SubAssetChanges.end());
 		// The table is a key input, so a cook that rewrote it is remembered with the new inputs
-		if (UpdateSubAssets(registry, file, result, scan, report.Diagnostics))
+		const bool isTableRead = UpdateSubAssets(registry, file, result, scan, report.Diagnostics);
+		if (isTableRead)
+		{
 			Cooks.SetIdentity(
 				source.Handle, ComputeCookIdentity(Utils::MakeMetaMirror(registry, source), sources.GetValue()));
+		}
+		// The products that a successful cook did not publish, once the registry holds the table that it cooked
+		if (result.Succeeded && (isTableRead || result.SubAssetChanges.empty()))
+			RememberUnpublished(source.Handle, Utils::MakeMetaMirror(registry, source), sources.GetValue());
 	}
 
 	bool ProjectDirectorySource::Implementation::UpdateSubAssets(AssetRegistry& registry, RegisteredFile& file,

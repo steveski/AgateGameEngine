@@ -54,11 +54,13 @@ namespace Onyx {
 					"(U+0000-U+001F, U+007F-U+009F)",
 			.MinimumLength = 1 };
 
-		// Where the value of one read came from, which decides how an unknown asset handle counts (Scene.md §4)
+		// Where the value of one read came from, which decides how an unknown asset handle or physics layer counts
+		// (Scene.md §4, §9)
 		struct ReadOrigin
 		{
 			const JSON* Supplied = nullptr; // The caller's object (FromJSON's value, a merge patch); null in Validate
-			bool IsValidation = false;      // Validate: every unknown handle is a NotFound error
+			bool IsWhole = false;           // FromJSON: the value sets every field, an omitted one to its default
+			bool IsValidation = false;      // Validate: every unknown handle and layer is an error
 		};
 
 		// How a string field is checked after Core's reader (Scene.md §3.3)
@@ -197,6 +199,15 @@ namespace Onyx {
 			return found != supplied->end() && !found->is_null();
 		}
 
+		// Whether the caller's input sets the field key: a whole value sets every field, and a merge patch the keys
+		// that it holds, null included, since null resets a field to its default
+		bool IsFieldSet(const ReadOrigin& origin, const std::string& key)
+		{
+			if (origin.IsWhole)
+				return true;
+			return origin.Supplied != nullptr && origin.Supplied->is_object() && origin.Supplied->contains(key);
+		}
+
 		// The object that the caller's object holds at key, or nullptr
 		const JSON* FindSuppliedObject(const JSON* supplied, const std::string& key)
 		{
@@ -238,8 +249,13 @@ namespace Onyx {
 			return hint;
 		}
 
-		// RigidBody.Layer names one of the project's physics layers (Design/Scene.md §9): a load error otherwise
-		bool CheckPhysicsLayer(std::string_view layer, const std::string& pointer, SceneReadContext& context)
+		// RigidBody.Layer names one of the project's physics layers (Design/Scene.md §9). An unknown layer is an error
+		// with the context code in Validate, under ParseError (a load error, Physics.md's failure table) and, under
+		// InvalidArgument, where the caller's input sets Layer (isSet). A layer that the component already held is
+		// kept with a NotFound warning instead, so it never fails an unrelated patch, as decision Q-n keeps a held
+		// asset handle; physics treats it as Default.
+		bool CheckPhysicsLayer(std::string_view layer, const std::string& pointer, bool isSet, const ReadOrigin& origin,
+			SceneReadContext& context)
 		{
 			if (std::find(context.PhysicsLayers.begin(), context.PhysicsLayers.end(), layer)
 				!= context.PhysicsLayers.end())
@@ -247,21 +263,33 @@ namespace Onyx {
 			const std::vector<std::string_view> layers(context.PhysicsLayers.begin(), context.PhysicsLayers.end());
 			std::string message =
 				fmt::format("RigidBody.Layer names the physics layer '{}', which the project does not define", layer);
-			if (const std::optional<std::string_view> closest = FindClosestName(layer, layers); closest.has_value())
-				message += fmt::format("; did you mean '{}'?", *closest);
 			std::string hint = layers.empty()
 				? std::string("The project defines no physics layers")
 				: fmt::format(
 					  "The project's physics layers are {} (ProjectSettings Physics.Layers)", JoinNames(layers));
+			if (!origin.IsValidation && context.Code == ErrorCode::InvalidArgument && !isSet)
+			{
+				message += "; the layer is kept and physics treats it as Default until the project defines it";
+				AddWarning(context,
+					Error{ .Code = ErrorCode::NotFound,
+						.Message = std::move(message),
+						.Pointer = pointer,
+						.Hint = std::move(hint) });
+				return true;
+			}
+			if (const std::optional<std::string_view> closest = FindClosestName(layer, layers); closest.has_value())
+				message += fmt::format("; did you mean '{}'?", *closest);
 			AddError(context,
 				Error{
 					.Code = context.Code, .Message = std::move(message), .Pointer = pointer, .Hint = std::move(hint) });
 			return false;
 		}
 
-		// The string rule of one string of field (Scene.md §3.3); a layer must also be one of the project's
+		// The string rule of one string of field (Scene.md §3.3); a layer must also be one of the project's, where
+		// isSet and origin decide how an unknown one counts
 		bool CheckString(const TypeInfo& type, const FieldInfo& field, std::string_view text,
-			const std::string& subject, const std::string& pointer, SceneReadContext& context)
+			const std::string& subject, const std::string& pointer, bool isSet, const ReadOrigin& origin,
+			SceneReadContext& context)
 		{
 			const StringRuleKind kind = GetStringRuleKind(type, field);
 			Result<void> checked;
@@ -284,7 +312,7 @@ namespace Onyx {
 				return false;
 			}
 			if (kind == StringRuleKind::PhysicsLayer)
-				return CheckPhysicsLayer(text, pointer, context);
+				return CheckPhysicsLayer(text, pointer, isSet, origin, context);
 			return true;
 		}
 
@@ -344,7 +372,7 @@ namespace Onyx {
 				{
 					case FieldKind::String:
 						isValid = CheckString(type, field, *static_cast<const std::string*>(member), subject,
-									  fieldPointer, context)
+									  fieldPointer, IsFieldSet(origin, field.Name), origin, context)
 							&& isValid;
 						break;
 					case FieldKind::StringList:
@@ -353,7 +381,8 @@ namespace Onyx {
 							const auto* text =
 								static_cast<const std::string*>(field.List->GetConstElement(member, index));
 							isValid = CheckString(type, field, *text, fmt::format("{}[{}]", subject, index),
-										  AppendJSONPointer(fieldPointer, index), context)
+										  AppendJSONPointer(fieldPointer, index), IsFieldSet(origin, field.Name),
+										  origin, context)
 								&& isValid;
 						}
 						break;
@@ -776,7 +805,8 @@ namespace Onyx {
 					isValid = false;
 				}
 			}
-			std::optional<T> read = ReadComponentValue<T>(value, pointer, ReadOrigin{ .Supplied = &value }, context);
+			std::optional<T> read =
+				ReadComponentValue<T>(value, pointer, ReadOrigin{ .Supplied = &value, .IsWhole = true }, context);
 			if (!isValid || !read.has_value())
 				return false;
 			StoreComponent<T>(entity, std::move(*read));

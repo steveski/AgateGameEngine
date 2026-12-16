@@ -25,8 +25,9 @@ namespace Onyx {
 
 // The cook cache of a project directory (Design/Assets.md §5, §6): the entry paths, and the .meta mirror and product
 // list that keys come from, plus what this process remembers about cooks (A12): the last cook or validation of each
-// source file, the digests of the fonts that a validation accepted (Q-c) and the glTF dependency lists of model
-// sources. 3.1 never writes or deletes a cache entry; the cook function does. Module-private (Arch D28); main thread.
+// source file with the products that a successful cook did not publish, the digests of the fonts that a validation
+// accepted (Q-c) and the glTF dependency lists of model sources. 3.1 never writes or deletes a cache entry; the cook
+// function does. Module-private (Arch D28); main thread.
 namespace Onyx::Utils {
 
 	// One product of a cooked source (§5): the source's own, or one of its sub-assets'
@@ -34,6 +35,8 @@ namespace Onyx::Utils {
 	{
 		AssetType Type = AssetType::None;
 		uint32_t Index = 0; // 0 for the file's own product; the sub-asset Index otherwise
+
+		bool operator==(const ProductID& other) const = default;
 	};
 
 	// "<projectDirectory>/.onyx/Cache/Cooked/<ToHex(key)><GetCookedExtension(productType)>", the entry that
@@ -58,6 +61,10 @@ namespace Onyx::Utils {
 		std::optional<Digest256> Identity = {};
 		bool Succeeded = false;
 		std::vector<AssetDiagnostic> Diagnostics = {};
+		// The products of the .meta table that a successful cook with Identity did not publish, such as the textures
+		// of a glTF image that is missing or undecodable (Design/Assets.md §3.2): the same key inputs cook the same
+		// products, so these stay unpublished until a key input changes. Empty until SetUnpublished.
+		std::vector<ProductID> Unpublished = {};
 	};
 
 	// What one data source remembers about its cooks
@@ -72,8 +79,14 @@ namespace Onyx::Utils {
 		bool HasFailed(AssetHandle source, const Digest256& identity) const;
 		// Remembers an attempt of source, replacing the previous one
 		void RecordAttempt(AssetHandle source, CookAttempt attempt);
-		// Sets the identity of the remembered attempt of source; nothing when there is none
+		// Sets the identity of the remembered attempt of source and forgets its unpublished products, which belong to
+		// the identity it had; nothing when there is none
 		void SetIdentity(AssetHandle source, const std::optional<Digest256>& identity);
+		// Sets the unpublished products of the remembered attempt of source when it is a successful one with identity;
+		// nothing otherwise
+		void SetUnpublished(AssetHandle source, const Digest256& identity, std::vector<ProductID> products);
+		// True when the last attempt of source succeeded with identity and did not publish product
+		bool IsUnpublished(AssetHandle source, const Digest256& identity, const ProductID& product) const;
 		// Reconciles the attempt of source with identity, the key inputs that a scan found: an attempt without known
 		// inputs adopts them, and one made with other inputs is forgotten, so a failed cook runs again (A12) and the
 		// diagnostics of a successful one, which no longer describe the source, give way to a cache hit's none

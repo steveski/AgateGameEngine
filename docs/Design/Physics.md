@@ -467,7 +467,7 @@ and never hashed.
 | `MaxBodies` reached | Environment | `Unsupported`; the entity runs without a body; one error per world |
 | `EPhysicsUpdateError` | Environment | One warning per flag per world |
 | Non-finite or out-of-range script or RPC values | Data | Bindings raise a Lua error, commands return `InvalidArgument`. `PhysicsWorld` also ignores non-finite input with one error per world, since Jolt would poison the island |
-| Unknown layer name, six locked axes, non-convex trigger written at runtime | Data | Rejected by the component setter as at load (Scene.md, Arch §10.3); the bridge treats an unknown layer as `Default` |
+| Unknown layer name, six locked axes, non-convex trigger written at runtime | Data | Rejected by the component setter as at load (Scene.md, Arch §10.3); the bridge treats an unknown layer as `Default`. A command or Lua write that leaves `Layer` alone keeps a layer that the body already held, which the project no longer defines, with a `NotFound` warning, and `project.validate` lists the entity (Scene.md §4; docs/Decisions.md, WP 3.4, V-ab) |
 | Invalid handle, call during `Step`, wrong thread | Programmer | `OX_CORE_ASSERT`; no-op in Dist |
 | Jolt assert (Debug) | Programmer | Critical log with file and line, then the assert failure path |
 

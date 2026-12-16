@@ -318,12 +318,24 @@ frames than declared; a FLAC whose non-zero STREAMINFO total exceeds the decoded
 fails to decode before its end; an Ogg Vorbis stream whose last page lacks the end-of-stream flag, or that fails to
 decode before it; and a clip without frames. For a FLAC total of 0, miniaudio reports no early end: its FLAC decoder
 ends a stream at a cut or damaged frame without an error, and it skips a frame that fails its CRC and decodes on
-(`miniaudio.h:88650-88669`). So `ProbeAudioClip` checks such a file's last frame itself, found by its sync code and
-header CRC-8: its CRC-16 footer has to match at the end of the file, and the decoded frames have to reach that frame's
-last sample. A total-0 stream with a skipped frame thus falls short and is `ParseError`, as a stream with a total is (a
-damaged last frame fails its own footer), and so is a complete total-0 stream that trailing bytes follow, such as an
-appended ID3v1 tag; WP 3.2 tests both (docs/Decisions.md, 3.amend-5, Q-h and Q-t). Clip edits during play do not affect
-the running world.
+(`miniaudio.h:88650-88669`). So `ProbeAudioClip` finds such a stream's last frame itself: the last offset where a valid
+frame header starts (sync code, header CRC-8, and codes consistent with STREAMINFO) and from which the CRC-16 to the
+end of the file matches. Walking back from the end with the reverse CRC-16 (x^-1 is 0xC002 for the FLAC polynomial)
+checks each candidate offset in O(1). The decoded frames have to reach that frame's last sample. A total-0 stream with
+a skipped frame thus falls short and is `ParseError`, as a stream with a total is (a damaged last frame fails its own
+footer), and so is a complete total-0 stream that trailing bytes follow, such as an appended ID3v1 tag; WP 3.2 tests
+both (docs/Decisions.md, 3.amend-5, Q-h and Q-t; WP 3.2, U-c).
+
+**Containers.** `ProbeAudioClip` picks the container by its magic and reads the container's own structure before it
+decodes, since miniaudio's decoders clamp or skip what they cannot read, and it decodes each container with its own
+decoder forced: a WAV is little-endian RIFF/WAVE only (RIFX, RF64 and Wave64 are `ParseError`), with every chunk up to
+and including the data chunk inside the file; an Ogg file holds one logical stream of whole pages with valid CRCs, the
+beginning-of-stream flag on the first page only, the end-of-stream flag on the last page only, gap-free sequence
+numbers and no bytes after the last page, and its decoded frames must reach the last page's granule position, so a
+stream cut from a live one, whose granule positions start at an offset, is refused as short; a FLAC stream may follow
+ID3v2 tags, as dr_flac reads it. Any other data, MP3 included, is `ParseError` "no decoder accepts the data" (Arch
+D42). A synthetic MS ADPCM WAV, whose fact chunk declares its length, proves the declared-length check for WAV
+(docs/Decisions.md, WP 3.2, U-d). Clip edits during play do not affect the running world.
 
 ## 7. `AudioSystem` bridge
 

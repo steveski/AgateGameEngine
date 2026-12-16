@@ -386,7 +386,7 @@ struct FieldInfo // Generic code reaches the member through Offset + Kind (+ Val
 	std::string Name = {}, Documentation = {}; // PascalCase key = Lua property = C++ member; one-sentence doc
 	FieldKind Kind = FieldKind::Float;
 	FieldKind OptionalKind = FieldKind::Float; // Kind of the wrapped value when Kind is Optional
-	std::string Units = {};                    // "m", "kg", "deg", "s", "lux", "cd", "cd/m²", "EV", "px" or empty
+	std::string Units = {};                    // The unit's short symbol (FieldBuilder::Units below); "" for none
 	std::optional<double> Minimum = {}, Maximum = {}; // Inclusive, per component; MinimumExclusive: "> 0" (Arch §10.3)
 	bool MinimumExclusive = false, Required = false;  // Required: a missing key is an error (command params)
 	std::optional<uint32_t> MinimumLength = {}, MaximumLength = {}; // Code points; per element for StringList
@@ -422,10 +422,11 @@ public:
 	TypeBuilder& Constraint(std::string_view rule, std::initializer_list<std::string_view> fields,
 		bool (*isValid)(const T&));
 };
-// FieldBuilder (each returns *this): Units(text), Range(min, max) (an infinite bound leaves that side open),
-// MinimumExclusive(), Length(min, max) (code points; per element for StringList), Count(min, max), Unique(), Color(),
-// AssetType(name), Synonyms({…}), Required(). Kind, enum names and struct types come from the member type; a modifier
-// that does not fit the kind asserts.
+// FieldBuilder (each returns *this): Units(text) (the short symbol that the design tables give, for example "m", "kg",
+// "deg", "s", "lux", "cd", "cd/m²", "EV", "px", "em", "m/s²" or "texels"; docs/Decisions.md, WP 3.4, V-ae),
+// Range(min, max) (an infinite bound leaves that side open), MinimumExclusive(), Length(min, max) (code points; per
+// element for StringList), Count(min, max), Unique(), Color(), AssetType(name), Synonyms({…}), Required(). Kind, enum
+// names and struct types come from the member type; a modifier that does not fit the kind asserts.
 template<typename T>
 void DescribeType(TypeBuilder<T>& type); // Specialization declared next to T, defined in its .cpp (Arch §10.1)
 template<typename E>

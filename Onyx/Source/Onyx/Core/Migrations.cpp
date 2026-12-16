@@ -47,8 +47,8 @@ namespace Onyx {
 					fmt::format("{} must be a JSON object, not {}", sourceName, Utils::DescribeJSONType(document)) };
 		}
 
-		// The keys are looked up in the object's own map, whose iterators always point at a value (nlohmann's
-		// iterator can also stand for a primitive, which GCC's -Wnull-dereference cannot rule out at -O3)
+		// The keys are looked up in the object's own map, whose iterators always point at a member, while nlohmann's
+		// own iterator can also stand for a primitive
 		const JSON::object_t& object = document.get_ref<const JSON::object_t&>();
 		const auto typeMember = object.find(TypeKey);
 		if (typeMember == object.end())

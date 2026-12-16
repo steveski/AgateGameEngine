@@ -37,11 +37,13 @@ namespace Onyx {
 
 		// Brings registry up to date with the data (§2.2 scan rules, §6 Refresh): registers, replaces and removes file
 		// and sub-asset records (built-ins are the manager's and stay untouched), and where a cook function exists
-		// cooks what is missing and validates every new or changed Font and Script file through it. Without a cook
-		// function (the player) it computes no cook keys and checks no glTF bytes, so a broken model surfaces only when
-		// it is read. Reports every change, diagnostic and sub-asset change sorted by path, the diagnostics and
-		// sub-asset changes of the cooks and validations that reads started since the previous Scan included, once
-		// each. Logs nothing: AssetManager logs the report.
+		// cooks what is missing and validates every new or changed Font and Script file through it. A product that
+		// the last successful cook in this process with the same key inputs did not publish (a glTF image that is
+		// missing or undecodable cooks no texture, §3.2) is not missing: only a change of a key input cooks it again
+		// (A12). Without a cook function (the player) it computes no cook keys and checks no glTF bytes, so a broken
+		// model surfaces only when it is read. Reports every change, diagnostic and sub-asset change sorted by path,
+		// the diagnostics and sub-asset changes of the cooks and validations that reads started since the previous
+		// Scan included, once each. Logs nothing: AssetManager logs the report.
 		virtual AssetRefreshReport Scan(AssetRegistry& registry) = 0;
 		// The runtime bytes of a registered asset: the cooked product of a cooked type and of a glTF Material sub-asset
 		// (its .oxmat cache entry), the file itself for an authored Material (.oxmat file), Prefab, Scene, Script and
@@ -51,17 +53,18 @@ namespace Onyx {
 		// .oxenv, .oxmodel and .oxclip, the strict DeserializeMaterial for .oxmat. Where a cook function exists (the
 		// editor), a missing or corrupt entry is a miss: one cook per source and key inputs (A12), then a second
 		// read; that cook logs nothing, and its diagnostics and sub-asset changes go into the next Scan's report. A
-		// cook that rewrites the sub-asset table rewrites the .meta, but registry, const here, learns the table only
-		// at the next Scan, so until then the product's key names the old table and the second read misses.
+		// product that the last successful cook in this process with the same key inputs did not publish is not cooked
+		// again. A cook that rewrites the sub-asset table rewrites the .meta, but registry, const here, learns the
+		// table only at the next Scan, so until then the product's key names the old table and the second read misses.
 		// NotFound "<path>: not imported: run asset.refresh" when a product is missing and cannot be cooked, its cook
-		// failed or the second read missed, InvalidArgument for a type without runtime bytes (Other, built-ins made
-		// by code), ParseError for a corrupt entry without a cook function (the player), IOError when reading fails. A
-		// project font passes a gate where a cook function exists: its bytes are served only when their SHA-256 equals
-		// the SourceDigest of a successful validation in this process; otherwise one validation runs (A12) and the
-		// file is read again, and bytes that still match no validated digest give that NotFound, so stb_truetype never
-		// sees bytes that skipped or failed the checks, even when the file changes between the check and the read.
-		// Without a cook function (the player running a project directory) a font is served as read, unvalidated (the
-		// accepted risk of §14). Logs nothing.
+		// failed, the last successful cook with its key inputs did not publish it or the second read missed,
+		// InvalidArgument for a type without runtime bytes (Other, built-ins made by code), ParseError for a corrupt
+		// entry without a cook function (the player), IOError when reading fails. A project font passes a gate where a
+		// cook function exists: its bytes are served only when their SHA-256 equals the SourceDigest of a successful
+		// validation in this process; otherwise one validation runs (A12) and the file is read again, and bytes that
+		// still match no validated digest give that NotFound, so stb_truetype never sees bytes that skipped or failed
+		// the checks, even when the file changes between the check and the read. Without a cook function (the player
+		// running a project directory) a font is served as read, unvalidated (the accepted risk of §14). Logs nothing.
 		virtual Result<Buffer> ReadRuntimeData(const AssetMetadata& metadata, const AssetRegistry& registry) = 0;
 		// GUI editor hot reload (§6, Arch §9.3): stats the registered files, .meta files and directories under Assets/
 		// round-robin for about budgetMilliseconds (a monotonic clock; never simulation state) and returns true when

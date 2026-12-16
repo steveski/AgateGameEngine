@@ -823,17 +823,130 @@ namespace Onyx {
 			REQUIRE(isProjectStored);
 			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Debris");
 
-			// Patches and Validate apply the same rule
-			SceneReadContext patch;
-			const bool isPatched =
-				rigidBody.ApplyMergePatch(entity, ParseDocument(R"({"Mass": 2})"), "/Components/RigidBody", patch);
-			CHECK_FALSE(isPatched);
-			CHECK(HasDiagnosticAt(patch.Diagnostics.Errors, LayerPointer));
+			// A layer that the component already held: a command's patch that does not set Layer applies with one
+			// warning (InvalidArgument), while a document or undo restore (ParseError) and Validate still fail on it
+			SceneReadContext command;
+			command.Code = ErrorCode::InvalidArgument;
+			const bool isCommandPatched =
+				rigidBody.ApplyMergePatch(entity, ParseDocument(R"({"Mass": 2})"), "/Components/RigidBody", command);
+			REQUIRE(isCommandPatched);
+			CHECK(command.Diagnostics.Errors.empty());
+			REQUIRE(command.Diagnostics.Warnings.size() == 1);
+			CHECK(command.Diagnostics.Warnings[0].Code == ErrorCode::NotFound);
+			CHECK(command.Diagnostics.Warnings[0].Pointer == LayerPointer);
+			CHECK(command.Diagnostics.Warnings[0].Message.find("'Debris'") != std::string::npos);
+			CHECK(entity.GetComponent<RigidBodyComponent>().Mass == 2.0f);
+			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Debris");
+			SceneReadContext restore;
+			const bool isRestored =
+				rigidBody.ApplyMergePatch(entity, ParseDocument(R"({"Mass": 3})"), "/Components/RigidBody", restore);
+			CHECK_FALSE(isRestored);
+			CHECK(HasDiagnosticAt(restore.Diagnostics.Errors, LayerPointer, ErrorCode::ParseError));
+			CHECK(entity.GetComponent<RigidBodyComponent>().Mass == 2.0f);
 			SceneReadContext validation;
 			ComponentRegistry::Validate(entity, validation);
 			CHECK(HasDiagnosticAt(validation.Diagnostics.Errors, LayerPointer));
 			ComponentRegistry::Validate(entity, project);
 			CHECK(project.Diagnostics.Errors.empty());
+		}
+
+		TEST_CASE(
+			"ComponentRegistry: with InvalidArgument an unknown RigidBody.Layer fails only where the input supplies "
+			"it")
+		{
+			// Commands and Lua read with InvalidArgument (Scene.md section 4, as decision Q-n treats asset handles): a
+			// layer that the context's PhysicsLayers lack fails where the caller's input supplies Layer, which every
+			// FromJSON payload does and a patch does when it sets Layer, null included; a layer that the component
+			// already held only warns, so it never fails an unrelated patch
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			Entity entity = scene.CreateEntity("Crate", generator.Next());
+			entity.AddComponent<RigidBodyComponent>(RigidBodyComponent{ .Layer = "Debris" });
+			const auto makeContext = [](ErrorCode code, std::vector<std::string> layers) {
+				SceneReadContext context;
+				context.PhysicsLayers = std::move(layers);
+				context.Code = code;
+				return context;
+			};
+			const std::vector<std::string> projectLayers = { "Default", "Player" };
+			constexpr std::string_view LayerPointer = "/Components/RigidBody/Layer";
+
+			// A components patch that leaves Layer out applies, and the held layer only warns
+			const JSON massPatch = ParseDocument(R"({"RigidBody": {"Mass": 2}})");
+			SceneReadContext mass = makeContext(ErrorCode::InvalidArgument, projectLayers);
+			const bool isMassApplied = ComponentRegistry::ApplyComponentsPatch(entity, massPatch, "/Components", mass);
+			REQUIRE(isMassApplied);
+			CHECK(mass.Diagnostics.Errors.empty());
+			REQUIRE(mass.Diagnostics.Warnings.size() == 1);
+			CHECK(mass.Diagnostics.Warnings[0].Code == ErrorCode::NotFound);
+			CHECK(mass.Diagnostics.Warnings[0].Pointer == LayerPointer);
+			CHECK(mass.Diagnostics.Warnings[0].Hint.find("Default and Player") != std::string::npos);
+			CHECK(entity.GetComponent<RigidBodyComponent>().Mass == 2.0f);
+			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Debris");
+
+			// A patch that sets an unknown layer fails at its pointer with a suggestion and changes nothing
+			const JSON typoPatch = ParseDocument(R"({"RigidBody": {"Layer": "Plyer", "Mass": 3}})");
+			SceneReadContext typo = makeContext(ErrorCode::InvalidArgument, projectLayers);
+			const bool isTypoApplied = ComponentRegistry::ApplyComponentsPatch(entity, typoPatch, "/Components", typo);
+			CHECK_FALSE(isTypoApplied);
+			REQUIRE(typo.Diagnostics.Errors.size() == 1);
+			CHECK(typo.Diagnostics.Errors[0].Code == ErrorCode::InvalidArgument);
+			CHECK(typo.Diagnostics.Errors[0].Pointer == LayerPointer);
+			CHECK(typo.Diagnostics.Errors[0].Message.find("did you mean 'Player'?") != std::string::npos);
+			CHECK(typo.Diagnostics.Warnings.empty());
+			CHECK(entity.GetComponent<RigidBodyComponent>().Mass == 2.0f);
+			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Debris");
+
+			// Documents and undo restores (ParseError) and Validate under either code still fail on the held layer
+			SceneReadContext restore = makeContext(ErrorCode::ParseError, projectLayers);
+			const bool isRestored = ComponentRegistry::ApplyComponentsPatch(entity, massPatch, "/Components", restore);
+			CHECK_FALSE(isRestored);
+			REQUIRE(restore.Diagnostics.Errors.size() == 1);
+			CHECK(restore.Diagnostics.Errors[0].Code == ErrorCode::ParseError);
+			CHECK(restore.Diagnostics.Errors[0].Pointer == LayerPointer);
+			for (const ErrorCode code : { ErrorCode::ParseError, ErrorCode::InvalidArgument })
+			{
+				INFO("code: ", GetErrorCodeName(code));
+				SceneReadContext validation = makeContext(code, projectLayers);
+				ComponentRegistry::Validate(entity, validation);
+				REQUIRE(validation.Diagnostics.Errors.size() == 1);
+				CHECK(validation.Diagnostics.Errors[0].Code == code);
+				CHECK(validation.Diagnostics.Errors[0].Pointer == LayerPointer);
+			}
+
+			// null resets Layer to Default, so such a patch sets Layer: it fails where the context lacks Default
+			const JSON resetPatch = ParseDocument(R"({"RigidBody": {"Layer": null}})");
+			SceneReadContext reset = makeContext(ErrorCode::InvalidArgument, { "Debris" });
+			const bool isReset = ComponentRegistry::ApplyComponentsPatch(entity, resetPatch, "/Components", reset);
+			CHECK_FALSE(isReset);
+			CHECK(HasDiagnosticAt(reset.Diagnostics.Errors, LayerPointer, ErrorCode::InvalidArgument));
+			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Debris");
+
+			// A component that a patch adds supplies its whole value, a Layer left at its default included
+			Entity barrel = scene.CreateEntity("Barrel", generator.Next());
+			const JSON addPatch = ParseDocument(R"({"RigidBody": {"Mass": 5}})");
+			SceneReadContext added = makeContext(ErrorCode::InvalidArgument, { "Player" });
+			const bool isAdded = ComponentRegistry::ApplyComponentsPatch(barrel, addPatch, "/Components", added);
+			CHECK_FALSE(isAdded);
+			REQUIRE(added.Diagnostics.Errors.size() == 1);
+			CHECK(added.Diagnostics.Errors[0].Pointer == LayerPointer);
+			CHECK(added.Diagnostics.Errors[0].Message.find("'Default'") != std::string::npos);
+			CHECK_FALSE(barrel.HasComponent<RigidBodyComponent>());
+
+			// A patch that sets a known layer applies without a warning, and later patches find nothing to report
+			const JSON playerPatch = ParseDocument(R"({"RigidBody": {"Layer": "Player"}})");
+			SceneReadContext player = makeContext(ErrorCode::InvalidArgument, projectLayers);
+			const bool isPlayerSet =
+				ComponentRegistry::ApplyComponentsPatch(entity, playerPatch, "/Components", player);
+			REQUIRE(isPlayerSet);
+			CHECK(player.Diagnostics.Errors.empty());
+			CHECK(player.Diagnostics.Warnings.empty());
+			CHECK(entity.GetComponent<RigidBodyComponent>().Layer == "Player");
+			SceneReadContext after = makeContext(ErrorCode::InvalidArgument, projectLayers);
+			const bool isAfterApplied =
+				ComponentRegistry::ApplyComponentsPatch(entity, massPatch, "/Components", after);
+			REQUIRE(isAfterApplied);
+			CHECK(after.Diagnostics.Warnings.empty());
 		}
 
 		TEST_CASE("ComponentRegistry: paths become handles, wrong types fail and only handles pass without a registry")

@@ -12,7 +12,9 @@ namespace Onyx {
 	// Creation callbacks may arrive while a runtime step iterates, so they only record work for the owning step.
 	// Spans and entities are valid for the duration of the call only. Entities that Instantiate, DuplicateEntity or
 	// InstantiateModel create are announced once, complete, by OnEntitiesCreated: no other callback names them before
-	// it (Design/Scene.md §5.3, §7).
+	// it (Design/Scene.md §5.3, §7). While ComponentRegistry::ApplyComponentsPatch notifies, an observer must not add
+	// or remove components of the entity being patched: the patch was validated without them, so doing so is a
+	// programmer error (AddComponent's one-collider rule asserts).
 	class SceneObserver
 	{
 	public:

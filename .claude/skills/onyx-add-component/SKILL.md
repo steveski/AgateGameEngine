@@ -14,10 +14,14 @@ allowlist, so a skipped step fails a test or a gate. `<Name>` below is the compo
    property and the automation name; field names equal member names; PascalCase with the acronyms of
    `Scripts/Acronyms.json` upper case. A member named like its enum type takes the qualified type:
    `Onyx::BodyType BodyType = Onyx::BodyType::Dynamic;` (GCC rejects the unqualified form).
-2. `Onyx/Source/Onyx/Scene/Components.h` is a frozen header, and Arch, `docs/Design/Scene.md`, `docs/Decisions.md`
-   and `docs/Requirements.md` are shared: a WP never edits them. Ask the orchestrator for an amendment with the exact
-   text and the owned-file changes it needs to build, because an `AllComponents` entry without its `DescribeType`
-   does not link and the law test's `static_assert` fails until step 4 lands.
+2. `Onyx/Source/Onyx/Scene/Components.h` is a frozen header. As `AGENTS.md` says, frozen headers, target
+   `CMakeLists.txt` files and shared files (`AGENTS.md`, `CLAUDE.md`, `docs/Decisions.md`, `docs/Requirements.md` and
+   the registration points of Roadmap §0) change only through an `N.0`, an orchestrator amendment `N.amend-<k>` or
+   their named owner; a WP that needs such a change stops and asks. A new or changed component therefore lands as one
+   orchestrator amendment that carries every change it needs to build and pass the gate, the component's
+   `DescribeType` in `ComponentTypes.cpp`, `NonDefaultValues` and the component law's lists included, because an
+   `AllComponents` entry without its `DescribeType` does not link. Ask the orchestrator for it with the exact text of
+   every change, the documents of step 1 included.
 3. Defaults satisfy every range and cross-field rule. Every data entry path validates before storing (documents,
    merge patches, Lua writes, commands); engine C++ that writes fields directly keeps the rules. Bad data is a
    `Result` error with a JSON Pointer and one log line, never an assert (Arch D33).

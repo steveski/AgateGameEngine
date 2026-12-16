@@ -117,18 +117,8 @@ static_assert(LUA_VERSION_RELEASE_NUM == 50409, "sol2 was compiled against a Lua
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/build_info.h>
 
-// asio, standalone. GCC (16.2, -O2 and above) reports -Wnull-dereference in asio's scheduler
-// (asio/detail/impl/scheduler.ipp:356) once io_context::run is inlined into a function of a file that is no system
-// header, although asio's directory is a system include directory: that middle-end warning honours the diagnostic state
-// at its location, which this pragma sets for the asio headers alone. Clang reports nothing.
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wnull-dereference"
-#endif
+// asio, standalone.
 #include <asio.hpp>
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
 
 // doctest, last: its short macro names (CHECK, INFO, ...) must not meet another library's headers.
 #include <doctest/doctest.h>

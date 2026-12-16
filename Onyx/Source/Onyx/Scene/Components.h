@@ -214,7 +214,8 @@ namespace Onyx {
 	// elements draw sorted by (SortOrder, scene order).
 	struct UITextComponent
 	{
-		std::string Text = {};                               // Text to draw; \n starts a new line.
+		// Text to draw; \n starts a new line, and no other control character (U+0000-U+001F, U+007F-U+009F) is allowed.
+		std::string Text = {};
 		AssetHandle Font = BuiltinAssets::DefaultFont;       // Font used to render the text.
 		float FontSize = 32.0f;                              // Em size in reference pixels.
 		glm::vec4 Color = { 1.0f, 1.0f, 1.0f, 1.0f };        // Text color and opacity.
@@ -254,13 +255,14 @@ namespace Onyx {
 	{
 		// Static never moves; Dynamic is simulated; Kinematic follows its Transform.
 		Onyx::BodyType BodyType = Onyx::BodyType::Dynamic;
-		float Mass = 1.0f;                                    // Mass of a dynamic body.
-		float Friction = 0.5f;                                // Friction coefficient of the body's surfaces.
-		float Restitution = 0.0f;                             // Bounciness: 0 absorbs impacts, 1 keeps all energy.
-		float LinearDamping = 0.05f;                          // Linear velocity damping c in dv/dt = −c·v.
-		float AngularDamping = 0.05f;                         // Angular velocity damping c in dω/dt = −c·ω.
-		float GravityFactor = 1.0f;                           // Multiplier on the project gravity.
-		std::string Layer = "Default";                        // Physics layer name from ProjectSettings.
+		float Mass = 1.0f;            // Mass of a dynamic body.
+		float Friction = 0.5f;        // Friction coefficient of the body's surfaces.
+		float Restitution = 0.0f;     // Bounciness: 0 absorbs impacts, 1 keeps all energy.
+		float LinearDamping = 0.05f;  // Linear velocity damping c in dv/dt = −c·v.
+		float AngularDamping = 0.05f; // Angular velocity damping c in dω/dt = −c·ω.
+		float GravityFactor = 1.0f;   // Multiplier on the project gravity.
+		// Physics layer name from ProjectSettings; no control characters (U+0000-U+001F, U+007F-U+009F).
+		std::string Layer = "Default";
 		glm::bvec3 LockTranslation = { false, false, false }; // Prevents motion along the world X, Y and Z axes.
 		glm::bvec3 LockRotation = { false, false, false };    // Prevents rotation about the world X, Y and Z axes.
 		bool ContinuousCollision = false; // Sweeps fast bodies so they cannot tunnel through thin geometry.
@@ -354,7 +356,9 @@ namespace Onyx {
 	// Each tag is 1-64 code points of UTF-8 without control characters (Scene::ValidateTag).
 	struct TagComponent
 	{
-		std::vector<std::string> Tags = {}; // Labels found by Scene.FindAllWithTag and scene.query; unique per entity.
+		// Labels found by Scene.FindAllWithTag and scene.query; unique per entity, without control characters
+		// (U+0000-U+001F, U+007F-U+009F).
+		std::vector<std::string> Tags = {};
 	};
 
 	// A compile-time list of component types

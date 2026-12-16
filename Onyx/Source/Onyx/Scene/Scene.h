@@ -100,7 +100,9 @@ namespace Onyx {
 		// capacity and the refusal of a parent that is being destroyed as for Instantiate. model is data, so each of
 		// its records is checked again and never asserted on (ModelInstantiation.h): a name that ValidateEntityName
 		// rejects becomes "Node <i>", i being the node's index in ModelData, and light and camera values outside the
-		// component rules are clamped, with one warning per clamped record naming the node. Asserts a valid rootName.
+		// component rules are clamped, with one warning per clamped record naming the node. Asserts a valid rootName
+		// and the node tree, which the .oxmodel reader guarantees: a Parent that is no earlier node is a programmer's
+		// ModelData, whose node goes under the root where asserts are compiled out (§8).
 		Entity InstantiateModel(
 			const ModelData& model, const std::string& rootName, Entity parent, const InstantiateOptions& options);
 

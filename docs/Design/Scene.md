@@ -110,6 +110,10 @@ nested overrides (Arch §1); additive or streamed scenes; EnTT groups, snapshots
 | `AudioListener` | — | The first active one in scene order; none = the primary camera listens |
 | `Tag` | `Tags` string[] = [] (1–64 code points each, unique per entity) | Queried by `scene.query`, `Scene.FindAllWithTag` |
 
+Each field declares its unit with `Units` (§3.5) as the short symbol of this table: `m`, `kg`, `deg`, `lux`, `cd`,
+`cd/m²`, `EV`, `px` for reference pixels, `em`, and `texels` for the two `ShadowNormalBias` fields, whose bias the table
+gives in shadow texels; ranges without a unit (`Friction`, `Rolloff`) declare none (docs/Decisions.md, WP 3.4, V-ae).
+
 ### 3.3 Refinements (values Arch §10.3 leaves open)
 
 - **Ranges** are in the table (the WP 1.5 review moved this document's refinements into Arch §10.3), as are the
@@ -197,7 +201,9 @@ comment above `struct <Name>Component`, Allman braces, members in the listed ord
 default member initializer (`= {}` for an empty default, CodeStyle §4) and its documentation as its trailing comment.
 These sentences are the `Documentation` strings (inspector tooltip, schema `description`, LuaLS comment); units, ranges
 and rules come from §3.2–§3.3. "+ layout" and "+ collider tail" append the members of the two helper rows, in their
-order.
+order. The three string fields end their sentences with §3.3's control-character rule, which the schema `description`
+has to state, since the JSON Schema subset has no `pattern` (Arch D39); a sentence too long for a trailing comment
+stands above its member (docs/Decisions.md, WP 3.4, V-b).
 
 | Struct: type documentation | Members (`C++ declaration`: documentation) |
 |---|---|
@@ -209,10 +215,10 @@ order.
 | `SpotLightComponent`: Cone of light shining along the entity's −Z axis. | `glm::vec3 Color = { 1.0f, 1.0f, 1.0f }`: Light color. `float Intensity = 1000.0f`: Luminous intensity inside the inner cone. `float Range = 10.0f`: Distance at which the light's influence ends. `float InnerConeAngle = 30.0f`: Half-angle of the full-intensity cone. `float OuterConeAngle = 45.0f`: Half-angle at which the light has faded out. `bool CastShadows = false`: Renders a shadow map for this light. `float ShadowDepthBias = 2.0f`: Slope-scaled depth bias against shadow acne. `float ShadowNormalBias = 1.0f`: Offset of shadow lookups along the surface normal. |
 | `EnvironmentComponent`: Sky and image-based lighting; the first active one in scene order is used. | `AssetHandle EnvironmentMap = BuiltinAssets::StudioEnvironment`: Sky and lighting source; null uses AmbientColor. `float Intensity = 30000.0f`: Luminance of the environment. `float Rotation = 0.0f`: Rotation of the environment about +Y. `bool ShowSkybox = true`: Draws the environment as the background. `glm::vec3 BackgroundColor = { 0.05f, 0.05f, 0.05f }`: Background when the skybox is hidden; ignores exposure. `glm::vec3 AmbientColor = { 0.5f, 0.5f, 0.5f }`: Constant ambient light when EnvironmentMap is null. |
 | `PostProcessComponent`: Exposure, tonemapping, bloom and ambient occlusion of every view; the first active one in scene order is used. | `Onyx::ExposureMode ExposureMode = Onyx::ExposureMode::Manual`: Fixed exposure or automatic adaptation. `float EV100 = 15.0f`: Exposure value of manual exposure; higher is darker. `float ExposureCompensation = 0.0f`: Exposure offset in stops; positive values brighten. `float AutoExposureMinEV100 = 5.0f`: Lowest exposure value automatic exposure may choose. `float AutoExposureMaxEV100 = 17.0f`: Highest exposure value automatic exposure may choose. `Onyx::Tonemapper Tonemapper = Onyx::Tonemapper::PBRNeutral`: Curve that maps HDR values to the display. `float BloomIntensity = 0.04f`: Strength of the glow around bright areas. `bool AmbientOcclusion = true`: Darkens creases and contact areas. `float AmbientOcclusionRadius = 0.5f`: World-space radius of the occlusion search. |
-| `UITextComponent`: Screen-space text; Transform is ignored. | `std::string Text = {}`: Text to draw; `\n` starts a new line. `AssetHandle Font = BuiltinAssets::DefaultFont`: Font used to render the text. `float FontSize = 32.0f`: Em size in reference pixels. `glm::vec4 Color = { 1.0f, 1.0f, 1.0f, 1.0f }`: Text color and opacity. `TextAlignment Alignment = TextAlignment::Left`: Horizontal alignment of the lines. `float OutlineWidth = 0.0f`: Outline thickness; 0 disables the outline. `glm::vec4 OutlineColor = { 0.0f, 0.0f, 0.0f, 1.0f }`: Outline color and opacity. + layout |
+| `UITextComponent`: Screen-space text; Transform is ignored. | `std::string Text = {}`: Text to draw; `\n` starts a new line, and no other control character (U+0000-U+001F, U+007F-U+009F) is allowed. `AssetHandle Font = BuiltinAssets::DefaultFont`: Font used to render the text. `float FontSize = 32.0f`: Em size in reference pixels. `glm::vec4 Color = { 1.0f, 1.0f, 1.0f, 1.0f }`: Text color and opacity. `TextAlignment Alignment = TextAlignment::Left`: Horizontal alignment of the lines. `float OutlineWidth = 0.0f`: Outline thickness; 0 disables the outline. `glm::vec4 OutlineColor = { 0.0f, 0.0f, 0.0f, 1.0f }`: Outline color and opacity. + layout |
 | `UIImageComponent`: Screen-space image or solid rectangle; Transform is ignored. | `AssetHandle Texture = {}`: Image to draw; null draws a solid rectangle. `glm::vec4 Color = { 1.0f, 1.0f, 1.0f, 1.0f }`: Multiplies the image, or fills the rectangle without one. `glm::vec2 Size = { 100.0f, 100.0f }`: Width and height in reference pixels. + layout |
 | (layout: appended to `UIText` and `UIImage`) | `glm::vec2 Anchor = { 0.0f, 0.0f }`: Viewport point the element is attached to, as a fraction from the top-left. `glm::vec2 Pivot = { 0.0f, 0.0f }`: Point of the element's own rectangle placed at the anchor, as a fraction. `glm::vec2 Position = { 0.0f, 0.0f }`: Offset from the anchor; +x right, +y down. `int32_t SortOrder = 0`: Draw order; higher draws on top, ties in scene order. `bool Visible = true`: Draws the element. |
-| `RigidBodyComponent`: Simulated body; colliders on this entity and its children give it a shape. | `Onyx::BodyType BodyType = Onyx::BodyType::Dynamic`: Static never moves; Dynamic is simulated; Kinematic follows its Transform. `float Mass = 1.0f`: Mass of a dynamic body. `float Friction = 0.5f`: Friction coefficient of the body's surfaces. `float Restitution = 0.0f`: Bounciness: 0 absorbs impacts, 1 keeps all energy. `float LinearDamping = 0.05f`: Linear velocity damping c in dv/dt = −c·v. `float AngularDamping = 0.05f`: Angular velocity damping c in dω/dt = −c·ω. `float GravityFactor = 1.0f`: Multiplier on the project gravity. `std::string Layer = "Default"`: Physics layer name from ProjectSettings. `glm::bvec3 LockTranslation = { false, false, false }`: Prevents motion along the world X, Y and Z axes. `glm::bvec3 LockRotation = { false, false, false }`: Prevents rotation about the world X, Y and Z axes. `bool ContinuousCollision = false`: Sweeps fast bodies so they cannot tunnel through thin geometry. `bool AllowSleeping = true`: Lets a resting body sleep until something wakes it. |
+| `RigidBodyComponent`: Simulated body; colliders on this entity and its children give it a shape. | `Onyx::BodyType BodyType = Onyx::BodyType::Dynamic`: Static never moves; Dynamic is simulated; Kinematic follows its Transform. `float Mass = 1.0f`: Mass of a dynamic body. `float Friction = 0.5f`: Friction coefficient of the body's surfaces. `float Restitution = 0.0f`: Bounciness: 0 absorbs impacts, 1 keeps all energy. `float LinearDamping = 0.05f`: Linear velocity damping c in dv/dt = −c·v. `float AngularDamping = 0.05f`: Angular velocity damping c in dω/dt = −c·ω. `float GravityFactor = 1.0f`: Multiplier on the project gravity. `std::string Layer = "Default"`: Physics layer name from ProjectSettings; no control characters (U+0000-U+001F, U+007F-U+009F). `glm::bvec3 LockTranslation = { false, false, false }`: Prevents motion along the world X, Y and Z axes. `glm::bvec3 LockRotation = { false, false, false }`: Prevents rotation about the world X, Y and Z axes. `bool ContinuousCollision = false`: Sweeps fast bodies so they cannot tunnel through thin geometry. `bool AllowSleeping = true`: Lets a resting body sleep until something wakes it. |
 | `BoxColliderComponent`: Box collision shape. | `glm::vec3 HalfExtents = { 0.5f, 0.5f, 0.5f }`: Half the box size along each local axis. + collider tail |
 | `SphereColliderComponent`: Sphere collision shape; needs uniform scale. | `float Radius = 0.5f`: Sphere radius. + collider tail |
 | `CapsuleColliderComponent`: Capsule collision shape along local Y; needs uniform scale. | `float Radius = 0.5f`: Radius of the cylinder and its hemispherical caps. `float HalfHeight = 0.5f`: Half the height of the cylindrical part. + collider tail |
@@ -222,7 +228,7 @@ order.
 | `ScriptComponent`: Runs a Lua script class on this entity. | `AssetHandle Script = {}`: Lua script asset; null runs nothing. `JSON Fields = JSON::object()`: Values of the script's Properties by name; undeclared names are kept. |
 | `AudioSourceComponent`: Plays an audio clip, positioned at the entity when Spatial. | `AssetHandle Clip = {}`: Audio clip to play. `float Volume = 1.0f`: Linear gain. `float Pitch = 1.0f`: Playback speed and pitch multiplier. `bool Loop = false`: Restarts the clip when it ends. `bool PlayOnStart = false`: Starts playing when the entity starts in a runtime scene. `bool Spatial = true`: Attenuates and pans by position; false plays unattenuated in 2D. `float MinDistance = 1.0f`: Distance up to which the sound is not attenuated. `float MaxDistance = 50.0f`: Distance beyond which the sound gets no quieter. `float Rolloff = 1.0f`: Steepness of the inverse-distance attenuation. |
 | `AudioListenerComponent`: Where the game hears from; the first active listener in scene order, else the primary camera. | None (empty struct) |
-| `TagComponent`: Labels for lookups. | `std::vector<std::string> Tags = {}`: Labels found by `Scene.FindAllWithTag` and `scene.query`; unique per entity. |
+| `TagComponent`: Labels for lookups. | `std::vector<std::string> Tags = {}`: Labels found by `Scene.FindAllWithTag` and `scene.query`; unique per entity, without control characters (U+0000-U+001F, U+007F-U+009F). |
 
 ### 3.5 `DescribeType`
 
@@ -241,15 +247,20 @@ void DescribeType(TypeBuilder<RigidBodyComponent>& type)
 {
 	type.Name("RigidBody").Documentation("Simulated body; colliders on this entity and its children give it a shape.");
 	type.Field("Mass", &RigidBodyComponent::Mass, "Mass of a dynamic body.").Units("kg").Range(0.001, 1.0e6);
-	type.Field("Layer", &RigidBodyComponent::Layer, "Physics layer name from ProjectSettings.").Length(1, 32);
+	type.Field("Layer", &RigidBodyComponent::Layer,
+			"Physics layer name from ProjectSettings; no control characters (U+0000-U+001F, U+007F-U+009F).")
+		.Length(1, 32);
 	// ... one line per field, in declaration order
-	type.Constraint("A Dynamic body needs at least one unlocked axis.", { "LockRotation", "LockTranslation" },
-		[](const RigidBodyComponent& body)
-		{
-			return body.BodyType != BodyType::Dynamic || !glm::all(body.LockTranslation) || !glm::all(body.LockRotation);
+	type.Constraint("A Dynamic body needs at least one unlocked axis.",
+		{ "LockRotation", "LockTranslation", "BodyType" }, [](const RigidBodyComponent& body) {
+			return body.BodyType != BodyType::Dynamic || !glm::all(body.LockTranslation)
+				|| !glm::all(body.LockRotation);
 		});
 }
 ```
+
+A rule names every field that its predicate reads, so the Dynamic-body rule lists `BodyType` after the two locks, and
+its pointer stays at `LockRotation`, the first (docs/Decisions.md, WP 3.4, V-a).
 
 ## 4. Component registry (`ComponentRegistry.h`)
 
@@ -288,7 +299,8 @@ namespace Onyx {
 		template<typename T>
 		static const ComponentDescriptor& Get();
 		// {"<Component>": object | null}: removals, then additions and patches, each in name order, validated on a
-		// scratch entity first (all-or-nothing). Asserts !IsDeferring(); for commands and undo.
+		// scratch entity first (all-or-nothing). Asserts !IsDeferring(); for commands and undo. Returns whether it was
+		// applied; when a removal's callbacks destroy the entity, it ends there and returns true.
 		static bool ApplyComponentsPatch(Entity entity, const JSON& patch, const std::string& pointer,
 			SceneReadContext& context);
 		static void Validate(Entity entity, SceneReadContext& context); // Tests and project.validate
@@ -300,16 +312,32 @@ namespace Onyx {
 **Context rules** (in `FromJSON`, both patch paths and `Validate`): `RigidBody.Layer` ∈ `context.PhysicsLayers`; asset
 references by the Arch §9.1 rule (paths become handles; type checks need `context.Assets`); one collider;
 `Script.Fields` values are null, booleans, finite numbers, strings or arrays of 2–4 finite numbers, and with a resolver
-each matches its declared type while an undeclared name is kept with a warning naming the script (Arch §8.2). Errors
-carry `context.Code`. While it is `ParseError` (documents, `PrefabLibrary`, undo and redo restores), a well-formed
-handle that names no registered asset is kept with a warning; with `InvalidArgument` (commands, Lua) it is a `NotFound`
-error only where the caller's input supplies it: every reference of a `FromJSON` payload and, for `ApplyMergePatch` and
+each has the JSON form of its declared type (Scripting.md §5.2: an Integer is integral within ±(2^53 − 1), a `Vec2` to
+`Vec4` exactly 2 to 4 numbers, a Color 4 numbers in [0, 1], `"#RRGGBB"` or `"#RRGGBBAA"`, an Entity a non-zero UUID or
+null, an Asset a handle, a path that a registry resolves to its handle, or null), while an undeclared name is kept with
+a warning naming the script (Arch §8.2; docs/Decisions.md, WP 3.4, V-e). They run only on an object that Core's strict
+read accepted, as Core checks a type's Constraints only on a clean object, so an object with a range error does not
+also report its unknown layer (V-f). Every content error, of a read and of both patch paths, carries `context.Code`
+(V-j), and a warning about an unknown handle, an unknown held layer or an undeclared script field carries `NotFound`
+(V-g). While it is `ParseError` (documents, `PrefabLibrary`, undo and redo restores), a well-formed handle that names
+no registered asset is kept with a warning; with `InvalidArgument` (commands, Lua) it is a `NotFound` error only where
+the caller's input supplies it: every reference of a `FromJSON` payload and, for `ApplyMergePatch` and
 `ApplyComponentsPatch`, only the values that the patch sets, so a handle that a component already held keeps its
 warning. A path that names no registered asset is `NotFound` under either code, and `Validate` reports every unknown
-handle as `NotFound` (`project.validate`). **Law hooks:** `TEST_CASE_TEMPLATE` over `AllComponents` builds non-default
-values from `TypeInfo` (every field changed, every enumerator visited) and exercises `ToJSON`, `FromJSON`, `Copy` and
-the schema validator. Removing an absent component through a descriptor is a no-op, like an RFC 7396 `null`; the typed
-`Entity::RemoveComponent<T>` asserts presence.
+handle as `NotFound` (`project.validate`). A `RigidBody.Layer` that names no project layer follows the same split: it is
+an error, with a "did you mean" suggestion and the project's layers in its hint, under `ParseError` always (a load
+error, §9; `Validate` reports it too) and under `InvalidArgument` only where the input supplies `Layer`, while a layer
+that the component already held is kept with a `NotFound` warning ("…; the layer is kept and physics treats it as
+Default until the project defines it", Physics.md §8), so `{"Mass": 2}` succeeds on a body whose layer the project no
+longer lists (V-ab). An undo or redo restore reads under `ParseError`, so it refuses such a held layer although the
+command that it undoes succeeded with a warning; Phase 4's undo commands settle that case. `ApplyMergePatch` of a
+component that the entity lacks returns false with one error at the component's pointer (V-h). When an observer
+destroys the entity in a removal's callback, `ApplyComponentsPatch` stops, since nothing is left to add to, and returns
+true, what it applied staying applied (V-i); an observer must not add or remove components of the entity being patched
+(§5.3). **Law hooks:** `TEST_CASE_TEMPLATE` over `AllComponents` builds non-default values from `TypeInfo` (every field
+changed, every enumerator visited) and exercises `ToJSON`, `FromJSON`, `Copy` and the schema validator. Removing an
+absent component through a descriptor is a no-op, like an RFC 7396 `null`; the typed `Entity::RemoveComponent<T>`
+asserts presence.
 
 ## 5. Entities and scenes (`Entity.h`, `Scene.h`)
 
@@ -426,6 +454,10 @@ flipped go to `OnActiveInHierarchyChanged` in scene order. Inactive entities sta
 - **Creation and additions are immediate** (Arch §5): one `OnEntitiesCreated` per creating call, after hierarchy,
   active state and world transforms are complete, and `OnComponentAdded` for additions to older entities. Creation may
   re-enter from callbacks; spans stay valid because destruction is queued during callbacks.
+- **Components patches:** while `ComponentRegistry::ApplyComponentsPatch` notifies, an observer must not add or remove
+  components of the entity being patched: the patch was validated on a scratch entity without them, so doing so is a
+  programmer error (`AddComponent`'s one-collider rule asserts). Destroying the entity stays allowed and ends the patch
+  (§4; docs/Decisions.md, WP 3.4, V-ac).
 
 ```cpp
 namespace Onyx {
@@ -433,6 +465,7 @@ namespace Onyx {
 	// Keeps runtime side tables (bodies, script instances, voices) in step with structural changes. Implemented by
 	// SceneRuntime; edit scenes have none. Called on the main thread inside the Scene call that caused the change.
 	// Creation callbacks may arrive while a runtime step iterates, so they only record work for the owning step.
+	// While ApplyComponentsPatch notifies, it must not add or remove components of the entity being patched.
 	class SceneObserver
 	{
 	public:
@@ -456,20 +489,33 @@ namespace Onyx {
 - Root `{Entities[], FormatVersion, Name, Type}`, `Type` `Scene` or `Prefab`; entity `{Active = true, Components = {},
   ID, Name = "Entity", Parent = null}`; `ID` is required (it has no meaningful default). A prefab has exactly one root
   and its `Name` is the root's name; a different `Name` is a `ParseError` at `/Name` whose hint names the root's name.
+  Root defaults: a scene without `Name` reads as "Untitled", Scene's default name, validated at 1–256 code points; a
+  prefab without one takes its root's name; a document without `Entities` reads as empty (docs/Decisions.md, WP 3.4,
+  V-k).
 - **Writing** is canonical via `JSONWriter` (sorted keys, every field, tabs, LF, one-line scalar arrays, shortest
   float32 digits, Core.md §2.5): entities in scene order, components keyed by descriptor name; derived data is never
   written.
 - **Reading** is strict and collects errors (`{Message, Pointer, Hint}`, RFC 6901 pointers, messages prefixed with the
-  source name) up to 50, in passes: (1) depth pre-scan, non-throwing parse (Auto §8), `MigrateDocument` (Core's runner,
-  §6.4); (2) unknown root or entity keys fail with a "did you mean" suggestion, wrong JSON types fail; (3) IDs are
-  `^[0-9a-f]{16}$`, non-zero and unique (a duplicate fails at its own pointer, the hint names the first index), at most
-  `MaxEntities`; (4) `Parent` names an ID of the document (`/Entities/7/Parent`) and a cycle fails at its first member;
-  any entity order is accepted, siblings and roots keep file order, and the next save writes scene order; (5) the scene
-  is created and linked in file order (deterministic EnTT ids, Sim D9); (6) components: unknown names fail with a
-  suggestion, then descriptor `FromJSON` (missing fields take defaults; wrong types, non-finite numbers, range
-  violations and unknown enum names fail), a second collider fails, context rules apply (§4); (7) derived state, plus
-  one warning each when several active Primary cameras, Environments, PostProcesses or AudioListeners exist ("first in
-  scene order wins: 'Sun'"); (8) any error destroys the new scene and returns the first error, "(and N more)" appended.
+  source name, and without a prefix when `SourceName` is empty, migration messages then calling the document "The
+  document", docs/Decisions.md, WP 3.4, V-n) up to 50, in passes: (1) depth pre-scan, non-throwing parse (Auto §8),
+  `MigrateDocument` (Core's runner, §6.4), which a current document skips (its `Type` the table's and an integral
+  `FormatVersion` equal to `CurrentVersion`), since the runner takes the document by value and would copy a large scene
+  only to return it unchanged; every other document goes through it, so its errors stay Core's (V-o); (2) unknown root
+  or entity keys fail with a "did you mean" suggestion, wrong JSON types fail; (3) IDs are `^[0-9a-f]{16}$`, non-zero
+  and unique (a duplicate fails at its own pointer, the hint names the first index), at most `MaxEntities`; (4)
+  `Parent` names an ID of the document (`/Entities/7/Parent`) and a cycle fails at its first member; any entity order
+  is accepted, siblings and roots keep file order, and the next save writes scene order; (5) the scene is created in
+  file order (deterministic EnTT ids, Sim D9), every entity first, then linked in file order, which gives the same
+  scene and keeps the load linear, since each entity linked is then the first root, which the root list unlinks in
+  O(1) (V-p); (6) components: unknown names fail with a suggestion, then descriptor `FromJSON` (missing fields take
+  defaults; wrong types, non-finite numbers, range violations and unknown enum names fail), a second collider fails,
+  context rules apply (§4); (7) derived state, plus one warning each when several active Primary cameras,
+  Environments, PostProcesses or AudioListeners exist: code `Conflict`, at the first losing holder's component
+  (`…/Camera/Primary` for cameras), "<N> active entities have <Component>; the first in scene order wins: '<Name>'
+  (<UUID>)" ("have a Primary Camera" for cameras), with a hint that lists up to 8 ignored entities with their
+  `/Entities/<i>` pointers, then "<k> more", and the fix; cameras come first, then `AudioListener`, `Environment` and
+  `PostProcess` in name order (V-l); (8) any error destroys the new scene and returns the first error, "(and N more)"
+  appended, N counting the other collected errors, so at most 49 once the 50-error cap is reached (V-m).
 
 ### 6.2 `SceneSerializer.h`
 
@@ -665,10 +711,13 @@ it once, so a subtree built silently is announced at its root (docs/Decisions.md
   with `Prefab::Load` and caches it, or the failure, per handle, in two lookup-only maps, so dropping every failure
   never iterates one (Arch §14); its errors are `NotFound` for an unregistered handle, `InvalidArgument` for another
   type, else `ReadRuntimeData`'s error or `Prefab::Load`'s `ParseError`, `NotFound` or `VersionTooNew`; it logs each
-  failure once, as an error naming the asset's path, or the handle when the handle is unregistered. As an
-  `IAssetListener`, `OnAssetsChanged` drops the named handles and, for a non-empty batch, every cached failure, since a
-  failure can depend on other files (from Phase 9, a script's declared fields). `SceneRuntime` (session-scoped) and
-  `EditorContext` each own one. Main thread.
+  failure once, as an error naming the asset's path, or the handle when the handle is unregistered. It drops the read
+  warnings of a prefab that loads (an unknown handle kept under `ParseError`, for example), since `PrefabLibrary.h` has
+  no accessor for them and logging them would add log lines: the library is a lookup cache, and a caller that needs a
+  prefab's warnings reads it with `Prefab::Load` (docs/Decisions.md, WP 3.4, V-x). As an `IAssetListener`,
+  `OnAssetsChanged` drops the named handles and, for a non-empty batch, every cached failure, since a failure can
+  depend on other files (from Phase 9, a script's declared fields). `SceneRuntime` (session-scoped) and `EditorContext`
+  each own one. Main thread.
 
 ## 8. Model instantiation (`ModelInstantiation.h`)
 
@@ -680,8 +729,17 @@ end-of-call flush, capacity and the refusal of a parent that is being destroyed 
 §4, §7) arrives **converted** at import (Arch D35), so instantiation maps each record one to one; `ModelInstantiation.h`
 declares the pure per-record mapping functions, which are unit-tested alone. An `.oxmodel` is data, so instantiation
 re-checks what Assets.md §3.2 guarantees and never asserts on it: a name that `ValidateEntityName` rejects becomes
-`Node <i>`, and light and camera values outside the component rules are clamped as §3.2 clamps them, each clamped record
-with one warning naming the node.
+`Node <i>`, `i` being the node's index in `ModelData::Nodes`, with one warning per renamed node that never quotes the
+rejected bytes (docs/Decisions.md, WP 3.4, V-u), and light and camera values outside the component rules are clamped
+as Assets.md §3.2 clamps them, each clamped record with one warning naming the node and the fields (V-v): NaN takes the
+component default and ±Inf the bound; a `Range` that is not positive or not finite becomes √(I / 0.01 lx), at least
+0.1 m; `OuterConeAngle` is clamped to [1, 89] (NaN gives 45) and `InnerConeAngle` to [0, outer − 1];
+`VerticalFieldOfView` to [1, 179]; an `OrthographicSize` ≤ 0 or NaN becomes 10 and +Inf `FLT_MAX`; `NearClip` is
+clamped to [0.001, 1e30], and a `FarClip` that is not finite or not above `NearClip` becomes max(1000, 1000 ×
+`NearClip`); values that a light's type does not use are ignored. These ranges equal the glTF importer's, so a cooked
+model instantiates without clamp warnings (docs/Decisions.md, WP 3.2, U-r). The tree is the reader's guarantee
+(Assets.md §4): a node whose `Parent` is not an earlier node is a programmer error, which asserts, and outside
+asserting builds the node hangs under the root (V-w).
 
 | `ModelData` node field (Assets.md §3.2 conversion) | Entity data |
 |---|---|
@@ -722,9 +780,9 @@ this header in WP 3.0).
 | `Rendering.Quality` (`QualityPreset` {Low, Medium, High, Test} = High) | Arch §13.5 presets | Rendering preset; users may override it (Phase 10) |
 | `Audio.MasterVolume` (`float` = 1) | 0–1 | Master volume each runtime starts with; scripts may change it during play, and the user's output volume multiplies it (Audio.md A12) |
 | `UI.ReferenceHeight` (`uint32_t` = 1080) | 1–16384 | Viewport height that UI reference pixels are authored for |
-| `Scripting.MemoryLimitMiB` (`uint32_t` = 256) | 0–65536, 0 = off | Lua memory per runtime state |
-| `Scripting.InstructionBudget` (`uint64_t` = 100,000,000) | 0–1e12, 0 = off | Instructions per top-level script call |
-| `Scripting.TimeBudgetMilliseconds` (`uint32_t` = 1000) | 0–600,000, 0 = off | Wall time per top-level script call |
+| `Scripting.MemoryLimitMiB` (`uint32_t` = 256) | 0–65536, 0 = off | Lua memory per runtime state, in MiB; 0 turns the limit off |
+| `Scripting.InstructionBudget` (`uint64_t` = 100,000,000) | 0–1e12, 0 = off | Instructions per top-level script call; 0 turns the budget off |
+| `Scripting.TimeBudgetMilliseconds` (`uint32_t` = 1000) | 0–600,000, 0 = off | Wall time per top-level script call, in milliseconds; 0 turns the budget off |
 | `Scripting.PlayerInstructionHook` (`bool` = true) | — | OnyxPlayer installs the count hook; false turns both budgets off there |
 | `Publishing.BundleIdentifier` (`std::string` = "") | Empty, or reverse-DNS `^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`, ≤ 155 bytes | macOS `CFBundleIdentifier` of exports (Arch D66); empty exports as `com.example.<Name>` and `project.validate` warns, as it does for a `com.example.` prefix |
 | `Publishing.Version` (`std::string` = "1.0.0") | `^[0-9]+(\.[0-9]+){0,2}$` | Game version: `CFBundleShortVersionString`, `ExportManifest.GameVersion` |
@@ -733,7 +791,19 @@ this header in WP 3.0).
 **Layers:** `Default` must exist. `CollidesWith` must be symmetric (`A` lists `B` ⇔ `B` lists `A`); a missing side fails
 at that layer's pointer with the hint "add 'A' to B.CollidesWith". A layer's index is its array position (Sim §1.3
 builds the Jolt tables from it); scenes reference names, so reordering is safe. Scene and prefab readers receive the
-names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer` is a load error.
+names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer` is a load error; a command or Lua
+write keeps a layer that the component already held with a `NotFound` warning and fails only on one that its input
+supplies (§4; docs/Decisions.md, WP 3.4, V-ab).
+
+**Field rules** (docs/Decisions.md, WP 3.4, V-c, V-q to V-s). The `Scripting` rows give `ScriptLimits`' own
+`Documentation` sentences, which say that 0 turns a budget off, since a schema `minimum` of 0 cannot say it; its fields
+declare no `Units`, since the names carry MiB and milliseconds. `PhysicsLayer.Name` is `Required` with
+`Length(1, 32)`, so a layer without a `Name` fails at its pointer. Byte limits are Constraints, because Core's `Length`
+counts code points: `Window.Title` has "Title must be at most 256 bytes of UTF-8.", and `BundleIdentifier` has
+`Length(0, 155)` and its pattern Constraint, whose ASCII pattern makes bytes equal code points. The project `Name`'s
+pattern, trailing-space and device-name rules are Constraints, which Core checks only when every field of the object
+reads cleanly, so `CON` beside an error elsewhere reports only the other error. Every error and warning starts with
+"Project.oxproj: ".
 
 ## 10. Invariants (`Scene::CheckInvariants`, run by the property tests)
 
@@ -828,14 +898,19 @@ fail without crashing` and the `FeatureTest:` case) are WP 3.0 skeletons in `Tes
 scaled `unit` label timeout (T15 has no per-case timeout). WP 3.3 added 18 cases to WP 3.0's 23 skeletons, so the Scene
 core runs 41; its two `MaxEntities` cases take about 12 s each in clang debug under the wp gate's load (7.6–7.8 s
 alone, against the 60 s `unit` timeout), which the Phase 3 gate's CI run checks with KI-3-1's jobs (docs/Decisions.md,
-WP 3.3, S-k). **(A)** marks a Roadmap Phase 3 acceptance item.
+WP 3.3, S-k). WP 3.4 removed the markers of its 36 skeletons and added 39 cases to the Scene, Runtime and Script suites
+(and the 13 `JSONSchemaValidator:` cases of `TEST_SUITE("Support")`, Testing.md §18), and 3.amend-7 added 1, so its
+files hold 76 cases. The four `MaxEntities` cases (two of them WP 3.3's) took 7.6–8.5 s alone and up to 10.7 s under
+the gate's load in clang debug; the Windows jobs run unoptimized MSVC Debug against the 60 s `unit` timeout, so the
+Phase 3 gate's CI run, the first MSVC build of this code, decides whether they need a known issue (docs/Decisions.md,
+WP 3.4, V-y). **(A)** marks a Roadmap Phase 3 acceptance item.
 
 | Test cases | Prove |
 |---|---|
 | `Scene: CreateEntity adds the core components and appends a root`; `Scene: DestroyEntity destroys the subtree children first` | Creation and destruction contracts, observer order |
 | `Scene: ValidateEntityName and ValidateTag accept 1-256 and 1-64 code points without control characters` (3.3); `Entity: AddComponent notifies the observer, while names, tags and the active flag follow their rules` (3.3) | The validators' name and tag rules (§3.3), which commands and documents share (§5); `AddComponent`'s observer notification and `Entity`'s name, tag and active-flag rules (§5) |
 | `Hierarchy: SetParent rejects cycles and foreign entities, and inserts and reorders by sibling index`; `Hierarchy: scene order is depth-first pre-order in sibling order` | Relationship rules, scene order |
-| `Hierarchy: a 100,000-deep chain is built, updated and destroyed without recursion` (3.3; built bottom-up, each new entity becoming the parent of the chain built so far, so every `SetParent` is O(1)); `SceneSerializer: a 100,000-deep chain round-trips` (3.4) | Iterative traversals (ASan) |
+| `Hierarchy: a 100,000-deep chain is built, updated and destroyed without recursion` (3.3; built bottom-up, each new entity becoming the parent of the chain built so far, so every `SetParent` is O(1)); `SceneSerializer: a 100,000-deep chain round-trips` (3.4; one read of a canonical 100,000-entity document and one write compared with its canonical bytes, which proves iterative reading and writing, every parent link and byte identity in about 5.5 s alone in clang debug, V-y) | Iterative traversals (ASan) |
 | `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz times Ry times Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: ComputeEulerAngles equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
 | `TransformMath: shear is detected and dropped`; `Hierarchy: SetParent keeps the world transform`; `TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform` | Keep-world path, world math |
 | `ActiveState: InactiveInHierarchy matches a brute-force reference over 1,000 seeded edits` | Maintenance, reported flips |
@@ -847,21 +922,28 @@ WP 3.3, S-k). **(A)** marks a Roadmap Phase 3 acceptance item.
 | `Entity: ReplaceComponent applied at once reports a removal, then an addition, and keeps the data`; `Hierarchy: SetParent refreshes active state, reports flips before OnParentChanged and ignores an identical call`; `Hierarchy: SetParent keeps the local transform with a warning when a world matrix is not finite`; `Hierarchy: a 100,000-deep chain and a 100,000-child fan are walked, updated and destroyed`; `TransformMath: degenerate and mirrored matrices decompose to finite values` (all 3.3) | §5, §5.1 (S-a, S-g); iterative traversals (ASan) |
 | `DestroyQueue: callbacks run deferred and the scene flushes their requests when its call ends`; `DestroyQueue: a request after a capped flush applies after the leftovers`; `DestroyQueue: reparenting into or out of a subtree being destroyed fails and changes nothing`; `DestroyQueue: flushing, changing the observer or ending an unopened deferral asserts`; `RootList: inserts and erases anywhere and keeps sibling order like a vector`; `RootList: FindSibling scans from both ends and gives the size for an absent sibling` (all 3.3; `RootList` holds the roots, `O/Scene/Internal/Core/RootList.h`) | §5.3 (S-c, S-d); the roots' sibling order |
 | `ComponentTypes: every data member is described exactly once`; `ComponentTypes: names follow Arch section 10.1`; `ComponentTypes: every synonym of section 3.1 suggests its field` | **(A)** completeness (arity of `T{ AnyField{}... }` = described count, distinct members); name rules; suggestions |
-| `ComponentLaw: non-default values survive JSON and validate against the generated schema`; `ComponentLaw: Copy equals a JSON round trip` | **(A)** component law, JSON part, for every `AllComponents` type; Copy. Both are `TEST_CASE_TEMPLATE`s registered once per component as `<name><Type>` (Requirements B20 cites a glob); the values come from WP 3.4's `NonDefaultValues.h` and the schema check from its `JSONSchemaValidator` (Testing.md §3) |
-| `ComponentRegistry: Transform cannot be removed and a second collider is rejected`; `ComponentRegistry: ApplyComponentsPatch swaps collider types and is all-or-nothing` | Constraints, patch semantics |
+| `ComponentTypes: the synonyms are exactly those of section 3.1`; `ComponentTypes: every string field documents the control-character rule`; `ComponentTypes: units and ranges follow section 3.2` (all 3.4) | §3.1–§3.4: the 15 synonyms, the string sentences in the `TypeInfo` and the generated schema (V-b), every unit symbol, `texels` included (V-ae), and every range |
+| `ComponentLaw: non-default values survive JSON and validate against the generated schema`; `ComponentLaw: Copy equals a JSON round trip` | **(A)** component law, JSON part, for every `AllComponents` type; Copy. Both are `TEST_CASE_TEMPLATE`s registered once per component as `<name><Type>` (Requirements B20 cites a glob); the values come from WP 3.4's `NonDefaultValues.h` and the schema check from its `JSONSchemaValidator` (Testing.md §3), which validates `ParseJSON(WriteJSON(value))`, the canonical text that a scene file holds, not `ToJSON`'s doubles (V-aa) |
+| `ComponentRegistry: Transform cannot be removed and a second collider is rejected`; `ComponentRegistry: ApplyComponentsPatch swaps collider types and is all-or-nothing` (its unknown component `PointLigth` is one transposition from `PointLight`, within Core.md C8's distance of 2, so the suggestion appears, V-d) | Constraints, patch semantics |
+| `ComponentRegistry: ApplyMergePatch resets null fields, merges Script.Fields by key and replaces arrays`; `ComponentRegistry: an invalid merge patch changes nothing and reports every error`; `ComponentRegistry: FromJSON reads a whole object and stores only a valid one`; `ComponentRegistry: Validate reports at the field pointer and changes nothing`; `ComponentRegistry: every content error carries the context code`; `ComponentRegistry: ApplyComponentsPatch notifies removals, then additions, and patches silently`; `ComponentRegistry: ApplyComponentsPatch stops when an observer destroys the entity`; `ComponentRegistry: an undo restore under ParseError brings back a component whose asset was deleted` (all 3.4) | §4 descriptor and patch semantics, error codes (V-h to V-j) |
+| `ComponentRegistry: Script.Fields values are null, booleans, finite numbers, strings or 2-4 numbers`; `ComponentRegistry: with a resolver Script.Fields values match their declared types`; `ComponentRegistry: paths become handles, wrong types fail and only handles pass without a registry`; `ComponentRegistry: RigidBody.Layer must name a layer of the context` (3.4, changed by 3.amend-7); `ComponentRegistry: with InvalidArgument an unknown RigidBody.Layer fails only where the input supplies it` (3.amend-7) | §4 context rules: `Script.Fields` shapes and typed forms (V-e), clean reads first and warning codes (V-f, V-g), asset references, held layers (V-ab) |
 | `SceneSerializer: FeatureTest.oxscene save, load, save is byte-identical` | **(A)** canonical writer (enabled once 3.5 lands) |
 | `SceneSerializer: Postion fails at /Entities/0/Components/Transform/Postion with a suggestion` | **(A)** strict reader |
 | `SceneSerializer: collects at most 50 errors and creates no scene`; `SceneSerializer: duplicate IDs, dangling parents and parent cycles fail` | Error cap, reference validation |
 | `SceneSerializer: missing fields take defaults and unordered entities keep sibling order`; `SceneSerializer: wrong types, non-finite numbers, unknown enums and range violations fail` | Leniency, strictness |
 | `SceneSerializer: an unknown RigidBody layer fails and hex colors read as arrays`; `SceneSerializer: undeclared Script fields are kept with a warning`; `SceneSerializer: uniqueness warnings name the first entity in scene order` | Context rules (stub resolver), warnings |
+| `SceneSerializer: the Design/Scene.md example is written byte for byte and reads back unchanged`; `SceneSerializer: a Prefab document reads through Deserialize with the Prefab table`; `SceneSerializer: a newer FormatVersion is VersionTooNew and a missing or older one is ParseError`; `SceneSerializer: invalid names and more than MaxEntities entities fail without an assert or a log`; `SceneSerializer: with a registry asset paths read as handles and unknown handles are kept with a warning`; `SceneSerializer: SerializeEntity writes one entity and SerializeSubtree a Prefab named after its root`; `SceneSerializer: Environment, PostProcess, AudioListener and camera warnings point at the first loser`; `SceneSerializer: seeded mutations of a document with every component fail cleanly or load stably` (all 3.4; the last runs 1000 seeded mutants of 1–3 mutations each, and the 10,000 mutations of `FeatureTest.oxscene` below add the rest) | §6.1–§6.4: the canonical example, versions, capacity, references, uniqueness warnings (V-k to V-p), robustness |
 | `SceneMigrations: an injected Scene v0 -> v1 step runs through the serializer`; `SceneMigrations: every production step has fixtures and newer versions fail with VersionTooNew` | **(A)** migration fixture (Core's `MigrationTest` fixtures pass in Phase 2); fixture rule |
 | `Prefab: instantiation remaps internal references, Script Entity fields included, and keeps external ones`; `PrefabLibrary: caches per handle and drops an entry on a change notification` | **(A)** remapping; prefab cache |
 | `Prefab: documents with zero or two roots fail`; `Prefab: an asset path reads as its handle, and a path that names no asset is NotFound at its pointer`; `Prefab: the same generator seed gives the same UUIDs`; `Prefab: PreserveUUIDs restores a destroyed subtree to identical JSON` | One root, asset paths (Assets.md §2.4), determinism, undo restore |
+| `Prefab: Instantiate, DuplicateEntity and InstantiateModel send one OnEntitiesCreated in scene order and no callback before it`; `Prefab: DuplicateEntity places the copy right after its source, keeps names, remaps internal references, keeps external ones and honours RootID`; `Prefab: the generic walk remaps EntityRef, EntityRefList, Optional and nested Struct fields and keeps external ones`; `Prefab: Script Entity fields are remapped with a resolver and kept verbatim without one`; `Prefab: DuplicateEntity and InstantiateModel at MaxEntities log one error each and create nothing`; `PrefabLibrary: reads as a document whatever the template's code, so an unregistered handle loads with its warning` (all 3.4) | §7: notification, duplication, the generic remap walk, capacity, the library's read code (V-x) |
 | `ModelInstantiation: one root plus one entity per node, with TRS, MeshRenderer materials, lights and cameras (Primary false)` | **(A)** model mapping (synthetic converted `ModelData`) |
+| `ModelInstantiation: a name that ValidateEntityName rejects becomes Node <i> with one warning and no assert`; `ModelInstantiation: an empty model gives only the root`; `ModelInstantiation: RootID, the sibling index and the root overrides apply to the root only`; `ModelInstantiation: the light and camera mappings clamp out-of-range and non-finite values as an import does` (all 3.4) | §8 (V-u, V-v) |
 | `Scene: Instantiate, DuplicateEntity and InstantiateModel refuse a dying parent`; `Prefab: a UUID drawn twice in one call is drawn again`; `Prefab: a Name that differs from the root name fails at /Name`; `Prefab: an asset path that names no registered asset is NotFound`; `ComponentRegistry: with InvalidArgument a patch reports NotFound only for the handles it sets`; `ModelInstantiation: invalid names become Node <i> and out-of-range lights and cameras are clamped with warnings` (all 3.4) | §4, §6.1, §7, §8 rules of 3.amend-5 (Q-g, Q-l, Q-n, Q-o) |
 | `ProjectSettings: defaults round-trip byte-identically and layer, Name and Publishing rules fail with pointers` | Project document |
 | `ProjectSettings: StartScene resolves paths to Scene handles and warns for unknown handles` | Reference rule for `StartScene` (§3.3, §9; Assets.md §2.4): a path resolves to its `Scene` handle, and an unknown well-formed handle is kept with a warning |
 | `ProjectSettings: with InvalidArgument an unknown StartScene handle fails only when the patch sets it` (3.4, `Tests/Unit/Runtime/ProjectSettingsTests.cpp`, `TEST_SUITE("Runtime")`) | §9 (Q-n) |
+| `ProjectSettings: every Publishing rule edge passes, or fails alone at its field`; `ProjectSettings: device names fail in any case, and the names around them pass`; `ProjectSettings: unknown keys in nested sections fail at their pointer with a suggestion`; `ProjectSettings: the first error carries the count of the others, and at most 50 are kept`; `ProjectSettings: the layer rules run only on a Physics section that reads cleanly`; `ProjectSettings: a StartScene handle that the registry knows must name a Scene` (all 3.4) | §9's field rules (V-q to V-s) |
 | `ScriptLimits: the TypeInfo describes every field with its range and default` | `ScriptLimits`' ranges and defaults (Scripting.md §4.1) |
 | `Robustness: 10,000 seeded mutations of FeatureTest.oxscene fail without crashing` | Arch Q2 under ASan |
 | `FeatureTest: every component appears on an active entity, every field is non-default on some instance and every enumerator appears` | **(A)** Feature Test presence (3.5), per (component, field) (Arch D54): every component is on at least one entity active in the hierarchy, inactive entities may carry the extra non-default copies, and the primary camera and the first `Environment`, `PostProcess` and `AudioListener` keep their features on |

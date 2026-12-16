@@ -259,12 +259,17 @@ return Turret
 
 | Type | Default if omitted | Lua value | JSON in `Script.Fields` |
 |---|---|---|---|
-| `Number`, `Integer` | 0 | float, integer | number, integer (an integral float is accepted) |
-| `Boolean`, `String` | false, "" | boolean, string | boolean, string |
-| `Vec2` `Vec3` `Vec4` | zero | VecN | `[x, y(, z(, w))]` |
-| `Color` | (1, 1, 1, 1) | `Color` (sRGB `Vec4`, D15) | sRGB `[r, g, b, a]`; readers also accept `"#RRGGBB[AA]"` |
-| `Entity` | nil | `Entity` or nil | 16-hex UUID or `null` |
-| `Asset` | nil (a reference string is allowed) | handle string or nil | 16-hex handle, or a path (writers emit handles), or `null` |
+| `Number`, `Integer` | 0 | float, integer | a finite number; an Integer is integral within ±(2^53 − 1), so `12.0` is accepted and `1.5` and `9007199254740992` are not |
+| `Boolean`, `String` | false, "" | boolean, string | boolean, string (UTF-8 without control characters, Scene.md §3.3) |
+| `Vec2` `Vec3` `Vec4` | zero | VecN | `[x, y(, z(, w))]`: exactly 2, 3 or 4 finite numbers |
+| `Color` | (1, 1, 1, 1) | `Color` (sRGB `Vec4`, D15) | sRGB `[r, g, b, a]`, 4 numbers in [0, 1]; readers also accept `"#RRGGBB"` and `"#RRGGBBAA"` in either letter case |
+| `Entity` | nil | `Entity` or nil | a UUID of 16 lowercase hex digits, not all zeros, or `null` |
+| `Asset` | nil (a reference string is allowed) | handle string or nil | 16-hex handle, or a path that a registry resolves to its handle (writers emit handles), or `null` |
+
+The JSON column is what `ComponentRegistry` checks once the script's declared types are known (Scene.md §4); until
+then a value needs only one of the shapes that every `Script.Fields` value has: null, a boolean, a finite number, a
+string or an array of 2–4 finite numbers. A name that the script does not declare is kept with a `NotFound` warning
+that names the script (docs/Decisions.md, WP 3.4, V-e).
 
 ### 5.3 Fields
 ```json

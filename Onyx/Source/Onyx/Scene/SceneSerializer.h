@@ -44,7 +44,10 @@ namespace Onyx {
 		// kept with a warning. InvalidArgument for command and Lua input: such a handle is NotFound only where the
 		// caller's input supplies it, that is every reference of a FromJSON payload and, for ApplyMergePatch and
 		// ApplyComponentsPatch, only the values that the patch sets, so a handle that a component already held keeps
-		// its warning. A path that names no registered asset is NotFound under either code.
+		// its warning. A path that names no registered asset is NotFound under either code. A RigidBody.Layer that
+		// names no layer of PhysicsLayers is an error under ParseError; under InvalidArgument it is an error in every
+		// FromJSON payload and in a patch that sets Layer, while a layer that a component already held is kept with a
+		// NotFound warning.
 		ErrorCode Code = ErrorCode::ParseError;
 		ReadDiagnostics Diagnostics = {}; // Appended to by every read that uses the context
 	};

@@ -1132,6 +1132,71 @@ namespace Onyx {
 			CHECK(cooks == 2);
 		}
 
+		TEST_CASE("AssetCooker: as a ProjectDirectorySource's cook function a model whose image is missing cooks once "
+				  "until the image appears")
+		{
+			// Design/Assets.md §3.2: the deck cooks with a warning and without the Texture product of its missing
+			// Deck.png, which its .meta still lists. The source remembers that product as unpublished for these key
+			// inputs (A12), so later scans and reads cook nothing until Deck.png, a key input, appears.
+			CookProject project;
+			const Testing::GltfDocument deck = MakeDeck();
+			project.WriteFile(DeckPath, deck.ToGltf("Deck.bin"));
+			project.WriteFile("Assets/Models/Deck.bin", Buffer::Copy(deck.GetBinary()));
+			const VirtualFileSystem fileSystem;
+			ProjectDirectorySource source(project.GetDirectory(), fileSystem, ProjectAccess::ReadWrite);
+			const AssetCooker cooker(project.GetDirectory());
+			size_t deckCooks = 0;
+			source.SetCookFunction([&cooker, &deckCooks](const AssetMetadata& metadata, const AssetRegistry& registry) {
+				if (metadata.Path == DeckPath)
+					++deckCooks;
+				return cooker.Cook(metadata, registry);
+			});
+
+			AssetRegistry registry;
+			const AssetRefreshReport first = source.Scan(registry);
+			CHECK(deckCooks == 1);
+			CHECK(CountWarnings(first.Diagnostics) > 0);
+			const AssetHandle deckHandle = registry.FindByPath(DeckPath);
+			AssetHandle textureHandle;
+			for (const AssetMetadata* subAsset : registry.GetSubAssets(deckHandle))
+			{
+				if (subAsset->Type == AssetType::Texture)
+					textureHandle = subAsset->Handle;
+			}
+			REQUIRE(textureHandle.IsValid());
+			const auto readTexture = [&]() {
+				const AssetMetadata* texture = registry.Find(textureHandle);
+				REQUIRE(texture != nullptr);
+				return source.ReadRuntimeData(*texture, registry);
+			};
+
+			// Nothing changed: neither a scan nor a read of the texture cooks the deck again
+			const AssetRefreshReport second = source.Scan(registry);
+			CHECK(second.Diagnostics.empty());
+			const Result<Buffer> unpublished = readTexture();
+			REQUIRE_FALSE(unpublished.IsOk());
+			CHECK(unpublished.GetError().Code == ErrorCode::NotFound);
+			const AssetRefreshReport third = source.Scan(registry);
+			CHECK(third.Diagnostics.empty());
+			CHECK(deckCooks == 1);
+
+			// Deck.png appears: the deck cooks once more, now with its texture, which every later read serves
+			Image image(2, 2, ImageFormat::RGBA8);
+			const std::span<std::byte> pixels = image.GetPixels();
+			for (size_t index = 0; index < pixels.size(); ++index)
+				pixels[index] = static_cast<std::byte>((index * 37u + 11u) & 0xFFu);
+			project.WriteFile("Assets/Models/Deck.png", Testing::RequireValue(image.EncodePNG()));
+			const AssetRefreshReport added = source.Scan(registry);
+			CHECK(deckCooks == 2);
+			CHECK(CountWarnings(added.Diagnostics) == 0);
+			const Result<Buffer> texture = readTexture();
+			REQUIRE(texture.IsOk());
+			CHECK(ReadCookedPayload(texture.GetValue().GetBytes(), AssetType::Texture).IsOk());
+			const AssetRefreshReport fourth = source.Scan(registry);
+			CHECK(fourth.Diagnostics.empty());
+			CHECK(deckCooks == 2);
+		}
+
 		TEST_CASE("AssetCooker: ReadImportSource reads a model's files beside it, and a missing one as nullopt")
 		{
 			// The model lies in Models/ of the directory and has the project path Assets/Vessels/Ship.gltf: its

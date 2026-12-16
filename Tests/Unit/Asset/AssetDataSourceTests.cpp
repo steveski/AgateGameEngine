@@ -231,9 +231,10 @@ namespace Onyx {
 		// Stands in for AssetCooker::Cook (OnyxTools) as the cook function of a ProjectDirectorySource. A cook of a
 		// Texture, Environment, Model or AudioClip source matches the sub-assets set for its path against the table
 		// that the registry holds (MatchSubAssets, §2.3), publishes MakeEntryBytes for every product under the key of
-		// the matched table, and rewrites the .meta when the table changed; a Font or Script validation publishes
-		// nothing. A cook fails with one Error when its path is set to fail or the source's bytes start with "broken".
-		// Counts the cooks of each path. Never throws, since sources call it inside scans and reads.
+		// the matched table, and rewrites the .meta when the table changed; a model's texture whose image file is
+		// missing (SetTextureImage) is left out with one warning. A Font or Script validation publishes nothing. A
+		// cook fails with one Error when its path is set to fail or the source's bytes start with "broken". Counts the
+		// cooks of each path. Never throws, since sources call it inside scans and reads.
 		class FakeCooker
 		{
 		public:
@@ -269,6 +270,13 @@ namespace Onyx {
 			{
 				m_Found[path] = std::move(found);
 			}
+			// The image file of the Texture sub-asset index of the model at path. While that file is missing, a cook of
+			// the model succeeds with one warning and publishes every product but that texture, as AssetCooker leaves
+			// out the textures of an image that is missing or undecodable (Design/Assets.md §3.2, Image row).
+			void SetTextureImage(const std::string& path, uint32_t index, std::string imagePath)
+			{
+				m_TextureImages[{ path, index }] = std::move(imagePath);
+			}
 			// The Info diagnostic of every successful cook of path
 			void SetMessage(const std::string& path, std::string message) { m_Messages[path] = std::move(message); }
 			// Bytes that the next cook of path saves as the source right after reading it, as an editor that saves the
@@ -279,6 +287,18 @@ namespace Onyx {
 			}
 		private:
 			std::string GetPath(std::string_view path) const { return JoinPath(m_ProjectDirectory, path); }
+
+			// The image path set for the Texture sub-asset index of the model source when that file is missing;
+			// nullptr for every other product
+			const std::string* FindMissingImage(const AssetMetadata& source, AssetType type, uint32_t index) const
+			{
+				if (source.Type != AssetType::Model || type != AssetType::Texture)
+					return nullptr;
+				const auto image = m_TextureImages.find({ source.Path, index });
+				if (image == m_TextureImages.end() || FileSystem::Exists(GetPath(image->second)))
+					return nullptr;
+				return &image->second;
+			}
 
 			static CookResult Fail(CookResult result, const std::string& path, std::string message)
 			{
@@ -362,6 +382,13 @@ namespace Onyx {
 					products.emplace_back(record.Kind, record.Index);
 				for (const auto& [type, index] : products)
 				{
+					if (const std::string* image = FindMissingImage(source, type, index); image != nullptr)
+					{
+						result.Diagnostics.push_back({ .Severity = DiagnosticSeverity::Warning,
+							.Path = source.Path,
+							.Message = "the image " + *image + " is missing; its texture is left out" });
+						continue;
+					}
 					const std::string entryPath = GetEntryPath(m_ProjectDirectory, meta, type, index, sources);
 					const std::string entry = MakeEntryBytes(source.Path, type, index, text);
 					if (!FileSystem::CreateDirectories(GetParentPath(entryPath)).IsOk()
@@ -399,6 +426,7 @@ namespace Onyx {
 			std::map<std::string, uint32_t> m_CookCounts;
 			std::map<std::string, bool> m_IsFailing;
 			std::map<std::string, std::vector<SubAssetDescriptor>> m_Found;
+			std::map<std::pair<std::string, uint32_t>, std::string> m_TextureImages;
 			std::map<std::string, std::string> m_Messages;
 			std::map<std::string, std::string> m_TextsAfterRead;
 		};
@@ -1249,6 +1277,106 @@ namespace Onyx {
 			const Result<Buffer> cooked = source.ReadRuntimeData(GetRecord(registry, model), registry);
 			REQUIRE(cooked.IsOk());
 			CHECK(cooked.GetValue().GetText() == MakeEntryBytes(modelPath, AssetType::Model, 0, FixedText));
+		}
+
+		TEST_CASE("ProjectDirectorySource: a model whose image is missing cooks once until an input changes")
+		{
+			// Assets.md §3.2 (Image row): a glTF whose image is missing cooks successfully, with a warning, but without
+			// that image's texture, which its .meta still lists. The products that a successful cook did not publish
+			// are left out of the missing-product test of scans and reads until a key input changes (A12): a changed
+			// model cooks again, and so does a model whose image appears, which then publishes the texture.
+			const std::string lampPath = "Assets/Models/Lamp.gltf";
+			const std::string glowPath = "Assets/Models/Glow.png";
+			constexpr std::string_view LampText = R"({"asset": {"version": "2.0"}, "images": [{"uri": "Glow.png"}]})";
+			constexpr std::string_view ChangedText =
+				R"({"asset": {"version": "2.0"}, "images": [{"name": "Glow", "uri": "Glow.png"}]})";
+			TestProject project;
+			project.WriteText(lampPath, LampText);
+			FakeCooker cooker(project.GetDirectory());
+			cooker.SetSubAssets(lampPath,
+				{ { .Kind = AssetType::Mesh, .Index = 0, .Name = "Shade" },
+					{ .Kind = AssetType::Texture, .Index = 0, .Name = "Glow" } });
+			cooker.SetTextureImage(lampPath, 0, glowPath);
+			ProjectDirectorySource source(project.GetDirectory(), project.GetFileSystem(), ProjectAccess::ReadWrite);
+			source.SetCookFunction(cooker.GetFunction());
+			AssetRegistry registry;
+			const auto checkWarning = [&](const AssetRefreshReport& report) {
+				const std::vector<AssetDiagnostic> warnings = FindDiagnostics(report, lampPath);
+				REQUIRE(warnings.size() == 1);
+				CHECK(warnings[0].Severity == DiagnosticSeverity::Warning);
+				CHECK(warnings[0].Message == "the image " + glowPath + " is missing; its texture is left out");
+			};
+			const auto checkQuiet = [&](uint32_t cookCount) {
+				const AssetRefreshReport quiet = source.Scan(registry);
+				CHECK(quiet.Changes.empty());
+				CHECK(quiet.Diagnostics.empty());
+				CHECK(cooker.GetCookCount(lampPath) == cookCount);
+			};
+
+			// The first scan writes the .meta with the texture and cooks the model, which warns and leaves it out
+			const AssetRefreshReport first = source.Scan(registry);
+			CHECK(cooker.GetCookCount(lampPath) == 1);
+			checkWarning(first);
+			const AssetHandle lamp = registry.FindByPath(lampPath);
+			const AssetHandle shade = registry.FindByPath(lampPath + "/Mesh/Shade");
+			const AssetHandle glow = registry.FindByPath(lampPath + "/Texture/Glow");
+			REQUIRE(lamp.IsValid());
+			REQUIRE(shade.IsValid());
+			REQUIRE(glow.IsValid());
+			const AssetMeta lampMeta = project.ReadMeta(lampPath);
+			CHECK(lampMeta.SubAssets.size() == 2);
+			const std::vector<std::optional<Digest256>> lampSources = { HashText(LampText), std::nullopt };
+			CHECK_FALSE(
+				FileSystem::Exists(GetEntryPath(project.GetDirectory(), lampMeta, AssetType::Texture, 0, lampSources)));
+
+			// Nothing changed: no scan cooks again and GetCookDiagnostics keeps the cook's warning; a read of the
+			// texture is NotFound without a cook, while the mesh is served
+			checkQuiet(1);
+			checkQuiet(1);
+			REQUIRE(source.GetCookDiagnostics(lamp).size() == 1);
+			CHECK(source.GetCookDiagnostics(lamp)[0].Severity == DiagnosticSeverity::Warning);
+			const Result<Buffer> unpublished = source.ReadRuntimeData(GetRecord(registry, glow), registry);
+			REQUIRE_FALSE(unpublished.IsOk());
+			CHECK(unpublished.GetError().Code == ErrorCode::NotFound);
+			CHECK(unpublished.GetError().Message == lampPath + ": not imported: run asset.refresh");
+			const Result<Buffer> mesh = source.ReadRuntimeData(GetRecord(registry, shade), registry);
+			REQUIRE(mesh.IsOk());
+			CHECK(mesh.GetValue().GetText() == MakeEntryBytes(lampPath, AssetType::Mesh, 0, LampText));
+			CHECK(cooker.GetCookCount(lampPath) == 1);
+			checkQuiet(1);
+
+			// A product that the cook did publish and that went missing is cooked again by a read, which leaves the
+			// texture out once more; the next scan reports that cook and cooks nothing
+			const std::string shadeEntry =
+				GetEntryPath(project.GetDirectory(), lampMeta, AssetType::Mesh, 0, lampSources);
+			REQUIRE(FileSystem::Remove(shadeEntry).IsOk());
+			const Result<Buffer> recooked = source.ReadRuntimeData(GetRecord(registry, shade), registry);
+			REQUIRE(recooked.IsOk());
+			CHECK(cooker.GetCookCount(lampPath) == 2);
+			const AssetRefreshReport reported = source.Scan(registry);
+			CHECK(cooker.GetCookCount(lampPath) == 2);
+			checkWarning(reported);
+			checkQuiet(2);
+
+			// A changed model is a new input: one more cook, which still lacks the image, and then none
+			project.WriteText(lampPath, ChangedText);
+			const AssetRefreshReport changed = source.Scan(registry);
+			CHECK(cooker.GetCookCount(lampPath) == 3);
+			checkWarning(changed);
+			checkQuiet(3);
+
+			// The image appears: the model's inputs change, so it cooks again and publishes the texture
+			project.WriteText(glowPath, "png bytes");
+			const AssetRefreshReport added = source.Scan(registry);
+			CHECK(cooker.GetCookCount(lampPath) == 4);
+			CHECK(FindDiagnostics(added, lampPath).empty());
+			CHECK(FileSystem::Exists(GetEntryPath(project.GetDirectory(), lampMeta, AssetType::Texture, 0,
+				{ HashText(ChangedText), HashText("png bytes") })));
+			const Result<Buffer> texture = source.ReadRuntimeData(GetRecord(registry, glow), registry);
+			REQUIRE(texture.IsOk());
+			CHECK(texture.GetValue().GetText() == MakeEntryBytes(lampPath, AssetType::Texture, 0, ChangedText));
+			CHECK(cooker.GetCookCount(lampPath) == 4);
+			checkQuiet(4);
 		}
 
 		TEST_CASE("ProjectDirectorySource: a rescan reports changed content, removed files and sub-assets, and nothing "
