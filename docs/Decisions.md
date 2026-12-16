@@ -5,6 +5,34 @@ decision, consequences, affected documents. The affected documents are updated i
 history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
 edit this file (Roadmap §0).
 
+## 2026-12-15 — Cook publishing in WP 3.0's interfaces (3.0)
+
+**Context.** WP 3.0's last review left one blocking finding, B1. `OnyxTools/Cook/AssetCooker.h` staged at most 64
+products and imported a source with more twice: first into a sink that only took each product's digest, then into one
+that published each product as it arrived, where a (Type, Index) or digest that differed from the first pass was an
+Error. `AssetDiagnostics.h`'s `CookResult` and `AssetImporter.h`'s staging, digesting and publishing sinks carried that
+contract, and a pending 3.2 case tested it, while Assets.md §3.1 and §5 say that the cook stages every product and
+publishes all of them through `AtomicFileWriter::Commit` only if the import raised no error, and no entry recorded the
+deviation. Its reason is real: an `AtomicFileWriter` keeps its temporary file open until `Commit`, and under an
+open-file limit of 128 the 126th writer failed. The orchestrator returns the cook to Assets.md §3.1 and records the
+rule for a failed publish, which §3.1 leaves open and another pending 3.2 case tests; WP 3.0's commit carries this
+entry with the documents it changes (Arch §17.6). No pin changed and no Arch decision was added.
+
+### Orchestrator decisions
+
+| ID | Decision | Affected documents |
+|---|---|---|
+| R-a | Cook publishing. The cook runs `ListSubAssets`, `MatchSubAssets`, then `Import` with each product staged as an `AtomicFileWriter` temporary file, then publishes through `Commit` only if the import raised no error, a staging failure included: "all-or-nothing" refers to import errors only. Publishing several files cannot be atomic, so publishing stops at its first error (an unreadable entry, a failed commit), discards the products not yet published and keeps the entries already committed, each complete and named by its key, which the next cook finds valid and keeps (Assets.md §5). `Succeeded` is false exactly when `Diagnostics` holds an Error, and `SubAssetChanges` is then empty; the `.meta` keeps its table unless only making its rewrite durable failed. `AssetCooker.h`, `AssetDiagnostics.h` (`CookResult`) and `AssetImporter.h` (`IProductSink`, `Import`) state this one rule, and `IProductSink` keeps its bounded memory: products stream to their staged files. Staging every product holds one open file per product until `Commit`; orchestrator amendment `3.amend-5`, which lands right after WP 3.0, answers that open-file limit with Q-f's `AtomicFileWriter::Close`, so a cook holds one open product file while it stages every product. Rejected: the bounded staging with two imports, since it decodes every larger source twice and adds a mismatch Error that only a defect, an importer that is not pure, can produce. Tests, both pending 3.2: `AssetCooker: a failed commit or .meta write fails the cook and keeps the entries already committed`, and `AssetCooker: a source with 300 products cooks all-or-nothing below an open-file limit of 128`, which replaces the bounded staging's case and uses only the API of WP 3.0's base and Q-f's promised contract | Assets.md §3.1, §5, §13; `OnyxTools/Source/OnyxTools/Cook/AssetCooker.h`, `Onyx/Source/Onyx/Asset/AssetDiagnostics.h`, `OnyxTools/Source/OnyxTools/Import/AssetImporter.h` (comments); `Tests/Unit/Tools/Cook/AssetCookerTests.cpp` |
+
+**Consequences.** WP 3.2 implements one cook path, which decodes each source once and publishes only after an import
+without an error, on 3.amend-5's `AtomicFileWriter::Close`; the 300-product case checks the open-file limit once WP 3.2
+runs it. A publish that stops at an error leaves only complete entries named by their keys, so the next cook keeps them
+and publishes the rest. WP 3.0 still adds 172 cases, 170 of them pending.
+
+**Affected documents.** Arch §17.6; Assets.md §3.1, §5, §13; `OnyxTools/Source/OnyxTools/Cook/AssetCooker.h`,
+`Onyx/Source/Onyx/Asset/AssetDiagnostics.h` and `OnyxTools/Source/OnyxTools/Import/AssetImporter.h` (comments);
+`Tests/Unit/Tools/Cook/AssetCookerTests.cpp`.
+
 ## 2026-12-15 — WP 3.0 Phase 3 frozen interfaces (3.amend-3)
 
 **Context.** WP 3.0 (Roadmap Phase 3; its row as `3.amend-1` left it, P-i) writes the Phase 3 frozen headers with their

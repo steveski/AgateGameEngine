@@ -1792,11 +1792,13 @@ orchestrator amendment 2.amend-6 (no new Arch decision: §1 refined after the se
 N-a–N-e), the entry of orchestrator amendment 3.amend-2 (no new Arch decision: Windows deletes by handle with POSIX
 semantics, as H-a renames, which settles `KI-2.4-7`, and both fall back on one refusal set; orchestrator decision K-a),
 the entry of orchestrator amendment 3.amend-1 (no new Arch decision: D114 extended to lint rule F19, which holds C, C++
-and GLSL lines to 120 columns, and Phase 3 ownership recorded; orchestrator decisions P-a–P-j), and the entry of
+and GLSL lines to 120 columns, and Phase 3 ownership recorded; orchestrator decisions P-a–P-j), the entry of
 orchestrator amendment 3.amend-3 (no new Arch decision: §9.3 refined as WP 3.0's Phase 3 interfaces required: the data
 source detects changes with the racy-clean rule and latches them until the next `Refresh`, every command that writes
 under `Assets/` ends with one, and `PrefabLibrary` caches failures; the test names that the documents cite for Phase 3
-and later made ASCII; orchestrator decisions L-a–L-y).
+and later made ASCII; orchestrator decisions L-a–L-y), and the WP 3.0 entry (no new Arch decision: a cook publishes
+only after an import without an error, and its publishing stops at its first error and keeps the entries already
+committed; orchestrator decision R-a).
 
 ## 18. Risks and open items
 

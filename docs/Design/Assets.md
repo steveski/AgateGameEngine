@@ -218,15 +218,19 @@ Pointer into the glTF JSON, `.meta` or `.oxmat` when there is one. `AssetDiagnos
 serves only the §5 dependency list; `Path` names the source in diagnostics and is the base of a glTF's relative URIs
 (cgltf's `gltf_path`), and products never depend on it; `ImportResult` is `{Succeeded, Diagnostics}`.
 `AssetCooker::Cook(source, registry) → CookResult {Succeeded, Diagnostics, SubAssetChanges}` runs `ListSubAssets` →
-`MatchSubAssets` → `Import`, stages each product as a temporary file, publishes all of them through
-`AtomicFileWriter::Commit` (§5) only if no error occurred (all-or-nothing), then rewrites the `.meta` if the table
-changed. `Cook` has the signature of `CookFunction` (§6), so OnyxEditorLib installs it directly as
-`ProjectDirectorySource`'s. The cook API is public for OnyxCooker and the tests: `ReadImportSource` builds an
-`ImportSource` through Platform's file functions (cooks never read through `Get`, §10), `CookSource` cooks one source
-into a `CookOutput` of `CookedProduct`s, and `AssetCooker::GetProjectDirectory` and `GetCacheDirectory` give the
-directories that OnyxCooker's report needs (§8). The writers of `OT/Cook/CookedWriters.h` return `Result<Buffer>` and
-fail with `InvalidArgument` on data that their reader would refuse (§4); importers never pass them such data (§3.2), so
-a writer error marks an importer defect and fails the cook with an Error. Importers and `AssetCooker` log nothing (§6).
+`MatchSubAssets` → `Import`, stages each product as an `AtomicFileWriter` temporary file, publishes all of them through
+`AtomicFileWriter::Commit` (§5) only if the import raised no error (all-or-nothing), then rewrites the `.meta` if the
+table changed. Publishing several files cannot be atomic, so it stops at its first error, discards the products not
+yet published and keeps the entries already committed, each complete and named by its key (decision R-a of
+`docs/Decisions.md`): `Succeeded` is false exactly when `Diagnostics` holds an error, `SubAssetChanges` is then empty,
+and the `.meta` keeps its table unless only making its rewrite durable failed. `Cook` has the signature of
+`CookFunction` (§6), so OnyxEditorLib installs it directly as `ProjectDirectorySource`'s. The cook API is public for
+OnyxCooker and the tests: `ReadImportSource` builds an `ImportSource` through Platform's file functions (cooks never
+read through `Get`, §10), `CookSource` cooks one source into a `CookOutput` of `CookedProduct`s, and
+`AssetCooker::GetProjectDirectory` and `GetCacheDirectory` give the directories that OnyxCooker's report needs (§8).
+The writers of `OT/Cook/CookedWriters.h` return `Result<Buffer>` and fail with `InvalidArgument` on data that their
+reader would refuse (§4); importers never pass them such data (§3.2), so a writer error marks an importer defect and
+fails the cook with an Error. Importers and `AssetCooker` log nothing (§6).
 
 ```cpp
 namespace Onyx {
@@ -359,7 +363,9 @@ of the payload u32 @24; reserved 0 @28. Payloads are tightly packed u32/f32 litt
   passes its check and discards the staged product, without comparing bytes (equal keys give equal bytes only within one
   environment, D94, and on Windows a reader may hold the file), so two editor processes on one project are safe; it
   replaces an entry that fails its check, with one Warning, while an entry that cannot be read is an Error and stays.
-  Deleting the directory (`asset.clear_cache`) is always safe.
+  Publishing stops at its first error (an unreadable entry, a failed commit): it discards the staged products not yet
+  published and keeps the entries already committed, which are complete and named by their keys, so the next cook keeps
+  them (§3.1, decision R-a). Deleting the directory (`asset.clear_cache`) is always safe.
 - **Dependencies:** `FindGltfDependencies` (Onyx, A5) checks `.glb` header and chunk bounds, pre-scans JSON depth, takes
   `buffers[].uri` then `images[].uri` minus `data:` URIs, percent-decodes them exactly like `cgltf_decode_uri`, resolves
   them against the source's folder and validates them with `ValidateProjectPath` (`..`, absolute and `://` are errors).
@@ -761,7 +767,7 @@ malformed and out-of-bounds documents; Khronos samples come from `Vendor/GltfSam
 | `T/Unit/Tools/Import/EnvironmentImporterTests.cpp` | "EnvironmentImporter: kloofendal cooks without Inf or NaN and clamps to 65,504"; "…: a zero exponent cooks to 0 and the largest RGBE value to 65,504" (the pinned stb_image decodes an RGBE component as (m + 0.5) × 2^(e − 136), and as 0 for e = 0, so no `.hdr` yields NaN, a negative value or Inf); "HalfFloat: every half round-trips and floats round to nearest even" (WP 3.2 tests its half-float conversion through its `Internal/` header, the NaN, negative and +Inf rules included; until then the skeleton runs through the public importer) | Kloofendal clamp, HDR robustness |
 | `T/Unit/Tools/Import/{AudioClip,Font,Script}ImporterTests.cpp` | Truncated WAV, OGG and FLAC are errors (fixtures from `Vendor/MiniaudioTestData/` and generated WAVs); the `.oxclip` length of `48000-stereo.ogg` equals a full decode in 48 kHz frames (Arch D59) and a zero-length clip is an error; Roboto and Cousine pass; a truncated table directory is an error; BOM, binary chunk and invalid UTF-8 | — |
 | `T/Unit/Tools/Cook/CookDeterminismTests.cpp` | "Cook: two cooks of every T/Data input are byte-identical"; "CookedWriters: each format round-trips through its reader"; "CookedWriters: a one-triangle mesh equals its golden bytes" | Cook determinism |
-| `T/Unit/Tools/Cook/AssetCookerTests.cpp` | "AssetCooker: products are published once and existing entries kept"; "…: a failed import publishes nothing and leaves the .meta untouched"; "…: the sub-asset table is rewritten only when it changes"; "…: a corrupt entry is re-cooked" (subcases: an entry that passes its check is kept without a byte comparison, one that fails it is replaced with one Warning, and an unreadable one is an Error and stays) | — |
+| `T/Unit/Tools/Cook/AssetCookerTests.cpp` | "AssetCooker: products are published once and existing entries kept"; "…: a failed import publishes nothing and leaves the .meta untouched"; "…: the sub-asset table is rewritten only when it changes"; "…: a corrupt entry is re-cooked" (subcases: an entry that passes its check is kept without a byte comparison, one that fails it is replaced with one Warning, and an unreadable one is an Error and stays); "…: a failed commit or .meta write fails the cook and keeps the entries already committed"; "…: a source with 300 products cooks all-or-nothing below an open-file limit of 128" (both under decision R-a) | — |
 | `T/Unit/Tools/Cook/OnyxCookerTests.cpp` | "OnyxCooker: cooks a glTF and lists its sub-assets and handles"; "…: an unknown flag exits 2"; "…: an import error exits 1" | Verification command |
 | `T/Unit/Tools/Import/CorpusTests.cpp` | "Corpus: every file in T/Data/{Gltf,Textures,HDR,Audio,Fonts}/Corrupt/ yields diagnostics, never a crash" | Robustness under ASan |
 | `T/Unit/Tools/Cook/EngineResourceTests.cpp` | "EngineResources: two cooks of each HDRI equal each other and <bin>/Resources" | Engine resources |
