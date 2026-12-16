@@ -49,7 +49,10 @@ Answer every item with OK, a finding number, or "n/a" and why.
 6. **Tests present.** Every new behaviour has a test, error paths included (`LogCapture`); a command has its success
    case, a case per listed error, idempotency and, when undoable, the undo law; a visual change has GPU or golden
    tests. Cases are named `"<Type>: <behaviour>"`, use fixed seeds and no wall clock, and write only under
-   `TestOutput/`. Open every `.diff.png` of a changed golden and confirm that each changed `StateHash` is intended.
+   `TestOutput/`. Open every `.diff.png` of a changed golden and confirm that each changed `StateHash` is intended. A
+   new or changed binary fixture under `Tests/` (not a golden or a robustness input) is a generated fixture: read its
+   generator case (Onyx-authored data only, deterministic, every file that it writes checked; Testing.md §3,
+   "Generated fixtures").
 7. **Feature Test checks (D78).** Every binding call in a Feature Test case is followed by a check of its observable
    effect; a `Test.Case` without a passing check is a failure, never a pass.
 8. **Behaviour proofs (D93).** A set-then-get round trip is never the only check of a field whose effect is
@@ -76,7 +79,9 @@ Answer every item with OK, a finding number, or "n/a" and why.
     the tree (creates, writes, removes, moves or renames: `FileSystem::WriteFileAtomic`, `Copy`, `CreateDirectories`,
     `Remove`, `RemoveAll`, `Move`, `AtomicFileWriter`, a helper child's writes) gets only paths inside it, the
     `TempDirectory`s that its helper and doctest children create counting as its own once it `REQUIRE`s their exact
-    paths, while the test support's own outputs stay in the directories of Testing.md §2.4, and a refusal test names a
+    paths, while the test support's own outputs stay in the directories of Testing.md §2.4 (only the cases of
+    `CheckGeneratedFixture` itself remove candidates, of their own paths, after they `REQUIRE` them below
+    `<TestOutput>/Fixtures/Tests/`; Testing.md §3, "Generated fixtures"), and a refusal test names a
     path outside its `TempDirectory` only while the write root is narrowed to it, which the case `REQUIRE`s first (S1);
     a test that creates or inspects an outside target (an entry outside its write root that a call under test could
     change) keeps the write root and that target in one `TempDirectory`, while a path named only for a refusal or for a

@@ -25,7 +25,10 @@ and merges your result. `AGENTS.md` applies in full, its hard rules first.
    tools that honour `TMPDIR` fall back to `/tmp` without it, and export `TMPDIR=$TMP` for tools that write temporary
    files), never `/tmp`; downloads only as hard rule 2 allows, and only into `.cache/`. Your own file commands in the
    shell (`rm`, `mv`, `cp`, `mkdir`, redirections) create, change or delete files only below the checkout's `build/` and
-   `.cache/` directories, never through a variable that may be empty (Testing.md §3, S1).
+   `.cache/` directories, never through a variable that may be empty (Testing.md §3, S1). A binary fixture enters an
+   owned path only as a generated fixture: its generator's case writes the candidate, and
+   `python3 Scripts/PromoteFixtures.py --preset <preset> <path>` copies it into the tree, never `cp` (Testing.md §3,
+   "Generated fixtures").
 7. Report only checks that you ran, with their real results.
 
 ## Start
@@ -81,7 +84,9 @@ and merges your result. `AGENTS.md` applies in full, its hard rules first.
   `CreateDirectories`, `Remove`, `RemoveAll`, `Move`, `AtomicFileWriter`, a helper child's writes) gets only paths
   inside it, the `TempDirectory`s that its helper and doctest children create counting as its own once it `REQUIRE`s
   their exact paths, while the test support's own outputs stay in the directories of Testing.md §2.4 below
-  `build/<preset>/TestOutput/`; a refusal test names a path outside its `TempDirectory` only while the process's write
+  `build/<preset>/TestOutput/`, from which only the cases of `CheckGeneratedFixture` itself remove candidates, of
+  their own paths and after they `REQUIRE` them below `<TestOutput>/Fixtures/Tests/` (Testing.md §3, "Generated
+  fixtures"); a refusal test names a path outside its `TempDirectory` only while the process's write
   root is narrowed to that `TempDirectory`, which it `REQUIRE`s first; your shell commands follow rule 6 above. S2: to
   prove that a regression test fails with the old behaviour, never disable, revert or weaken a safety check (the root
   refusal, the test write guard, the `O_NOFOLLOW` tree walk, the `.` and `..` refusal) unless the experiment is
@@ -105,7 +110,8 @@ Run these from the worktree root; fix every finding and rerun until all pass.
    an `Empty` step (D106); a label that should have tests by now fails its step. If you are that first-test WP, a gate
    run before you register the label's first test fails by D106; that run's record lands beside `main`'s passed one
    as `<tree>-wp.failed.json` and never replaces it.
-8. `git status --porcelain` lists only owned paths and forced updates: no stray, scratch or generated files.
+8. `git status --porcelain` lists only owned paths and forced updates: no stray, scratch or build-output files (a
+   generated fixture that you promoted into an owned path is an owned file).
 
 The bootstrap packages 2.0 and 2.3 (D74) predate these tools and the hooks. Their worktrees came from plain
 `git worktree add`, and they test with `cmake --workflow --preset ci-linux-clang` and
