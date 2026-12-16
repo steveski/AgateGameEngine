@@ -5,6 +5,48 @@ decision, consequences, affected documents. The affected documents are updated i
 history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
 edit this file (Roadmap §0).
 
+## 2026-12-15 — POSIX-semantics deletion on Windows (3.amend-2)
+
+**Context.** WP 2.4 left one Windows removal case for an orchestrator decision (`KI-2.4-7`; in the WP 2.4 entry below,
+the row "Removal and recursive listings (review)", decision H-a and the known issues): `FileSystem::RemoveAll` deleted
+each entry by handle with `FileDispositionInfo`, which leaves a file that another handle holds open with
+`FILE_SHARE_DELETE` in its directory, pending deletion, until that handle closes, so the removal of the file's
+directory failed with `ERROR_DIR_NOT_EMPTY` and, after 20 retries 50 ms apart, with `IOError`; `FileSystem::Remove`
+(`DeleteFileW`, `RemoveDirectoryW`) succeeded on such a file, but its name could stay pending deletion until the reader
+closed it (unverified: `DeleteFileW` on current Windows may itself delete with POSIX semantics on NTFS). Every Onyx
+reader (`File`, `VFSFile`, `PakFile`) shares deletion, and asset re-imports, cache cleanup and export staging
+(Design/Assets.md, Export.md) remove trees whose files a reader may hold, so `KI-2.4-7` asked for the decision before
+the first work package that does. Orchestrator amendment `3.amend-2` takes it at the start of Phase 3 (K-a), and with
+it one refusal set for the fallbacks of both POSIX-semantics calls, which refines H-a. No pin changed, no Arch decision
+was added, and no frozen declaration changed.
+
+### Orchestrator decisions
+
+| ID | Decision | Affected documents |
+|---|---|---|
+| K-a | POSIX-semantics deletion, and one refusal set for both POSIX-semantics calls. On Windows `FileSystem::Remove` and `RemoveAll` delete every entry by handle with POSIX semantics, as decision H-a renames: `SetFileInformationByHandle(FileDispositionInfoEx)` with `FILE_DISPOSITION_FLAG_DELETE \| FILE_DISPOSITION_FLAG_POSIX_SEMANTICS` on a handle of the entry itself, so its name leaves the directory when that handle closes, while handles that share deletion keep reading the file until they close (`FILE_DISPOSITION_INFORMATION_EX`), as after a POSIX `unlink`: a new file can take the name at once, and a directory whose files readers hold can be removed. Only where the volume, its driver or the OS refuses POSIX semantics, not when the open fails, does it fall back to `FileDispositionInfo`, with the same retries (`RemoveAll`'s 20 × 50 ms, none for `Remove`), which leaves a held file pending deletion; `KI-2.4-4` keeps that residual beside H-a's. One refusal set serves both POSIX-semantics calls, this deletion and H-a's rename, defined once (`IsPosixSemanticsRefusal` in `FileSystemWindows.cpp`): `ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED` and `ERROR_INVALID_FUNCTION`, the code with which a file-system driver that lacks the information class refuses it. This refines H-a, whose rename fell back on the first two only, so a driver that refused with the third failed the replace with `IOError` instead of falling back; falling back gives up only the POSIX semantics, so it is safe for every refusal, and any other error is retried when it is a sharing, access or lock violation and then returned, as before. Mirrored from H-a: the declarations come from `<windows.h>` as those of `FileRenameInfoEx` do (Microsoft's documentation, recalled here without internet access, dates `FileDispositionInfoEx`, `FILE_DISPOSITION_INFO_EX` and its flags from Windows 10 1607, below the Windows 10 21H2 floor of Arch §1; the Onyx library sets neither `_WIN32_WINNT` nor `NTDDI_VERSION`, so the SDK declares them for its own target version, and the first Windows CI build after `3.amend-2` confirms them); no log line, since the returned error names the path; and cross-platform cases. As implemented, where the decision is silent: the helpers `DeleteWithPosixSemantics` (which returns a `PosixDeletion`, as H-a's `RenameWithPosixSemantics` returns a `PosixRename`), `DeleteWithLegacySemantics`, `RetryDeletion` and `OpenEntryForRemoval` in `FileSystemWindows.cpp`; `DeleteByHandle` takes the number of retries, `MaxRetries` from `RemoveTree` and none from `RemoveEntry`, so `Remove` still retries nothing; `RemoveEntry`, which called `DeleteFileW` or `RemoveDirectoryW` after clearing `FILE_ATTRIBUTE_READONLY` by path and never through a link, now opens the entry itself, whatever its kind (`FILE_FLAG_BACKUP_SEMANTICS \| FILE_FLAG_OPEN_REPARSE_POINT`, shared for reading, writing and deletion), with `DELETE \| FILE_READ_ATTRIBUTES`, and opens a read-only entry again with `FILE_WRITE_ATTRIBUTES` too, so `Remove` needs attribute writes only for a read-only entry, as before; `DeleteByHandle` clears `FILE_ATTRIBUTE_READONLY` through that handle, a link's own attribute included, as `RemoveAll` always did. Everything else stays: the read-only handling and the handle access of `RemoveAll`, the retries for a holder without `FILE_SHARE_DELETE`, the link-safe tree walk, the root refusal (I-a), the test write guard (I-b), the error mapping and the messages. Tests: `FileSystem: RemoveAll removes a tree while a reader holds one of its files` (a `File`, a directory mount's `VFSFile` and a `PakFile` hold files in subdirectories one and two levels below the removed directory; `RemoveAll` succeeds, nothing is left in the case's `TempDirectory`, and each reader still reads the bytes it opened), `FileSystem: Remove frees the name of a file that a reader holds` (the name is gone at once, a new file takes it while the reader keeps the old bytes, and the emptied directory goes while the reader lives) and `FileSystem: Remove and RemoveAll remove read-only files`. They pass on Linux, where `unlink` and `rmdir` behave so; the `macos`, `windows` and `windows-min` CI jobs first build and run them at the first push after `3.amend-2` (`KI-2.4-7`). On Windows the first is K-a's regression test (the legacy delete leaves the held files in their directories, so `RemoveAll` fails), the second checks `Remove`'s contract, which the old `DeleteFileW` may already have met (unverified), and the third, which the old code passes too, guards `Remove`'s new handle path. The fallbacks run only where POSIX semantics are refused, which no CI runner's volume is known to do | Core.md §3.1, §4, §6, §8, §9; Arch §17.6; `Platform/FileSystem.h` (comments); `docs/KnownIssues/KI-2.4-4.md`, `KI-2.4-7.md` |
+
+**Consequences.** On NTFS no `File`, `VFSFile` or `PakFile` keeps its file's name, or any directory above it, from a
+removal on Windows, as on Linux and macOS, so the work packages that remove trees need no reader bookkeeping, and the
+readers keep reading the removed bytes until they close. The temporary file that a failed atomic write discards goes
+the same way (`RemoveEntry`). A removal still fails while a holder that does not share deletion keeps a file (indexers,
+antivirus scanners: `Remove` does not retry, `RemoveAll` retries), and on a volume without POSIX semantics a held
+file's name and directory stay until the reader closes it (`KI-2.4-4`). A rename or deletion that a driver refuses
+with `ERROR_INVALID_FUNCTION` now falls back instead of failing with `IOError`, and a refusal with any other code still
+fails (`KI-2.4-4`). `Remove` asks for `FILE_WRITE_ATTRIBUTES` only for a read-only entry, as it did through
+`SetFileAttributesW`, so an entry whose ACL grants deletion but not attribute writes is removed as before, and a
+read-only one under such an ACL fails as before; `RemoveAll` keeps asking for it on every entry. `KI-2.4-7` stays
+`Open`, with K-a and its cases in its Plan and the Resolution "None yet", until the `windows` and `windows-min` jobs of
+the first push after `3.amend-2` pass those cases: docs/KnownIssues/README.md has no status for a fix that CI has not
+yet run, so this entry records the exception, and the commit that closes the issue writes its Resolution; a failure
+there is fixed by an orchestrator amendment. The WP 2.4 entry below stays as recorded: its row "Removal and recursive
+listings (review)" and decision H-a describe the removal and the refusal set before K-a.
+
+**Affected documents.** Arch §17.6; Core.md §3.1, §4, §6, §8, §9; `Onyx/Source/Onyx/Platform/FileSystem.h` (comments
+only); `Onyx/Source/Onyx/Platform/Internal/NativeFileSystem.h` (comments);
+`Onyx/Source/Onyx/Platform/Windows/FileSystemWindows.cpp`; the new cases of Core.md §9 in
+`Tests/Unit/Platform/FileSystemTests.cpp`; `docs/KnownIssues/KI-2.4-4.md`, `KI-2.4-7.md`.
+
 ## 2026-12-16 — Phase 2 gate
 
 **Context.** The Phase 2 gate (Roadmap Phase 2; Arch §17.4, D116) closed Phase 2 on `main` ebc676d (2.amend-6), whose

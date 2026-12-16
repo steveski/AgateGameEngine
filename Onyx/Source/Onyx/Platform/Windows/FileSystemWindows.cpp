@@ -21,9 +21,10 @@
 
 // Platform's file-system calls on Windows (Design/Core.md §3.1, §6). Every path reaches the wide-character API in its
 // "\\?\" form (Utils::ToExtendedPath), so paths beyond MAX_PATH work without LongPathsEnabled. Files are opened shared
-// for reading, writing and deletion as POSIX files are, and a file replaces another by a rename with POSIX semantics,
-// so an atomic write replaces a file that a reader holds, as on POSIX; the renames and removals that indexers,
-// antivirus scanners and running games block for a moment are retried.
+// for reading, writing and deletion as POSIX files are, a file replaces another by a rename with POSIX semantics and
+// an entry is deleted by handle with POSIX semantics, so an atomic write replaces a file that a reader holds, and a
+// removal takes the name of a file that a reader holds and lets its directory go, as on POSIX; the renames and the
+// removals of a tree that indexers, antivirus scanners and running games block for a moment are retried.
 namespace Onyx::NativeFileSystem {
 
 	namespace {
@@ -40,6 +41,10 @@ namespace Onyx::NativeFileSystem {
 		constexpr DWORD ReadShareMode = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 		// A directory opened for listing: its entries and its attributes
 		constexpr DWORD ListDirectoryAccess = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
+		// An entry opened for its deletion: DELETE, so it is deleted by handle, and its attribute tag
+		constexpr DWORD DeletionAccess = DELETE | FILE_READ_ATTRIBUTES;
+		// An entry opened for its deletion with FILE_WRITE_ATTRIBUTES too, which clearing FILE_ATTRIBUTE_READONLY needs
+		constexpr DWORD RemovalAccess = DeletionAccess | FILE_WRITE_ATTRIBUTES;
 		// The owner-only DACL of FilePermissions::OwnerOnly: protected from inheritance, with one ACE that allows the
 		// owner (the OWNER RIGHTS SID) full access
 		constexpr const wchar_t* OwnerOnlySecurityDescriptor = L"D:P(A;;FA;;;OW)";
@@ -117,6 +122,16 @@ namespace Onyx::NativeFileSystem {
 		bool IsTransientError(DWORD error)
 		{
 			return error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED || error == ERROR_LOCK_VIOLATION;
+		}
+
+		// The one refusal set of both POSIX-semantics calls, the rename (FileRenameInfoEx) and the deletion
+		// (FileDispositionInfoEx), decisions H-a and K-a: ERROR_INVALID_PARAMETER and ERROR_NOT_SUPPORTED, with which a
+		// volume without POSIX semantics (FAT32, for example) or the OS refuses them, and ERROR_INVALID_FUNCTION, with
+		// which a file-system driver that lacks the information class refuses them. Only these fall back to the legacy
+		// call, which gives up only the POSIX semantics; any other error is retried when transient, then returned.
+		bool IsPosixSemanticsRefusal(DWORD error)
+		{
+			return error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION;
 		}
 
 		// NotFound when nothing is at path, else IOError, with the system's message
@@ -232,7 +247,7 @@ namespace Onyx::NativeFileSystem {
 			}
 		}
 
-		// An entry that RemoveTree opened for its removal
+		// An entry that RemoveTree or RemoveEntry opened for its removal
 		struct RemovalHandle
 		{
 			ScopedHandle Handle;
@@ -251,8 +266,7 @@ namespace Onyx::NativeFileSystem {
 				return widePath.GetError();
 			for (int reopening = 0; reopening < 2; ++reopening)
 			{
-				const DWORD access = DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES
-					| (asDirectory ? static_cast<DWORD>(FILE_LIST_DIRECTORY) : 0);
+				const DWORD access = RemovalAccess | (asDirectory ? static_cast<DWORD>(FILE_LIST_DIRECTORY) : 0);
 				const DWORD shareMode =
 					asDirectory ? static_cast<DWORD>(FILE_SHARE_READ | FILE_SHARE_WRITE) : ReadShareMode;
 				ScopedHandle handle(INVALID_HANDLE_VALUE);
@@ -277,11 +291,82 @@ namespace Onyx::NativeFileSystem {
 			return MakePathError(ErrorCode::IOError, "remove", path, "another process keeps replacing it");
 		}
 
-		// Deletes the entry open at removal: it goes when its last handle closes (FileDispositionInfo), a link itself
-		// and never its target, a read-only entry too once FILE_ATTRIBUTE_READONLY is cleared, as POSIX allows. A
-		// directory that is not empty yet (delete-pending entries that a scanner holds) is retried with the sharing,
-		// access and lock violations.
-		Result<void> DeleteByHandle(const RemovalHandle& removal, std::string_view path)
+		// Opens the entry at path for RemoveEntry with access and reads its attribute tag, never retrying: the entry
+		// itself, whatever it is (FILE_FLAG_BACKUP_SEMANTICS opens a directory too), never a link's target, shared for
+		// reading, writing and deletion, so only a holder that does not share deletion refuses the open. nativePath is
+		// the "\\?\" form of path, which names the entry in errors.
+		Result<RemovalHandle> OpenEntryForRemoval(const std::wstring& nativePath, std::string_view path, DWORD access)
+		{
+			ScopedHandle handle(::CreateFileW(nativePath.c_str(), access, ReadShareMode, nullptr, OPEN_EXISTING,
+				FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+			if (!handle.IsValid())
+				return MakeWindowsError("remove", path, ::GetLastError());
+			RemovalHandle opened{ .Handle = std::move(handle), .Tag = {} };
+			if (!GetAttributeTag(opened.Handle.Get(), opened.Tag))
+				return MakeWindowsError("read the metadata of", path, ::GetLastError());
+			return opened;
+		}
+
+		// What DeleteWithPosixSemantics did
+		struct PosixDeletion
+		{
+			DWORD LastError = ERROR_SUCCESS; // ERROR_SUCCESS once the entry is marked for deletion
+			bool IsRefused = false;          // Refused as IsPosixSemanticsRefusal lists, so nothing changed
+		};
+
+		// Marks the entry open at entry for deletion with POSIX semantics (FileDispositionInfoEx with
+		// FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS). Unlike FileDispositionInfo, which
+		// leaves the entry in its directory until its last handle closes, it takes the name out of the directory as
+		// soon as this handle closes, also while other handles hold the file open, provided they share deletion, as
+		// every Onyx reader does, and those handles keep reading the file until they close, as after a POSIX unlink
+		// (FILE_DISPOSITION_INFORMATION_EX), so the directory can be removed next. A volume without POSIX semantics,
+		// such as FAT32, its driver or the OS refuses the call as IsPosixSemanticsRefusal lists.
+		PosixDeletion DeleteWithPosixSemantics(HANDLE entry)
+		{
+			FILE_DISPOSITION_INFO_EX disposition = {};
+			disposition.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
+			if (::SetFileInformationByHandle(entry, FileDispositionInfoEx, &disposition, sizeof(disposition)) != FALSE)
+				return PosixDeletion{};
+			const DWORD error = ::GetLastError();
+			return PosixDeletion{ .LastError = error, .IsRefused = IsPosixSemanticsRefusal(error) };
+		}
+
+		// Marks the entry open at entry for deletion as volumes without POSIX semantics delete (FileDispositionInfo):
+		// it leaves its directory only when its last handle closes, so a file that a reader holds open stays there,
+		// pending deletion, and keeps its directory from being removed until the reader closes it (KI-2.4-4).
+		// ERROR_SUCCESS or the error.
+		DWORD DeleteWithLegacySemantics(HANDLE entry)
+		{
+			// Its one member, DeleteFile, shares its name with a Win32 A/W macro (Arch D62)
+			FILE_DISPOSITION_INFO disposition = { TRUE };
+			if (::SetFileInformationByHandle(entry, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE)
+				return ERROR_SUCCESS;
+			return ::GetLastError();
+		}
+
+		// Runs attempt, which returns ERROR_SUCCESS or its error, again 50 ms later while it fails with a sharing,
+		// access or lock violation or, for a directory (isDirectory), because the directory is not empty yet
+		// (delete-pending entries that a scanner holds), at most retries more times, and returns its last result
+		template<typename Attempt>
+		DWORD RetryDeletion(bool isDirectory, int retries, const Attempt& attempt)
+		{
+			for (int retry = 0;; ++retry)
+			{
+				const DWORD error = attempt();
+				const bool isRetryable = IsTransientError(error) || (isDirectory && error == ERROR_DIR_NOT_EMPTY);
+				if (error == ERROR_SUCCESS || retry >= retries || !isRetryable)
+					return error;
+				::Sleep(RetryDelayMs);
+			}
+		}
+
+		// Deletes the entry open at removal, a link itself and never its target, a read-only entry too once
+		// FILE_ATTRIBUTE_READONLY is cleared through the handle, which needs FILE_WRITE_ATTRIBUTES for that, as POSIX
+		// allows: with POSIX semantics, so its name leaves the directory as soon as the handle closes, even while
+		// readers hold the file (Design/Core.md §3.1), or, only where they are refused (IsPosixSemanticsRefusal), with
+		// FileDispositionInfo (KI-2.4-4). Sharing, access and lock violations, and a directory that is not empty yet,
+		// are retried at most retries times in either form: MaxRetries for RemoveTree, none for RemoveEntry.
+		Result<void> DeleteByHandle(const RemovalHandle& removal, std::string_view path, int retries)
 		{
 			if ((removal.Tag.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0)
 			{
@@ -297,20 +382,24 @@ namespace Onyx::NativeFileSystem {
 					::SetFileInformationByHandle(removal.Handle.Get(), FileBasicInfo, &basic, sizeof(basic)));
 			}
 			const bool isDirectory = IsDirectory(removal.Tag);
-			for (int attempt = 0;; ++attempt)
+			// With POSIX semantics, so that a reader holding a file keeps neither its name nor its directory
+			// (Design/Core.md §3.1)
+			bool isPosixDeletionRefused = false;
+			DWORD error = RetryDeletion(isDirectory, retries, [&]() {
+				const PosixDeletion outcome = DeleteWithPosixSemantics(removal.Handle.Get());
+				isPosixDeletionRefused = outcome.IsRefused;
+				return outcome.LastError;
+			});
+			if (isPosixDeletionRefused)
 			{
-				// Its one member, DeleteFile, shares its name with a Win32 A/W macro (Arch D62)
-				FILE_DISPOSITION_INFO disposition = { TRUE };
-				if (::SetFileInformationByHandle(
-						removal.Handle.Get(), FileDispositionInfo, &disposition, sizeof(disposition))
-					!= FALSE)
-					return {};
-				const DWORD error = ::GetLastError();
-				const bool isRetryable = IsTransientError(error) || (isDirectory && error == ERROR_DIR_NOT_EMPTY);
-				if (attempt >= MaxRetries || !isRetryable)
-					return MakeWindowsError("remove", path, error);
-				::Sleep(RetryDelayMs);
+				// FileDispositionInfo, the fallback where POSIX semantics are refused, leaves a file that another
+				// handle holds open in its directory until that handle closes (KI-2.4-4)
+				error = RetryDeletion(
+					isDirectory, retries, [&]() { return DeleteWithLegacySemantics(removal.Handle.Get()); });
 			}
+			if (error == ERROR_SUCCESS)
+				return {};
+			return MakeWindowsError("remove", path, error);
 		}
 
 		// One directory of RemoveTree that is being emptied, held open until it is deleted
@@ -351,7 +440,7 @@ namespace Onyx::NativeFileSystem {
 		struct PosixRename
 		{
 			DWORD LastError = ERROR_SUCCESS; // ERROR_SUCCESS once the entry has its new name
-			bool IsRefused = false;          // The volume has no rename with POSIX semantics, so nothing changed
+			bool IsRefused = false;          // Refused as IsPosixSemanticsRefusal lists, so nothing changed
 		};
 
 		// Renames the entry at from to to by handle, replacing a file at to (FileRenameInfoEx with
@@ -360,8 +449,8 @@ namespace Onyx::NativeFileSystem {
 		// keep reading the replaced file, as after a POSIX rename (FILE_RENAME_INFORMATION). The handle opens the entry
 		// itself, never a link's target, with the DELETE access that a rename needs, and writes through, which makes
 		// NTFS flush the rename before the call returns (CreateFileW, Caching Behavior), as MOVEFILE_WRITE_THROUGH
-		// does. Volumes without POSIX semantics, such as FAT32, refuse with ERROR_INVALID_PARAMETER or
-		// ERROR_NOT_SUPPORTED.
+		// does. A volume without POSIX semantics, such as FAT32, its driver or the OS refuses the call as
+		// IsPosixSemanticsRefusal lists.
 		PosixRename RenameWithPosixSemantics(const std::wstring& from, const std::wstring& to)
 		{
 			const ScopedHandle source(::CreateFileW(from.c_str(), DELETE, ReadShareMode, nullptr, OPEN_EXISTING,
@@ -388,8 +477,7 @@ namespace Onyx::NativeFileSystem {
 				!= FALSE)
 				return PosixRename{};
 			const DWORD error = ::GetLastError();
-			return PosixRename{ .LastError = error,
-				.IsRefused = error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_SUPPORTED };
+			return PosixRename{ .LastError = error, .IsRefused = IsPosixSemanticsRefusal(error) };
 		}
 
 	}
@@ -702,24 +790,22 @@ namespace Onyx::NativeFileSystem {
 		const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
 		if (!widePath.IsOk())
 			return widePath.GetError();
-		const wchar_t* nativePath = widePath.GetValue().c_str();
-		const DWORD attributes = ::GetFileAttributesW(nativePath);
-		if (attributes == INVALID_FILE_ATTRIBUTES)
-			return MakeWindowsError("remove", path, ::GetLastError());
-
-		// A directory, and a directory link, which RemoveDirectoryW removes itself and never its target
-		const bool isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-		// POSIX removes a read-only file, Windows only once FILE_ATTRIBUTE_READONLY is cleared; never through a link,
-		// whose attributes could be its target's
-		if ((attributes & FILE_ATTRIBUTE_READONLY) != 0 && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
-		{
-			const DWORD writable = attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY);
-			::SetFileAttributesW(nativePath, writable == 0 ? FILE_ATTRIBUTE_NORMAL : writable);
-		}
-		const BOOL removed = isDirectory ? ::RemoveDirectoryW(nativePath) : ::DeleteFileW(nativePath);
-		if (removed == FALSE)
-			return MakeWindowsError("remove", path, ::GetLastError());
-		return {};
+		// Without FILE_WRITE_ATTRIBUTES, which only clearing FILE_ATTRIBUTE_READONLY needs: an ACL can grant deletion
+		// without it (FILE_DELETE_CHILD on the parent grants DELETE alone), and Remove never needed it for an entry
+		// that is not read-only. Remove retries nothing (Design/Core.md §3.1); a handle closes on return, which takes
+		// the name.
+		const Result<RemovalHandle> entry = OpenEntryForRemoval(widePath.GetValue(), path, DeletionAccess);
+		if (!entry.IsOk())
+			return entry.GetError();
+		if ((entry.GetValue().Tag.FileAttributes & FILE_ATTRIBUTE_READONLY) == 0)
+			return DeleteByHandle(entry.GetValue(), path, 0);
+		// A read-only entry is opened again with FILE_WRITE_ATTRIBUTES, through which DeleteByHandle clears the
+		// attribute. Where the ACL withholds it, that open fails with the access error that deleting the read-only
+		// entry gives, as when Remove failed to clear the attribute by path.
+		const Result<RemovalHandle> writable = OpenEntryForRemoval(widePath.GetValue(), path, RemovalAccess);
+		if (!writable.IsOk())
+			return writable.GetError();
+		return DeleteByHandle(writable.GetValue(), path, 0);
 	}
 
 	Result<void> RemoveTree(std::string_view path)
@@ -735,7 +821,7 @@ namespace Onyx::NativeFileSystem {
 		if (!root.IsOk())
 			return root.GetError();
 		if (!IsDirectory(root.GetValue().Tag))
-			return DeleteByHandle(root.GetValue(), path);
+			return DeleteByHandle(root.GetValue(), path, MaxRetries);
 
 		std::vector<RemovalLevel> levels;
 		levels.push_back(RemovalLevel{ .Directory = std::move(root).GetValue(), .Path = std::string(path) });
@@ -772,12 +858,12 @@ namespace Onyx::NativeFileSystem {
 					levels.push_back(std::move(next));
 					continue;
 				}
-				// The handle closes here, which removes the entry
-				OX_TRY(DeleteByHandle(child.GetValue(), entryPath));
+				// The handle closes here, which takes the entry's name out of the directory
+				OX_TRY(DeleteByHandle(child.GetValue(), entryPath, MaxRetries));
 				continue;
 			}
 			// Every entry is gone: the directory goes when levels releases its handle
-			OX_TRY(DeleteByHandle(level.Directory, level.Path));
+			OX_TRY(DeleteByHandle(level.Directory, level.Path, MaxRetries));
 			levels.pop_back();
 		}
 		return {};

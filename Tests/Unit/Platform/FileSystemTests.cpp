@@ -3,9 +3,12 @@
 #include "Onyx/Core/Buffer.h"
 #include "Onyx/Platform/FileSystem.h"
 #include "Onyx/Platform/Internal/NativeFileSystem.h"
+#include "Onyx/Platform/PakFile.h"
 #include "Onyx/Platform/Paths.h"
 #include "Onyx/Platform/Process.h"
 #include "Onyx/Platform/TestWriteGuard.h"
+#include "Onyx/Platform/VirtualFileSystem.h"
+#include "OnyxTools/Pak/PakWriter.h"
 #include "Support/TempDirectory.h"
 #include "Support/Testing.h"
 #include "Unit/Support/ChildProcess.h"
@@ -149,9 +152,10 @@ namespace Onyx {
 			return std::string(contents.GetValue().GetText());
 		}
 
-		// What an open file reads, its size at open from the start, as text, or the error in angle brackets; it never
-		// throws, so a CHECK may compare it
-		std::string ReadOpenedText(const File& file)
+		// What an open File or VFSFile reads, its size at open from the start, as text, or the error in angle brackets;
+		// it never throws, so a CHECK may compare it
+		template<typename T>
+		std::string ReadOpenedText(const T& file)
 		{
 			std::string text(static_cast<size_t>(file.GetSize()), '\0');
 			const Result<size_t> read = file.ReadAt(0, std::as_writable_bytes(std::span<char>(text)));
@@ -284,6 +288,18 @@ namespace Onyx {
 			return ::CreateSymbolicLinkW(wideLink.GetValue().c_str(), wideTarget->c_str(), flags) != 0;
 #else
 			return ::symlink(target.c_str(), link.c_str()) == 0;
+#endif
+		}
+
+		// Makes the file at path read-only: FILE_ATTRIBUTE_READONLY on Windows; mode 0444 on POSIX, where only the
+		// directory's permissions decide whether a file can be removed. False when that fails.
+		bool MakeReadOnly(const std::string& path)
+		{
+#if defined(_WIN32)
+			const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
+			return widePath.IsOk() && ::SetFileAttributesW(widePath.GetValue().c_str(), FILE_ATTRIBUTE_READONLY) != 0;
+#else
+			return ::chmod(path.c_str(), 0444) == 0;
 #endif
 		}
 
@@ -1283,6 +1299,114 @@ namespace Onyx {
 				CHECK(ReadOpenedText(*readers[index]) == openedContents[index]);
 			}
 			CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "Held.txt" });
+		}
+
+		TEST_CASE("FileSystem: RemoveAll removes a tree while a reader holds one of its files")
+		{
+			// Every Onyx reader (File, VFSFile, PakFile) shares deletion, so RemoveAll takes the names of the files
+			// that readers hold and removes the directories above them too, as POSIX unlink and rmdir do; Windows
+			// deletes each entry by handle with POSIX semantics (Design/Core.md §3.1, decision K-a), where its legacy
+			// deletion left the held files in their directories, so RemoveAll failed. Each reader keeps reading the
+			// bytes that it opened.
+			const Testing::TempDirectory directory;
+			const std::string tree = JoinPath(directory.GetPath(), "Tree");
+			const std::string held = JoinPath(tree, "Sub/Deeper/Held.txt");
+			const std::string archive = JoinPath(tree, "Sub/Deeper/Archive.oxpak");
+			RequireDirectories(JoinPath(tree, "Sub/Deeper"));
+			WriteText(held, "held by a File");
+			WriteText(JoinPath(tree, "Sub/Mounted.txt"), "held by a VFSFile");
+			WriteText(JoinPath(tree, "Top.txt"), "top");
+			PakWriter writer;
+			const Result<void> added =
+				writer.AddFile("Packed.txt", Buffer::Copy(std::string_view("held by a PakFile")));
+			REQUIRE_MESSAGE(added.IsOk(), DescribeError(added));
+			const Result<void> packed = writer.Write(archive);
+			REQUIRE_MESSAGE(packed.IsOk(), DescribeError(packed));
+
+			const Result<Scope<File>> file = File::OpenRead(held);
+			REQUIRE_MESSAGE(file.IsOk(), DescribeError(file));
+			VirtualFileSystem vfs;
+			const Result<void> mount = vfs.MountDirectory("Assets", JoinPath(tree, "Sub"));
+			REQUIRE_MESSAGE(mount.IsOk(), DescribeError(mount));
+			const Result<Scope<VFSFile>> mounted = vfs.OpenFile("Assets/Mounted.txt");
+			REQUIRE_MESSAGE(mounted.IsOk(), DescribeError(mounted));
+			const Result<Ref<PakFile>> pak = PakFile::Open(archive);
+			REQUIRE_MESSAGE(pak.IsOk(), DescribeError(pak));
+			const PakEntry* entry = pak.GetValue()->Find("Packed.txt");
+			REQUIRE(entry != nullptr);
+
+			const Result<void> removed = FileSystem::RemoveAll(tree);
+			REQUIRE_MESSAGE(removed.IsOk(), DescribeError(removed));
+			CHECK_FALSE(FileSystem::Exists(tree));
+			CHECK(ListPaths(directory.GetPath()).empty());
+
+			// The readers still read the bytes that they opened
+			CHECK(ReadOpenedText(*file.GetValue()) == "held by a File");
+			CHECK(ReadOpenedText(*mounted.GetValue()) == "held by a VFSFile");
+			const Result<Buffer> unpacked = pak.GetValue()->Read(*entry);
+			REQUIRE_MESSAGE(unpacked.IsOk(), DescribeError(unpacked));
+			CHECK(unpacked.GetValue().GetText() == "held by a PakFile");
+			const Result<void> verified = pak.GetValue()->VerifyAll();
+			CHECK_MESSAGE(verified.IsOk(), DescribeError(verified));
+		}
+
+		TEST_CASE("FileSystem: Remove frees the name of a file that a reader holds")
+		{
+			// As POSIX unlink does, Remove takes the name of a file that a reader holds, sharing deletion as every Onyx
+			// reader does, while the reader keeps the file: a new file can take the name, and the emptied directory can
+			// go; Windows deletes by handle with POSIX semantics (Design/Core.md §3.1, decision K-a)
+			const Testing::TempDirectory directory;
+			const std::string folder = JoinPath(directory.GetPath(), "Folder");
+			const std::string path = JoinPath(folder, "Held.txt");
+			RequireDirectories(folder);
+			WriteText(path, "old contents");
+			const Result<Scope<File>> reader = File::OpenRead(path);
+			REQUIRE_MESSAGE(reader.IsOk(), DescribeError(reader));
+
+			const Result<void> removed = FileSystem::Remove(path);
+			REQUIRE_MESSAGE(removed.IsOk(), DescribeError(removed));
+			// The name is gone at once: nothing is at the path, and no listing shows it
+			CHECK_FALSE(FileSystem::Exists(path));
+			CHECK(ListPaths(folder).empty());
+
+			// A new file takes the name while the reader lives, and the reader keeps the old bytes
+			WriteText(path, "new contents");
+			CHECK(ReadText(path) == "new contents");
+			CHECK(ReadOpenedText(*reader.GetValue()) == "old contents");
+
+			// With the new file removed too, the empty directory goes while the reader still holds the old file
+			const Result<void> removedAgain = FileSystem::Remove(path);
+			REQUIRE_MESSAGE(removedAgain.IsOk(), DescribeError(removedAgain));
+			const Result<void> removedFolder = FileSystem::Remove(folder);
+			REQUIRE_MESSAGE(removedFolder.IsOk(), DescribeError(removedFolder));
+			CHECK_FALSE(FileSystem::Exists(folder));
+			CHECK(ReadOpenedText(*reader.GetValue()) == "old contents");
+		}
+
+		TEST_CASE("FileSystem: Remove and RemoveAll remove read-only files")
+		{
+			// POSIX removes a file whatever its mode, Windows a read-only one only once FILE_ATTRIBUTE_READONLY is
+			// cleared, which Remove and RemoveAll do through the handle that deletes the file (Design/Core.md §3.1):
+			// Remove opens only a read-only entry with FILE_WRITE_ATTRIBUTES, which clearing the attribute needs
+			const Testing::TempDirectory directory;
+			const std::string single = JoinPath(directory.GetPath(), "ReadOnly.txt");
+			WriteText(single, "read-only");
+			REQUIRE(MakeReadOnly(single));
+			const Result<void> removed = FileSystem::Remove(single);
+			REQUIRE_MESSAGE(removed.IsOk(), DescribeError(removed));
+			CHECK_FALSE(FileSystem::Exists(single));
+
+			const std::string tree = JoinPath(directory.GetPath(), "Tree");
+			RequireDirectories(JoinPath(tree, "Sub"));
+			for (const std::string_view name : { "Top.txt", "Sub/Deep.txt" })
+			{
+				const std::string path = JoinPath(tree, name);
+				WriteText(path, "read-only");
+				REQUIRE(MakeReadOnly(path));
+			}
+			const Result<void> removedTree = FileSystem::RemoveAll(tree);
+			REQUIRE_MESSAGE(removedTree.IsOk(), DescribeError(removedTree));
+			CHECK_FALSE(FileSystem::Exists(tree));
 		}
 
 		TEST_CASE("FileSystem: the path helpers split and join '/' paths")

@@ -71,11 +71,12 @@ namespace Onyx::NativeFileSystem {
 	// Renames from to to on one volume. replace: a file at to is replaced atomically, also while readers that share
 	// deletion (every Onyx reader) hold it open, and they keep reading the replaced file: rename; on Windows a rename
 	// by handle with FileRenameInfoEx and FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS on a
-	// write-through handle, or, where the volume refuses POSIX semantics (ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED:
-	// FAT32, for example), MoveFileExW with MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, which cannot replace a
-	// file that is held open (KI-2.4-4). A directory, or a directory link, is never replaced. Otherwise to must not
-	// exist (Move of a directory: RENAME_NOREPLACE, RENAME_EXCL, MoveFileExW without MOVEFILE_REPLACE_EXISTING).
-	// Windows retries sharing, access and lock violations 20 times 50 ms apart. NotFound when nothing is at from.
+	// write-through handle, or, where the volume, its driver or the OS refuses POSIX semantics
+	// (ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_INVALID_FUNCTION: FAT32, for example; any other error is
+	// returned), MoveFileExW with MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, which cannot replace a file that
+	// is held open (KI-2.4-4). A directory, or a directory link, is never replaced. Otherwise to must not exist (Move
+	// of a directory: RENAME_NOREPLACE, RENAME_EXCL, MoveFileExW without MOVEFILE_REPLACE_EXISTING). Windows retries
+	// sharing, access and lock violations 20 times 50 ms apart. NotFound when nothing is at from.
 	Result<void> Rename(std::string_view from, std::string_view to, bool replace);
 	// Makes the renames in directory durable: fsync of the directory, ignoring EINVAL and ENOTSUP, which file systems
 	// without directory sync return; nothing on Windows, whose renames write through before they return
@@ -104,17 +105,23 @@ namespace Onyx::NativeFileSystem {
 	// directory is already there or the OS refuses.
 	Result<DirectoryCreation> MakeDirectory(std::string_view path);
 	// Removes the file, symbolic link (never its target) or empty directory at path; a read-only file too, as POSIX
-	// allows (Windows clears FILE_ATTRIBUTE_READONLY first). NotFound when nothing is at path, also when it vanishes
-	// before the removal; any other failure, a link where a directory was included, is IOError.
+	// allows (Windows clears FILE_ATTRIBUTE_READONLY first). The name is gone on return, also while readers that share
+	// deletion hold the file, which they keep reading: unlink or rmdir; on Windows the entry itself is opened
+	// (FILE_FLAG_OPEN_REPARSE_POINT; FILE_WRITE_ATTRIBUTES only for a read-only entry) and deleted by handle with POSIX
+	// semantics (FileDispositionInfoEx), or with FileDispositionInfo where the volume, its driver or the OS refuses
+	// them as Rename lists, which keeps a held file's name until its last handle closes (KI-2.4-4). Nothing is
+	// retried. NotFound when nothing is at path, also when it vanishes before the removal; any other failure, a link
+	// where a directory was included, is IOError.
 	Result<void> RemoveEntry(std::string_view path);
 	// Removes the entry at path and, for a directory, everything below it, never following a symbolic link: not at
 	// path, and not below it when another process swaps an entry for a link meanwhile. Each directory is opened without
 	// following a link and held open while its entries are removed relative to it (openat, fstatat, unlinkat; on
 	// Windows a handle without FILE_SHARE_DELETE, so no directory of the tree can be renamed meanwhile, its entries
-	// opened with FILE_FLAG_OPEN_REPARSE_POINT and deleted by handle). A link is removed, never its target. Entries
-	// that vanish meanwhile count as removed; NotFound only when nothing is at path. Windows clears
-	// FILE_ATTRIBUTE_READONLY first and retries sharing, access and lock violations, and a directory that is not empty
-	// yet (delete-pending entries), 20 times 50 ms apart.
+	// opened with FILE_FLAG_OPEN_REPARSE_POINT and deleted by handle as RemoveEntry deletes them, so a file that a
+	// reader holds keeps no directory from being removed, except on a volume without POSIX semantics, KI-2.4-4). A
+	// link is removed, never its target. Entries that vanish meanwhile count as removed; NotFound only when nothing is
+	// at path. Windows clears FILE_ATTRIBUTE_READONLY first and retries sharing, access and lock violations, and a
+	// directory that is not empty yet (delete-pending entries), 20 times 50 ms apart.
 	Result<void> RemoveTree(std::string_view path);
 	// Calls the test-only tree-walk hook (SetTreeWalkHook) with directory, which RemoveTree or a recursive
 	// ListDirectory has just listed and not yet worked below; nothing in Dist. Defined in FileSystem.cpp.

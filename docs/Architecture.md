@@ -1785,9 +1785,10 @@ data additions, §3.2 and §3.5 refined as vendoring required), the WP 2.4 entry
 decision: §8.1 and §14 refined as building Platform required; orchestrator decisions G-a, H-a and H-b), the entry of
 orchestrator amendment 2.amend-4 (no new Arch decision: §16.1 and §17.3 refined after a test's removal reached the
 root of the file system; orchestrator decisions I-a, I-b and I-c), the entry of orchestrator amendment 2.amend-5 (no
-new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchestrator decisions J-a–J-g), and the entry
-of orchestrator amendment 2.amend-6 (no new Arch decision: §1 refined after the second CI run; orchestrator decisions
-N-a–N-e).
+new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchestrator decisions J-a–J-g), the entry of
+orchestrator amendment 2.amend-6 (no new Arch decision: §1 refined after the second CI run; orchestrator decisions
+N-a–N-e), and the entry of orchestrator amendment 3.amend-2 (no new Arch decision: Windows deletes by handle with POSIX
+semantics, as H-a renames, which settles `KI-2.4-7`, and both fall back on one refusal set; orchestrator decision K-a).
 
 ## 18. Risks and open items
 

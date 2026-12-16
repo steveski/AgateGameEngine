@@ -104,13 +104,20 @@ namespace Onyx {
 		// mkdir -p accepts it), succeeds; any other existing entry fails with IOError.
 		Result<void> CreateDirectories(std::string_view path);
 		// Removes the file, symbolic link (never its target) or empty directory at path; NotFound when nothing is
-		// there, InvalidArgument for a file-system root or a Windows device path (above)
+		// there, InvalidArgument for a file-system root or a Windows device path (above). The name is gone when Remove
+		// returns, also while a reader holds the file open sharing deletion, as every Onyx reader does, and the reader
+		// keeps reading the file: Windows deletes by handle with POSIX semantics (SetFileInformationByHandle,
+		// FileDispositionInfoEx), and on a volume without them (FAT32) the name stays until the reader closes the file
+		// (KI-2.4-4). Windows does not retry Remove: a holder that does not share deletion fails it with IOError.
 		Result<void> Remove(std::string_view path);
 		// Removes path and, for a directory, everything below it, never following a symbolic link (the link is removed,
 		// its target is kept). Nothing at path succeeds. A file-system root or a Windows device path fails with
-		// InvalidArgument before anything is removed (above). Windows retries each removal 20 times 50 ms apart on
-		// sharing, access and lock violations, then fails with IOError, also while a reader holds a file below path
-		// open, whose deletion waits for the reader (KI-2.4-7).
+		// InvalidArgument before anything is removed (above). Each entry goes as Remove removes it, so a reader that
+		// holds a file below path open keeps reading it while the file's directories go too; on a Windows volume
+		// without POSIX semantics (FAT32) the directory of a held file stays until the reader closes the file, so
+		// RemoveAll fails there with IOError after the retries (KI-2.4-4). Windows retries each removal 20 times
+		// 50 ms apart on sharing, access and lock violations (a holder that does not share deletion), then fails with
+		// IOError.
 		Result<void> RemoveAll(std::string_view path);
 		// Renames from to to on one volume: a file replaces a file at to atomically, as WriteFileAtomic replaces its
 		// target, so a reader that holds to open keeps the old file (on a Windows volume without POSIX rename semantics
