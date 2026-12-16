@@ -1,0 +1,56 @@
+{
+	"Audio": {
+		"MasterVolume": 1
+	},
+	"FormatVersion": 1,
+	"Name": "FeatureTest",
+	"Physics": {
+		"Gravity": [0, -9.81, 0],
+		"Layers": [
+			{
+				"CollidesWith": ["Default", "Player", "Trigger"],
+				"Name": "Default"
+			},
+			{
+				"CollidesWith": ["Default", "Player"],
+				"Name": "Player"
+			},
+			{
+				"CollidesWith": ["Default", "Trigger"],
+				"Name": "Trigger"
+			}
+		]
+	},
+	"Publishing": {
+		"Build": 1,
+		"BundleIdentifier": "test.onyx.featuretest",
+		"Version": "1.0.0"
+	},
+	"Rendering": {
+		"Quality": "Test"
+	},
+	"Scripting": {
+		"InstructionBudget": 100000000,
+		"MemoryLimitMiB": 256,
+		"PlayerInstructionHook": true,
+		"TimeBudgetMilliseconds": 1000
+	},
+	"Simulation": {
+		"FixedTimestep": 0.016666668,
+		"Interpolation": true,
+		"MaxFixedStepsPerFrame": 8
+	},
+	"StartScene": "fea7000000070001",
+	"Type": "Project",
+	"UI": {
+		"ReferenceHeight": 1080
+	},
+	"Window": {
+		"Fullscreen": false,
+		"Height": 360,
+		"Resizable": true,
+		"Title": "",
+		"VSync": true,
+		"Width": 640
+	}
+}

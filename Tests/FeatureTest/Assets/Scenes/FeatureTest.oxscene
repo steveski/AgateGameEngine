@@ -1,0 +1,981 @@
+{
+	"Entities": [
+		{
+			"Active": true,
+			"Components": {
+				"AudioListener": {},
+				"Camera": {
+					"FarClip": 1000,
+					"NearClip": 0.1,
+					"OrthographicSize": 10,
+					"Primary": true,
+					"Projection": "Perspective",
+					"VerticalFieldOfView": 60
+				},
+				"Tag": {
+					"Tags": ["MainCamera"]
+				},
+				"Transform": {
+					"Rotation": [-12, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 2.2, 5.5]
+				}
+			},
+			"ID": "fea7e00000000001",
+			"Name": "Camera",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"DirectionalLight": {
+					"CastShadows": true,
+					"Color": [1, 0.95, 0.85],
+					"Intensity": 100000,
+					"ShadowDepthBias": 2,
+					"ShadowDistance": 100,
+					"ShadowNormalBias": 1
+				},
+				"Transform": {
+					"Rotation": [-50, 35, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 6, 0]
+				}
+			},
+			"ID": "fea7e00000000002",
+			"Name": "Sun",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"SpotLight": {
+					"CastShadows": true,
+					"Color": [0.75, 0.85, 1],
+					"InnerConeAngle": 20,
+					"Intensity": 2000000,
+					"OuterConeAngle": 30,
+					"Range": 12,
+					"ShadowDepthBias": 2,
+					"ShadowNormalBias": 1
+				},
+				"Transform": {
+					"Rotation": [-50, -45, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [-2, 4, 1]
+				}
+			},
+			"ID": "fea7e00000000003",
+			"Name": "Spot Light",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"PointLight": {
+					"Color": [1, 0.65, 0.35],
+					"Intensity": 200000,
+					"Range": 5
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [1.25, 1.25, 0.5]
+				}
+			},
+			"ID": "fea7e00000000004",
+			"Name": "Point Light",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Environment": {
+					"AmbientColor": [0.5, 0.5, 0.5],
+					"BackgroundColor": [0.05, 0.05, 0.05],
+					"EnvironmentMap": "fea7000000030001",
+					"Intensity": 30000,
+					"Rotation": 0,
+					"ShowSkybox": true
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000005",
+			"Name": "Sky",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"PostProcess": {
+					"AmbientOcclusion": true,
+					"AmbientOcclusionRadius": 0.5,
+					"AutoExposureMaxEV100": 17,
+					"AutoExposureMinEV100": 5,
+					"BloomIntensity": 0.04,
+					"EV100": 15,
+					"ExposureCompensation": 0,
+					"ExposureMode": "Manual",
+					"Tonemapper": "PBRNeutral"
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000006",
+			"Name": "Post Process",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.05, 0.5],
+					"IsTrigger": false,
+					"Offset": [0, -0.05, 0]
+				},
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["fea7000000050002"],
+					"Mesh": "0000000000000003",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.05,
+					"BodyType": "Static",
+					"ContinuousCollision": false,
+					"Friction": 0.8,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"LinearDamping": 0.05,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, false],
+					"Mass": 1,
+					"Restitution": 0
+				},
+				"Tag": {
+					"Tags": ["Floor"]
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [10, 1, 10],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000007",
+			"Name": "Floor",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0.3, -1]
+				}
+			},
+			"ID": "fea7e00000000008",
+			"Name": "Tiny",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["0cf85ddd37aaa8c9"],
+					"Mesh": "d3255cdea1d9d540",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [46.847614, 28.685402, 65.77226],
+					"Scale": [1.5, 1.5, 1.5],
+					"Translation": [0.25, 0.75, -0.5]
+				}
+			},
+			"ID": "fea7e00000000009",
+			"Name": "Base",
+			"Parent": "fea7e00000000008"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["0cf85ddd37aaa8c9"],
+					"Mesh": "569e770fcebb4c42",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [-38.65981, 39.79182, 38.659813],
+					"Scale": [0.5, 0.75, 0.5],
+					"Translation": [0, 0.75, 0.125]
+				}
+			},
+			"ID": "fea7e00000000010",
+			"Name": "Top",
+			"Parent": "fea7e00000000009"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"IsTrigger": false,
+					"Offset": [0, 0, 0]
+				},
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["fea7000000050001"],
+					"Mesh": "0000000000000001",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.05,
+					"BodyType": "Dynamic",
+					"ContinuousCollision": false,
+					"Friction": 0.6,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"LinearDamping": 0.05,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, false],
+					"Mass": 5,
+					"Restitution": 0
+				},
+				"Tag": {
+					"Tags": ["Crate", "Pushable"]
+				},
+				"Transform": {
+					"Rotation": [0, 20, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [-2.25, 0.5, 0.25]
+				}
+			},
+			"ID": "fea7e00000000011",
+			"Name": "Crate",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"AudioSource": {
+					"Clip": "fea7000000040001",
+					"Loop": false,
+					"MaxDistance": 20,
+					"MinDistance": 2,
+					"Pitch": 1.25,
+					"PlayOnStart": false,
+					"Rolloff": 1.5,
+					"Spatial": true,
+					"Volume": 0.8
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000012",
+			"Name": "Crate Sound",
+			"Parent": "fea7e00000000011"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.2,
+					"BodyType": "Dynamic",
+					"ContinuousCollision": true,
+					"Friction": 0.5,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"LinearDamping": 0.1,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, true],
+					"Mass": 0.5,
+					"Restitution": 0.5
+				},
+				"SphereCollider": {
+					"IsTrigger": false,
+					"Offset": [0, 0.25, 0],
+					"Radius": 0.25
+				},
+				"Tag": {
+					"Tags": ["Ball"]
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [2, 0, 0.75]
+				}
+			},
+			"ID": "fea7e00000000013",
+			"Name": "Ball",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": [],
+					"Mesh": "0000000000000002",
+					"ReceiveShadows": true,
+					"Tint": [0.85, 0.25, 0.2, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [0.5, 0.5, 0.5],
+					"Translation": [0, 0.25, 0]
+				}
+			},
+			"ID": "fea7e00000000014",
+			"Name": "Ball Mesh",
+			"Parent": "fea7e00000000013"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"CylinderCollider": {
+					"HalfHeight": 0.75,
+					"IsTrigger": false,
+					"Offset": [0, 0.75, 0],
+					"Radius": 0.3
+				},
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.05,
+					"BodyType": "Kinematic",
+					"ContinuousCollision": false,
+					"Friction": 0.5,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"LinearDamping": 0.05,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, false],
+					"Mass": 1,
+					"Restitution": 0
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [-1.5, 0, -3]
+				}
+			},
+			"ID": "fea7e00000000015",
+			"Name": "Pillar",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["0000000000000016"],
+					"Mesh": "0000000000000005",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [0.6, 1.5, 0.6],
+					"Translation": [0, 0.75, 0]
+				}
+			},
+			"ID": "fea7e00000000016",
+			"Name": "Pillar Mesh",
+			"Parent": "fea7e00000000015"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"CapsuleCollider": {
+					"HalfHeight": 0.3,
+					"IsTrigger": false,
+					"Offset": [0, 0.6, 0],
+					"Radius": 0.3
+				},
+				"RigidBody": {
+					"AllowSleeping": false,
+					"AngularDamping": 0.05,
+					"BodyType": "Dynamic",
+					"ContinuousCollision": false,
+					"Friction": 0.5,
+					"GravityFactor": 1.5,
+					"Layer": "Player",
+					"LinearDamping": 0.05,
+					"LockRotation": [true, false, true],
+					"LockTranslation": [false, false, false],
+					"Mass": 70,
+					"Restitution": 0
+				},
+				"Tag": {
+					"Tags": ["Player"]
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [2.25, 0, -2]
+				}
+			},
+			"ID": "fea7e00000000017",
+			"Name": "Capsule",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["0000000000000017"],
+					"Mesh": "0000000000000004",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [0.6, 0.6, 0.6],
+					"Translation": [0, 0.6, 0]
+				}
+			},
+			"ID": "fea7e00000000018",
+			"Name": "Capsule Mesh",
+			"Parent": "fea7e00000000017"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.05,
+					"BodyType": "Kinematic",
+					"ContinuousCollision": false,
+					"Friction": 0.5,
+					"GravityFactor": 1,
+					"Layer": "Trigger",
+					"LinearDamping": 0.05,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, false],
+					"Mass": 1,
+					"Restitution": 0
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 1.5, -4.5]
+				}
+			},
+			"ID": "fea7e00000000019",
+			"Name": "Sensors",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"IsTrigger": true,
+					"Offset": [0, 0, 0]
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [-3, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000020",
+			"Name": "Box Sensor",
+			"Parent": "fea7e00000000019"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"SphereCollider": {
+					"IsTrigger": true,
+					"Offset": [0, 0, 0],
+					"Radius": 0.5
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [-1.5, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000021",
+			"Name": "Sphere Sensor",
+			"Parent": "fea7e00000000019"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"CapsuleCollider": {
+					"HalfHeight": 0.5,
+					"IsTrigger": true,
+					"Offset": [0, 0, 0],
+					"Radius": 0.5
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000022",
+			"Name": "Capsule Sensor",
+			"Parent": "fea7e00000000019"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"CylinderCollider": {
+					"HalfHeight": 0.5,
+					"IsTrigger": true,
+					"Offset": [0, 0, 0],
+					"Radius": 0.5
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [1.5, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000023",
+			"Name": "Cylinder Sensor",
+			"Parent": "fea7e00000000019"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshCollider": {
+					"Convex": true,
+					"IsTrigger": true,
+					"Mesh": "569e770fcebb4c42"
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [3, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000024",
+			"Name": "Mesh Sensor",
+			"Parent": "fea7e00000000019"
+		},
+		{
+			"Active": true,
+			"Components": {
+				"AudioSource": {
+					"Clip": "fea7000000040002",
+					"Loop": true,
+					"MaxDistance": 50,
+					"MinDistance": 1,
+					"Pitch": 1,
+					"PlayOnStart": true,
+					"Rolloff": 1,
+					"Spatial": false,
+					"Volume": 0.25
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000025",
+			"Name": "Music",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Script": {
+					"Fields": {
+						"Count": 7,
+						"Enabled": false,
+						"Label": "Feature Test scene",
+						"Offset": [0, 2, 0],
+						"Size": [3, 1.5],
+						"Speed": 4.5,
+						"Target": "fea7e00000000011",
+						"Template": "fea7000000060001",
+						"Tint": [0.2, 0.6, 1, 1],
+						"Weights": [1, 0.75, 0.5, 0.25]
+					},
+					"Script": "fea7000000080001"
+				},
+				"Tag": {
+					"Tags": ["Tests"]
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000026",
+			"Name": "Script Tests",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIText": {
+					"Alignment": "Center",
+					"Anchor": [0.5, 0],
+					"Color": [1, 0.92, 0.7, 1],
+					"Font": "0000000000000040",
+					"FontSize": 48,
+					"OutlineColor": [0.05, 0.05, 0.1, 1],
+					"OutlineWidth": 0.08,
+					"Pivot": [0.5, 0],
+					"Position": [0, 24],
+					"SortOrder": 2,
+					"Text": "Onyx Feature Test",
+					"Visible": true
+				}
+			},
+			"ID": "fea7e00000000027",
+			"Name": "Title",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIText": {
+					"Alignment": "Left",
+					"Anchor": [0, 1],
+					"Color": [1, 1, 1, 1],
+					"Font": "0000000000000041",
+					"FontSize": 36,
+					"OutlineColor": [0, 0, 0, 1],
+					"OutlineWidth": 0,
+					"Pivot": [0, 1],
+					"Position": [36, -36],
+					"SortOrder": 1,
+					"Text": "Seed 1234",
+					"Visible": true
+				}
+			},
+			"ID": "fea7e00000000028",
+			"Name": "Seed Label",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIText": {
+					"Alignment": "Right",
+					"Anchor": [1, 0],
+					"Color": [1, 1, 1, 1],
+					"Font": "0000000000000040",
+					"FontSize": 32,
+					"OutlineColor": [0, 0, 0, 1],
+					"OutlineWidth": 0,
+					"Pivot": [1, 0],
+					"Position": [-36, 36],
+					"SortOrder": 0,
+					"Text": "Right-aligned\nsecond line",
+					"Visible": true
+				}
+			},
+			"ID": "fea7e00000000029",
+			"Name": "Right Label",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIImage": {
+					"Anchor": [1, 1],
+					"Color": [1, 1, 1, 1],
+					"Pivot": [1, 1],
+					"Position": [-36, -36],
+					"Size": [192, 192],
+					"SortOrder": -1,
+					"Texture": "fea7000000020001",
+					"Visible": true
+				}
+			},
+			"ID": "fea7e00000000030",
+			"Name": "Grid Image",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIText": {
+					"Alignment": "Center",
+					"Anchor": [0.5, 0.5],
+					"Color": [1, 1, 1, 1],
+					"Font": "0000000000000040",
+					"FontSize": 96,
+					"OutlineColor": [0, 0, 0, 1],
+					"OutlineWidth": 0,
+					"Pivot": [0.5, 0.5],
+					"Position": [0, 0],
+					"SortOrder": 0,
+					"Text": "Paused",
+					"Visible": false
+				}
+			},
+			"ID": "fea7e00000000031",
+			"Name": "Hidden Label",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIImage": {
+					"Anchor": [0, 1],
+					"Color": [0, 0, 0, 0.5],
+					"Pivot": [0, 1],
+					"Position": [0, 0],
+					"Size": [1920, 160],
+					"SortOrder": -2,
+					"Texture": null,
+					"Visible": false
+				}
+			},
+			"ID": "fea7e00000000032",
+			"Name": "Hidden Panel",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000033",
+			"Name": "Copies",
+			"Parent": null
+		},
+		{
+			"Active": false,
+			"Components": {
+				"Camera": {
+					"FarClip": 50,
+					"NearClip": 0.5,
+					"OrthographicSize": 12,
+					"Primary": false,
+					"Projection": "Orthographic",
+					"VerticalFieldOfView": 40
+				},
+				"Transform": {
+					"Rotation": [-90, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 12, 0]
+				}
+			},
+			"ID": "fea7e00000000034",
+			"Name": "Orthographic Camera",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"DirectionalLight": {
+					"CastShadows": false,
+					"Color": [0.7, 0.8, 1],
+					"Intensity": 25000,
+					"ShadowDepthBias": 1.5,
+					"ShadowDistance": 40,
+					"ShadowNormalBias": 0.5
+				},
+				"Transform": {
+					"Rotation": [-30, -60, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000035",
+			"Name": "Unshadowed Sun",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"SpotLight": {
+					"CastShadows": false,
+					"Color": [1, 1, 1],
+					"InnerConeAngle": 30,
+					"Intensity": 1000,
+					"OuterConeAngle": 45,
+					"Range": 10,
+					"ShadowDepthBias": 3,
+					"ShadowNormalBias": 2
+				},
+				"Transform": {
+					"Rotation": [-60, 30, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [2, 3, 2]
+				}
+			},
+			"ID": "fea7e00000000036",
+			"Name": "Unshadowed Spot",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"Environment": {
+					"AmbientColor": [0.4, 0.4, 0.45],
+					"BackgroundColor": [0.25, 0.3, 0.35],
+					"EnvironmentMap": null,
+					"Intensity": 12000,
+					"Rotation": 90,
+					"ShowSkybox": false
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000037",
+			"Name": "Flat Environment",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"PostProcess": {
+					"AmbientOcclusion": false,
+					"AmbientOcclusionRadius": 1,
+					"AutoExposureMaxEV100": 16,
+					"AutoExposureMinEV100": 8,
+					"BloomIntensity": 0.1,
+					"EV100": 12,
+					"ExposureCompensation": 0.5,
+					"ExposureMode": "Automatic",
+					"Tonemapper": "AgX"
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000038",
+			"Name": "AgX Post Process",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"PostProcess": {
+					"AmbientOcclusion": true,
+					"AmbientOcclusionRadius": 0.5,
+					"AutoExposureMaxEV100": 17,
+					"AutoExposureMinEV100": 5,
+					"BloomIntensity": 0.04,
+					"EV100": 15,
+					"ExposureCompensation": 0,
+					"ExposureMode": "Manual",
+					"Tonemapper": "None"
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000039",
+			"Name": "Untonemapped Post Process",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"AudioListener": {},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000040",
+			"Name": "Second Listener",
+			"Parent": "fea7e00000000033"
+		},
+		{
+			"Active": false,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": false,
+					"Materials": ["0000000000000014"],
+					"Mesh": "0000000000000001",
+					"ReceiveShadows": false,
+					"Tint": [1, 1, 1, 1],
+					"Visible": false
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000041",
+			"Name": "Hidden Mesh",
+			"Parent": "fea7e00000000033"
+		}
+	],
+	"FormatVersion": 1,
+	"Name": "FeatureTest",
+	"Type": "Scene"
+}

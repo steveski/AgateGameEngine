@@ -1,0 +1,76 @@
+{
+	"Entities": [
+		{
+			"Active": true,
+			"Components": {
+				"Camera": {
+					"FarClip": 1000,
+					"NearClip": 0.1,
+					"OrthographicSize": 10,
+					"Primary": true,
+					"Projection": "Perspective",
+					"VerticalFieldOfView": 60
+				},
+				"Transform": {
+					"Rotation": [-10, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 1.5, 6]
+				}
+			},
+			"ID": "fea7e00000000001",
+			"Name": "Camera",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"DirectionalLight": {
+					"CastShadows": true,
+					"Color": [1, 0.96, 0.9],
+					"Intensity": 100000,
+					"ShadowDepthBias": 2,
+					"ShadowDistance": 100,
+					"ShadowNormalBias": 1
+				},
+				"Transform": {
+					"Rotation": [-50, 30, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000002",
+			"Name": "Sun",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				},
+				"UIText": {
+					"Alignment": "Center",
+					"Anchor": [0.5, 0],
+					"Color": [1, 1, 1, 1],
+					"Font": "0000000000000040",
+					"FontSize": 48,
+					"OutlineColor": [0, 0, 0, 1],
+					"OutlineWidth": 0.05,
+					"Pivot": [0.5, 0],
+					"Position": [0, 32],
+					"SortOrder": 0,
+					"Text": "Second scene",
+					"Visible": true
+				}
+			},
+			"ID": "fea7e00000000003",
+			"Name": "Title",
+			"Parent": null
+		}
+	],
+	"FormatVersion": 1,
+	"Name": "Second",
+	"Type": "Scene"
+}

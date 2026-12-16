@@ -1,0 +1,38 @@
+{
+	"AssetType": "Model",
+	"FormatVersion": 1,
+	"Handle": "fea7000000010001",
+	"Importer": {
+		"GenerateTangents": "IfMissing",
+		"ImportCameras": true,
+		"ImportLights": true,
+		"Scale": 1
+	},
+	"SubAssets": [
+		{
+			"Handle": "0cf85ddd37aaa8c9",
+			"Index": 0,
+			"Kind": "Material",
+			"Name": "Checker"
+		},
+		{
+			"Handle": "d3255cdea1d9d540",
+			"Index": 0,
+			"Kind": "Mesh",
+			"Name": "Cube"
+		},
+		{
+			"Handle": "569e770fcebb4c42",
+			"Index": 1,
+			"Kind": "Mesh",
+			"Name": "Pyramid"
+		},
+		{
+			"Handle": "1ae3e9fbe15612e8",
+			"Index": 0,
+			"Kind": "Texture",
+			"Name": "Checker"
+		}
+	],
+	"Type": "AssetMeta"
+}

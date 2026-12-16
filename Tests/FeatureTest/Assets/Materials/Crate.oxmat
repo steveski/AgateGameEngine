@@ -1,0 +1,65 @@
+{
+	"AlphaCutoff": 0.5,
+	"AlphaMode": "Opaque",
+	"BaseColor": [0.62, 0.42, 0.24, 1],
+	"BaseColorTexture": {
+		"Filter": "Linear",
+		"Offset": [0, 0],
+		"Rotation": 0,
+		"Scale": [1, 1],
+		"TexCoord": 0,
+		"Texture": null,
+		"WrapU": "Repeat",
+		"WrapV": "Repeat"
+	},
+	"DoubleSided": false,
+	"Emissive": [0, 0, 0],
+	"EmissiveStrength": 1,
+	"EmissiveTexture": {
+		"Filter": "Linear",
+		"Offset": [0, 0],
+		"Rotation": 0,
+		"Scale": [1, 1],
+		"TexCoord": 0,
+		"Texture": null,
+		"WrapU": "Repeat",
+		"WrapV": "Repeat"
+	},
+	"FormatVersion": 1,
+	"Metallic": 0,
+	"MetallicRoughnessTexture": {
+		"Filter": "Linear",
+		"Offset": [0, 0],
+		"Rotation": 0,
+		"Scale": [1, 1],
+		"TexCoord": 0,
+		"Texture": null,
+		"WrapU": "Repeat",
+		"WrapV": "Repeat"
+	},
+	"NormalScale": 1,
+	"NormalTexture": {
+		"Filter": "Linear",
+		"Offset": [0, 0],
+		"Rotation": 0,
+		"Scale": [1, 1],
+		"TexCoord": 0,
+		"Texture": null,
+		"WrapU": "Repeat",
+		"WrapV": "Repeat"
+	},
+	"OcclusionStrength": 1,
+	"OcclusionTexture": {
+		"Filter": "Linear",
+		"Offset": [0, 0],
+		"Rotation": 0,
+		"Scale": [1, 1],
+		"TexCoord": 0,
+		"Texture": null,
+		"WrapU": "Repeat",
+		"WrapV": "Repeat"
+	},
+	"Roughness": 0.7,
+	"ShadingModel": "Lit",
+	"Type": "Material"
+}

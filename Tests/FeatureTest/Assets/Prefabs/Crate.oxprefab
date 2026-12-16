@@ -1,0 +1,68 @@
+{
+	"Entities": [
+		{
+			"Active": true,
+			"Components": {
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"IsTrigger": false,
+					"Offset": [0, 0, 0]
+				},
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["fea7000000050001"],
+					"Mesh": "0000000000000001",
+					"ReceiveShadows": true,
+					"Tint": [1, 1, 1, 1],
+					"Visible": true
+				},
+				"RigidBody": {
+					"AllowSleeping": true,
+					"AngularDamping": 0.05,
+					"BodyType": "Dynamic",
+					"ContinuousCollision": false,
+					"Friction": 0.6,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"LinearDamping": 0.05,
+					"LockRotation": [false, false, false],
+					"LockTranslation": [false, false, false],
+					"Mass": 5,
+					"Restitution": 0
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1, 1, 1],
+					"Translation": [0, 0, 0]
+				}
+			},
+			"ID": "fea7e00000000001",
+			"Name": "Crate",
+			"Parent": null
+		},
+		{
+			"Active": true,
+			"Components": {
+				"MeshRenderer": {
+					"CastShadows": true,
+					"Materials": ["fea7000000050001"],
+					"Mesh": "0000000000000001",
+					"ReceiveShadows": true,
+					"Tint": [0.8, 0.8, 0.8, 1],
+					"Visible": true
+				},
+				"Transform": {
+					"Rotation": [0, 0, 0],
+					"Scale": [1.1, 0.1, 1.1],
+					"Translation": [0, 0.55, 0]
+				}
+			},
+			"ID": "fea7e00000000002",
+			"Name": "Lid",
+			"Parent": "fea7e00000000001"
+		}
+	],
+	"FormatVersion": 1,
+	"Name": "Crate",
+	"Type": "Prefab"
+}
