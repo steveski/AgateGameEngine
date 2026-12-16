@@ -134,6 +134,7 @@ static_assert(LUA_VERSION_RELEASE_NUM == 50409, "sol2 was compiled against a Lua
 #include <doctest/doctest.h>
 
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -272,6 +273,8 @@ namespace {
 			"{ \"Value\": 42 } did not parse");
 	}
 
+	// cgltf parses and writes a minimal document, and it reads numbers beyond their type's range through the saturating
+	// overrides of Vendor/Integration/CgltfImpl.c (Dependencies §6).
 	bool CheckCgltf()
 	{
 		constexpr std::string_view GltfText =
@@ -283,8 +286,38 @@ namespace {
 		const bool parsed = data->nodes_count == 1 && std::strcmp(data->nodes[0].name, "Smoke") == 0;
 		const cgltf_size writtenSize = cgltf_write(&options, nullptr, 0, data);
 		cgltf_free(data);
-		return Expect(parsed, "Cgltf", "the parsed document lacks its node")
+		bool passed = Expect(parsed, "Cgltf", "the parsed document lacks its node")
 			&& Expect(writtenSize > 0, "Cgltf", "cgltf_write wrote nothing");
+
+		// A texture coordinate set beyond int, an accessor count beyond long long and a bound beyond double. Only the
+		// texCoord check fails on glibc without the overrides, because glibc's atoll and atof saturate too; the count
+		// and min checks confirm the values that the overrides guarantee with every C library.
+		constexpr std::string_view OutOfRangeText =
+			R"({"asset":{"version":"2.0"},"textures":[{}],)"
+			R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":99999999999}}}],)"
+			R"("accessors":[{"componentType":5126,"count":99999999999999999999,"type":"SCALAR",)"
+			R"("min":[1e999],"max":[0]}]})";
+		cgltf_data* outOfRange = nullptr;
+		if (cgltf_parse(&options, OutOfRangeText.data(), OutOfRangeText.size(), &outOfRange) != cgltf_result_success
+			|| outOfRange->materials_count != 1 || outOfRange->accessors_count != 1)
+		{
+			cgltf_free(outOfRange);
+			return Expect(false, "Cgltf", "cgltf_parse did not read a glTF document with out-of-range numbers")
+				&& passed;
+		}
+		const int texCoord = outOfRange->materials[0].pbr_metallic_roughness.base_color_texture.texcoord;
+		const cgltf_size count = outOfRange->accessors[0].count;
+		const cgltf_float minimum = outOfRange->accessors[0].min[0];
+		cgltf_free(outOfRange);
+		passed = Expect(texCoord == INT_MAX, "Cgltf",
+					 "a texCoord of 99999999999 does not read as INT_MAX (glibc's atoi gives 1215752191)")
+			&& passed;
+		passed = Expect(count == static_cast<cgltf_size>(LLONG_MAX), "Cgltf",
+					 "an accessor count of 99999999999999999999 does not read as LLONG_MAX")
+			&& passed;
+		const bool minimumIsInfinite = std::isinf(minimum) && minimum > 0.0f;
+		passed = Expect(minimumIsInfinite, "Cgltf", "an accessor min of 1e999 does not read as +Inf") && passed;
+		return passed;
 	}
 
 	// Appends what stb_image_write produces to the std::vector<unsigned char> that context points to.

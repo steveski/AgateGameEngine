@@ -690,10 +690,12 @@ Main thread only; synchronous loading on first request; no streaming in v1. It r
 the player has none and reports "not imported") or `PakSource`. `Get<T>(handle)` returns `Result<Ref<const T>>`:
 loaded assets are immutable and a reload replaces the cached object. Callers substitute fallbacks (checker texture,
 default material, empty mesh), so a broken asset never stops a frame. Scene and prefab documents are read uncached with
-`ReadRuntimeData`; Scene's `PrefabLibrary` caches validated prefabs per handle. Hot reload (GUI editor only) polls
-modification times round-robin within 1 ms per frame and only detects: on a change the GUI submits `asset.refresh`
-(origin `GUI`) through its command queue, so every re-cook, reload and `SceneRevision` change goes through
-`CommandExecutor` (D11); headless never polls, agents call `asset.refresh`, which notifies the same listeners.
+`ReadRuntimeData`; Scene's `PrefabLibrary` caches validated prefabs and failures per handle. Hot reload (GUI editor
+only): the data source polls modification times round-robin within 1 ms per frame, re-hashing racily clean files
+(Design/Assets.md §6), and only detects; the first change latches until the next `Refresh`, and the GUI then submits one
+`asset.refresh` (origin `GUI`) through its command queue once no interaction is open, so every re-cook, reload and
+`SceneRevision` change goes through `CommandExecutor` (D11); headless never polls, agents call `asset.refresh`, which
+notifies the same listeners, and every command that writes files under `Assets/` ends with a `Refresh`.
 
 ### 9.4 Materials and built-ins
 - **`MaterialAsset`** (`.oxmat`; also the read-only cooked form of glTF materials): `ShadingModel` {Lit, Unlit} = Lit,
@@ -1789,8 +1791,12 @@ new Arch decision: §2, §8.2 and §16.7 refined after the first CI run; orchest
 orchestrator amendment 2.amend-6 (no new Arch decision: §1 refined after the second CI run; orchestrator decisions
 N-a–N-e), the entry of orchestrator amendment 3.amend-2 (no new Arch decision: Windows deletes by handle with POSIX
 semantics, as H-a renames, which settles `KI-2.4-7`, and both fall back on one refusal set; orchestrator decision K-a),
-and the entry of orchestrator amendment 3.amend-1 (no new Arch decision: D114 extended to lint rule F19, which holds C,
-C++ and GLSL lines to 120 columns, and Phase 3 ownership recorded; orchestrator decisions P-a–P-j).
+the entry of orchestrator amendment 3.amend-1 (no new Arch decision: D114 extended to lint rule F19, which holds C, C++
+and GLSL lines to 120 columns, and Phase 3 ownership recorded; orchestrator decisions P-a–P-j), and the entry of
+orchestrator amendment 3.amend-3 (no new Arch decision: §9.3 refined as WP 3.0's Phase 3 interfaces required: the data
+source detects changes with the racy-clean rule and latches them until the next `Refresh`, every command that writes
+under `Assets/` ends with one, and `PrefabLibrary` caches failures; the test names that the documents cite for Phase 3
+and later made ASCII; orchestrator decisions L-a–L-y).
 
 ## 18. Risks and open items
 

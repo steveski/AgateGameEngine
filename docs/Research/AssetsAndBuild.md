@@ -165,7 +165,11 @@ namespace Onyx {
 ### 2.5 Pitfalls
 
 - **A1:** `CGLTF_ATOF` defaults to `atof` (l.1002-1003), which is locale-dependent. Never call `setlocale`, and drop `os.setlocale` from the Lua sandbox.
-- **A2:** most Khronos sample assets are CC-BY-4.0, e.g. BoxTextured and DamagedHelmet; TextureTransformTest is CC0 (`gltf-samples/*.metadata.json`). Generate synthetic glTFs in unit tests with the vendored `cgltf_write.h`, and commit samples only for golden scenes, with a NOTICE file.
+- **A2:** most Khronos sample assets are CC-BY-4.0, e.g. BoxTextured and DamagedHelmet; TextureTransformTest is CC0
+  (`gltf-samples/*.metadata.json`). Generate synthetic glTFs in unit tests with the vendored `cgltf_write.h`, and commit
+  samples only for golden scenes, with a NOTICE file. **Superseded** by `GltfDocument` (Design/Assets.md §13;
+  docs/Decisions.md, 3.amend-3, L-m): unit tests build synthetic glTFs with it, and `cgltf_write.h` is compiled only for
+  `OnyxVendorSmoke`.
 - **A3:** a single image can back textures with different color spaces; the spec says SHOULD NOT (l.2650). Key the texture cache by (image, color space).
 
 ## 3. Poly Haven HDRIs

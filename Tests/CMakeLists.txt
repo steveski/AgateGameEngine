@@ -54,12 +54,11 @@ ox_add_system_tests(
 # The third-party edges of the test executables (Arch §3.1, D28; Testing.md §3), each set once its executable exists.
 # The unit tests of a module include its Internal/ headers and link that module's third-party targets: Platform's GLFW
 # and Vulkan headers, RHI's NVRHI Vulkan backend, Physics' Jolt, Script's Lua and sol2, Audio's miniaudio, Core's and
-# Renderer's stb_image_write and stb_truetype, the importers' cgltf (the Asset and OnyxTools tests write synthetic glTF
-# files with cgltf_write and compare URI decoding with cgltf_decode_uri, Assets.md §13) and MikkTSpace, and
-# OnyxShaderTools, which has no Onyx dependency, for the ShaderCompiler cases of Tests/Unit/Shaders/ (RHI.md §15). EnTT
-# and NVRHI come with Onyx, stb_image with OnyxTestSupport. The GPU tests include the Vulkan and NVRHI Vulkan headers,
-# drive windows on GLFW Null and recompile every shader with reflection through OnyxShaderTools (ShaderBindings,
-# BindingProbes; RHI.md §15).
+# Renderer's stb_image_write and stb_truetype, the importers' cgltf (the Asset tests compare URI decoding with
+# cgltf_decode_uri, Assets.md §13) and MikkTSpace, and OnyxShaderTools, which has no Onyx dependency, for the
+# ShaderCompiler cases of Tests/Unit/Shaders/ (RHI.md §15). EnTT and NVRHI come with Onyx, stb_image with
+# OnyxTestSupport. The GPU tests include the Vulkan and NVRHI Vulkan headers, drive windows on GLFW Null and recompile
+# every shader with reflection through OnyxShaderTools (ShaderBindings, BindingProbes; RHI.md §15).
 if(TARGET OnyxUnitTests)
 	target_link_libraries(OnyxUnitTests
 		PRIVATE

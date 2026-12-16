@@ -122,8 +122,9 @@ nested overrides (Arch §1); additive or streamed scenes; EnTT groups, snapshots
   OuterConeAngle`; auto-exposure min ≤ max; `MaxDistance ≥ MinDistance`; `MeshCollider.IsTrigger` requires `Convex`; a
   Dynamic body keeps a free axis; every `|Scale|` component ≥ 1e-6.
 - **Asset types:** Mesh (`MeshRenderer.Mesh`, `MeshCollider.Mesh`), Material, Environment, Font, Texture
-  (`UIImage.Texture`), Script, AudioClip. A wrong type is a read error; an unknown handle reads with a warning
-  (fallback at run time, Arch §9.3) and fails `project.validate`.
+  (`UIImage.Texture`), Script, AudioClip. Malformed text or a wrong type is a read error; documents keep an unknown
+  well-formed handle with a warning (fallback at run time, Arch §9.3), and it fails `project.validate`; a path that
+  names no registered asset is `NotFound` at its pointer (Assets.md §2.4).
 - **Every data entry path validates before storing** (JSON, merge patches, Lua writes, commands), cross-field rules
   included; a rejected Lua write names the conflict ("NearClip 2000 must be below FarClip 1000; set FarClip first").
   Engine C++ writes fields directly and keeps the rules; tests check them with `ComponentRegistry::Validate`.
@@ -134,12 +135,15 @@ nested overrides (Arch §1); additive or streamed scenes; EnTT groups, snapshots
 namespace Onyx {
 
 	// CameraProjection, ExposureMode, Tonemapper and TextAlignment come from Onyx/Core/RenderTypes.h (Arch D30).
-	enum class BodyType { Static = 0, Dynamic, Kinematic };
+	enum class BodyType : uint8_t { Static = 0, Dynamic, Kinematic };
 	// Declared type of a script property (Arch §11.2); shared with the Script module.
-	enum class ScriptFieldType
+	enum class ScriptFieldType : uint8_t
 	{
 		Unknown = 0, Number, Integer, Boolean, String, Vec2, Vec3, Vec4, Color, Entity, Asset
 	};
+	// Declared type of a script field from the script's Properties; supplied by the Script module (Phase 9). While it
+	// is empty, Script.Fields are neither type-checked nor remapped (§6.2, §7).
+	using ScriptFieldTypeResolver = std::function<ScriptFieldType(AssetHandle script, std::string_view field)>;
 
 	// Core components: on every entity; serialized as the entity-level keys ID, Name, Parent and Active (§6.1).
 	struct IDComponent
@@ -172,6 +176,10 @@ namespace Onyx {
 		UITextComponent, UIImageComponent, RigidBodyComponent, BoxColliderComponent, SphereColliderComponent,
 		CapsuleColliderComponent, CylinderColliderComponent, MeshColliderComponent, ScriptComponent,
 		AudioSourceComponent, AudioListenerComponent, TagComponent>;
+	// Also the lists CoreComponents and ColliderComponents and the ComponentList helpers ContainsComponent,
+	// GetComponentCount, GetComponentIndex and IsSceneComponent; Components.h states their contracts.
+	// TransformComponent::MinimumScale = 1e-6: readers reject a smaller |Scale| component, and decomposition (§5.1)
+	// and model instantiation (§8) clamp to it.
 
 }
 ```
@@ -296,13 +304,15 @@ frames (Arch §7); Lua and RPC caches keep `EntityHandle {entt::entity Handle; U
 only while both match, because EnTT versions wrap after 4095 recycles (Sim D8). `Scene` (main thread; not copyable:
 copies go through JSON, Arch D5) holds an `entt::registry`, a `UUID → entt::entity` map (lookups only), the ordered
 roots, the request queue, the deferral depth and the observer. Constants: `MaxEntities = 1'000'000`,
-`MaxRequestsPerFlush = 65'536`, `AppendSibling = UINT32_MAX`; `ValidateEntityName`/`ValidateTag` serve data callers.
+`MaxRequestsPerFlush = 65'536`, `AppendSibling = UINT32_MAX`; `ValidateEntityName` and `ValidateTag` take `(text,
+pointer = {}, code = InvalidArgument)`, so commands and documents share them (Arch D33).
 
 | Member | Contract |
 |---|---|
-| `Entity::AddComponent<T>(Args&&...) → T&` | Asserts absence and the collider rule; immediate even while deferring; `OnComponentAdded` |
+| `Entity::AddComponent<T>(Args&&...) → T&`, or `void` for an empty `T` (EnTT stores no instance) | Asserts absence and the collider rule; immediate even while deferring; `OnComponentAdded` |
 | `Entity::GetComponent<T>() → T&`, `TryGetComponent<T>() → T*`, `HasComponent<T>() const` | `Get` asserts presence; `TryGet` returns `nullptr`; both `static_assert` a non-empty `T` |
 | `Entity::RemoveComponent<T>()` | Asserts presence; Transform and core types fail to compile; queued while deferring |
+| `Entity::ReplaceComponent<T>()` | A queued request (§5.3) whose flush runs `OnComponentRemoving`, then `OnComponentAdded`, for the stored data (the runtime's `Script.Script` write, Runtime.md §3.3); skipped when the entity or the component is gone by then |
 | `Entity::GetUUID`, `GetName`, `SetName(const std::string&)`, `GetParent`, `GetEntityHandle`, `IsValid`, `explicit operator bool`, `operator entt::entity`, `operator==`, `GetScene` | `SetName` asserts `ValidateEntityName`; `GetParent` is invalid for roots; `IsValid` = scene set and slot alive |
 | `Entity::IsActive`, `IsActiveInHierarchy`, `SetActive(bool)` | Own flag; effective state (§5.2); forwards to `Scene::SetActive` |
 | `Entity::HasTag(std::string_view)`, `AddTag(const std::string&) → bool`, `RemoveTag(std::string_view) → bool` | `AddTag` asserts `ValidateTag`, adds `TagComponent` if needed, false if present; `RemoveTag` keeps the component |
@@ -315,9 +325,9 @@ roots, the request queue, the deferral depth and the observer. Constants: `MaxEn
 | `Scene::GetEntityIndex(Entity) → uint32_t`, `FindEntityByIndex(uint32_t) → Entity` | The EnTT entity index (`entt::to_entity`); `ObjectData.EntityID` = index + 1 (Arch §13.3). `FindEntityByIndex` returns the live entity in that slot or an invalid one; an index may be recycled, so the editor maps picked IDs to UUIDs with the table captured when it rendered the pick (Editor.md §6.3) |
 | `Scene::FindAllWithTag(std::string_view) → std::vector<Entity>` | Scene order |
 | `Scene::FindPrimaryCamera()`, `FindFirstActive<T>()` | First active-in-hierarchy match in scene order (Camera with `Primary`; Environment, PostProcess, AudioListener) |
-| `Scene::GetSceneOrder() → std::vector<Entity>`, `EachInSceneOrder<C...>(F&&)` | Depth-first pre-order; the callback must not create, destroy or reparent (asserted); queued requests are fine |
-| `Scene::GetAllEntitiesWith<C...>()`, `GetEntityCount()` | EnTT view in unspecified order, for order-free work only; live entity count |
-| `Scene::SetParent(Entity child, Entity parent, bool keepWorldTransform, uint32_t siblingIndex = AppendSibling) → Result<void>` | The only relationship mutator. Invalid parent = root; the index is clamped to the sibling count (within one parent: the index after removal). `InvalidArgument` for a cycle or a foreign entity. Immediate; `OnParentChanged` |
+| `Scene::GetSceneOrder() → std::vector<Entity>`, `ForEachInSceneOrder<C...>(F&&)` | Depth-first pre-order; the callback must not create, destroy or reparent (asserted); queued requests are fine |
+| `Scene::GetAllEntitiesWith<C...>()` (with an optional exclude list; const overloads), `GetEntityCount()` | EnTT view in unspecified order, for order-free work only; live entity count |
+| `Scene::SetParent(Entity child, Entity parent, bool keepWorldTransform, uint32_t siblingIndex = AppendSibling) → Result<void>` | The only relationship mutator. Invalid parent = root; the index is clamped to the sibling count (within one parent: the index after removal). `InvalidArgument` for a cycle or a foreign entity. Immediate; `OnParentChanged`. Costs O(depth of the child + depth of the new parent) and walks the subtree only when its active state flips |
 | `Scene::GetChildren`, `GetRootEntities` (`std::vector<Entity>`), `GetSiblingIndex(Entity) → uint32_t`, `IsDescendantOf(Entity, Entity ancestor)` | Sibling order |
 | `Scene::SetActive(Entity, bool)` | Own flag and `InactiveInHierarchy` maintenance (§5.2); queued while deferring |
 | `Scene::UpdateWorldTransforms()`, `UpdateWorldTransforms(Entity root)` | Whole scene, or one subtree whose parent's stored matrix is current; parents first |
@@ -338,14 +348,16 @@ roots, the request queue, the deferral depth and the observer. Constants: `MaxEn
   Authored Euler values are stored as written.
 - `bool DecomposeTransform(const glm::mat4&, TransformComponent&)` is the canonical inverse, used by keep-world
   reparenting, gizmo drags (Editor.md §6.2 adds an Euler-continuity post-process), the physics post-sync and glTF import
-  (`OnyxTools`); `glm::vec3 EulerFromQuaternion(const glm::quat&)` returns the same canonical degrees for a rotation
-  alone. Decomposition: translation = column 3; scale = column lengths with X carrying the sign when `det < 0`
-  (negative scale mirrors; the renderer flags `det < 0`, Arch §13.3), `|s|` clamped to ≥ 1e-6; columns orthonormalized
-  X → Y → Z; with `Rrc` = row r, column c (glm `m[c][r]`): `β = asin(clamp(−R20, −1, 1))`; if `|R20| < 1 − 1e-6` then
-  `α = atan2(R21, R22)` and `γ = atan2(R10, R00)`, else `γ = 0` and `α = atan2(−R12, R11)`; Rotation = degrees(α, β, γ).
+  (`OnyxTools`); `glm::vec3 ComputeEulerAngles(const glm::quat&)` returns the same canonical degrees for a rotation
+  alone. Decomposition: translation = column 3; scale = column lengths with X carrying the sign when `det < 0` (negative
+  scale mirrors; the renderer flags `det < 0`, Arch §13.3), `|s|` clamped to ≥ `TransformComponent::MinimumScale`
+  (1e-6); columns orthonormalized X → Y → Z; with `Rrc` = row r, column c (glm `m[c][r]`): `β = asin(clamp(−R20, −1,
+  1))`; if `|R20| < 1 − 1e-6` then `α = atan2(R21, R22)` and `γ = atan2(R10, R00)`, else `γ = 0` and `α = atan2(−R12,
+  R11)`; Rotation = degrees(α, β, γ).
 - **Shear:** normalized columns with `|dot| > 1e-4` lose their shear and the function returns false; `SetParent` logs
-  one warning naming the entity and the non-uniformly scaled ancestor, and still succeeds. Rendering handles shear
-  exactly; physics warns on its own (Sim §1.4).
+  one warning naming the child and the nearest non-uniformly scaled ancestor, searched on the new parent's chain first,
+  then on the old one, since keep-world shear can come from either, and still succeeds. Rendering handles shear exactly;
+  physics warns on its own (Sim §1.4).
 
 ### 5.2 Active state
 
@@ -438,7 +450,7 @@ namespace Onyx {
 	{
 		const AssetRegistry* Assets = nullptr;                  // Paths → handles and type checks; null = handles only
 		std::vector<std::string> PhysicsLayers = { "Default" }; // From ProjectSettings (§9)
-		ScriptFieldTypeResolver ResolveScriptFieldType;         // Empty until Phase 9 (§7)
+		ScriptFieldTypeResolver ResolveScriptFieldType;         // Empty until Phase 9 (§3.4, §7)
 		const DocumentMigrations* Migrations = nullptr;         // Null = the production table (§6.4); tests inject one
 		std::string SourceName;                                 // "Assets/Scenes/Main.oxscene"
 		ReadDiagnostics Diagnostics;
@@ -531,9 +543,10 @@ namespace Onyx {
 }
 ```
 
-Bump rules are Arch §8.2's; Scene and Prefab bump together, each with its own steps built from shared entity-level
-helpers; the next save writes the current version. Every production step ships `Tests/Data/Migrations/<Type>/V<N>.json`
-→ `V<N+1>.json` (PascalCase per lint rule F6, Arch §8.2), kept forever, which a test requires by walking the production
+`SceneMigrations.cpp` holds the real version-1 tables of all three (current and oldest version 1, no steps). Bump rules
+are Arch §8.2's; Scene and Prefab bump together, each with its own steps built from shared entity-level helpers; the
+next save writes the current version. Every production step ships `Tests/Data/Migrations/<Type>/V<N>.json` →
+`V<N+1>.json` (PascalCase per lint rule F6, Arch §8.2), kept forever, which a test requires by walking the production
 tables. Core's test-only type `MigrationTest` (`V0.json` → `V1.json` → `V2.json`, Phase 2) proves the runner; the
 Roadmap's Phase 3 acceptance injects a Scene v0 → v1 step through `SceneReadContext::Migrations`, proving the serializer
 path without inventing history.
@@ -543,14 +556,14 @@ path without inventing history.
 ```cpp
 namespace Onyx {
 
-	// Declared type of a script field from the script's Properties; supplied by the Script module (Phase 9). While it
-	// is empty, Script.Fields are neither type-checked nor remapped.
-	using ScriptFieldTypeResolver = std::function<ScriptFieldType(AssetHandle script, std::string_view field)>;
-
+	// ScriptFieldTypeResolver: Components.h (§3.4).
 	struct InstantiateOptions
 	{
 		UUIDGenerator* Generator = nullptr;   // Fresh UUIDs in template scene order; required unless PreserveUUIDs
 		bool PreserveUUIDs = false;           // Undo restore: template UUIDs kept (asserted unused), nothing remapped
+		// Non-null: the root's UUID (asserted unused; scene.instantiate {ID}), and Generator draws only the
+		// descendants' UUIDs. Must be null with PreserveUUIDs (asserted).
+		UUID RootID = {};
 		uint32_t SiblingIndex = AppendSibling;
 		std::optional<glm::vec3> Translation; // Root overrides, applied before the observer runs
 		std::optional<glm::vec3> Rotation;
@@ -563,6 +576,8 @@ namespace Onyx {
 	public:
 		// Strict read of a Prefab document: every §6.1 rule plus exactly one root (else an error at /Entities).
 		static Result<Ref<const Prefab>> Load(const JSON& document, SceneReadContext& context);
+		// The constructor takes a passkey that only Prefab and Scene can make, so CreateRef works while only
+		// Prefab::Load and Scene build prefabs; it asserts that the template has exactly one root.
 		const std::string& GetName() const { return m_Name; }
 		size_t GetEntityCount() const;
 	private:
@@ -574,11 +589,14 @@ namespace Onyx {
 ```
 
 `Scene::Instantiate(prefab, parent, options)` is all-or-nothing: (1) an invalid Entity and an error log when the
-subtree would exceed `MaxEntities`; (2) one UUID per template entity drawn in scene order, root first, so equal
-generator states give equal UUIDs (Arch §14); (3) entities created silently, `Active` and every component copied
-through `descriptor.Copy`; (4) the root linked under `parent` at `SiblingIndex`, the rest in template order; (5) remap
-(table below); (6) root overrides; (7) active state and subtree world transforms; (8) one `OnEntitiesCreated`; the
-root is returned.
+subtree would exceed `MaxEntities`; (2) one UUID per template entity drawn in scene order, root first (a non-null
+`RootID` is the root's, and the generator draws only the descendants'), so equal generator states give equal UUIDs (Arch
+§14); (3) entities created silently, `Active` and every component copied through `descriptor.Copy`; (4) the root linked
+under `parent` at `SiblingIndex`, the rest in template order; (5) remap (table below); (6) root overrides; (7) active
+state and subtree world transforms; (8) one `OnEntitiesCreated`; the root is returned. Scene's own draws (`Instantiate`,
+`DuplicateEntity`, model instantiation) draw again when a drawn UUID is in use in the scene or equals `RootID`, so no
+collision reaches `CreateEntity`'s assert and a given scene and seed still give one result; callers that draw UUIDs for
+`CreateEntity` do the same.
 
 | Reference in the copy | Target inside the subtree | Target outside |
 |---|---|---|
@@ -593,8 +611,11 @@ root is returned.
   `PreserveUUIDs` at the old parent and index: identical JSON.
 - **`PrefabLibrary`** (`PrefabLibrary.h`): `explicit PrefabLibrary(AssetManager&, SceneReadContext template)`,
   `Get(AssetHandle) → Result<Ref<const Prefab>>` reads the document with `AssetManager::ReadRuntimeData` (Assets.md §6;
-  prefabs have no CPU asset type), validates it with `Prefab::Load` and caches it per handle; as an `IAssetListener` it
-  drops entries on change notifications. `SceneRuntime` (session-scoped) and `EditorContext` each own one. Main thread.
+  prefabs have no CPU asset type), validates it with `Prefab::Load` and caches it, or the failure, per handle; it logs
+  each failure once, as an error naming the asset's path, or the handle when the handle is unregistered. As an
+  `IAssetListener`, `OnAssetsChanged` drops the named handles and, for a non-empty batch, every cached failure, since a
+  failure can depend on other files (from Phase 9, a script's declared fields). `SceneRuntime` (session-scoped) and
+  `EditorContext` each own one. Main thread.
 
 ## 8. Model instantiation (`ModelInstantiation.h`)
 
@@ -675,9 +696,12 @@ names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer
   patches, name-based add and remove, `SetParent` cycles, strings from Lua or RPC) return `Result` or fill
   `ReadDiagnostics` with pointer and hint and leave the scene unchanged. Codes follow Arch D33: `ParseError` (or
   `VersionTooNew`) for documents (scenes, prefabs, `Project.oxproj`), `InvalidArgument` for command patches and Lua
-  writes; an unknown asset handle is a load warning and `NotFound` in `project.validate`. A full scene yields an invalid
-  Entity and one error log. Warnings: keep-world shear, uniqueness, undeclared script fields, unknown handles, flush
-  backlog.
+  writes; an unknown asset handle is a load warning and `NotFound` in `project.validate`, and an unknown asset path a
+  `NotFound` error at its pointer (Assets.md §2.4). A full scene yields an invalid Entity and one error log naming
+  `MaxEntities`; requests beyond `MaxRequestsPerFlush` stay queued for the next flush, with one error log that names
+  `MaxRequestsPerFlush` (§5.3). Warnings: keep-world shear (naming the child and the nearest non-uniformly scaled
+  ancestor, §5.1), uniqueness (first-wins duplicates say "first in scene order wins"), undeclared script fields, unknown
+  handles.
 - **Windows:** traversals are iterative, so depth never depends on the stack (Onyx links 8 MiB main-thread stacks; the
   Windows default is 1 MiB); `.gitattributes` (`* text=auto eol=lf`) keeps scene files LF, so round trips are
   byte-identical everywhere; MSVC's `__FUNCSIG__` names begin with `struct `; project names avoid device names. **All
@@ -724,33 +748,42 @@ names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer
 
 Label `unit`, CPU only (no GPU or golden tests), ASan + UBSan through the phase gate; `TEST_SUITE("Scene")` with fixed
 seeds, in `Tests/Unit/Scene/Core/` (3.3), `Tests/Unit/Scene/Serialization/` (3.4) and `Tests/Unit/FeatureTest/` (3.5).
-The `ProjectSettings:` case mirrors its source, `Runtime/ProjectSettings*.cpp`: it lives in
+The `ProjectSettings:` cases mirror their source, `Runtime/ProjectSettings*.cpp`: they live in
 `Tests/Unit/Runtime/ProjectSettingsTests.cpp` (3.4) under `TEST_SUITE("Runtime")` (docs/Decisions.md, 3.amend-1, P-i).
-**(A)** marks a Roadmap Phase 3 acceptance item.
+Likewise the `ScriptLimits:` case mirrors `Script/ScriptLimits*.cpp`: it lives in
+`Tests/Unit/Script/ScriptLimitsTests.cpp` (3.4) under `TEST_SUITE("Script")` and passes to WP 9.1 with
+`ScriptLimits*.cpp` (Scripting.md §18, §20). The three cases that read `FeatureTest.oxscene` (`SceneSerializer:
+FeatureTest.oxscene save, load, save is byte-identical`, `Robustness: 10,000 seeded mutations of FeatureTest.oxscene
+fail without crashing` and the `FeatureTest:` case) are WP 3.0 skeletons in `Tests/Unit/FeatureTest/`, pending 3.5. WP
+3.3's cases find entities by identity, never by name, and each owning WP times its million-entity case against the
+scaled `unit` label timeout (T15 has no per-case timeout). **(A)** marks a Roadmap Phase 3 acceptance item.
 
 | Test cases | Prove |
 |---|---|
 | `Scene: CreateEntity adds the core components and appends a root`; `Scene: DestroyEntity destroys the subtree children first` | Creation and destruction contracts, observer order |
+| `Scene: ValidateEntityName and ValidateTag accept 1-256 and 1-64 code points without control characters` (3.3); `Entity: AddComponent notifies the observer, while names, tags and the active flag follow their rules` (3.3) | The validators' name and tag rules (§3.3), which commands and documents share (§5); `AddComponent`'s observer notification and `Entity`'s name, tag and active-flag rules (§5) |
 | `Hierarchy: SetParent rejects cycles and foreign entities, and inserts and reorders by sibling index`; `Hierarchy: scene order is depth-first pre-order in sibling order` | Relationship rules, scene order |
-| `Hierarchy: a 100,000-deep chain is updated, serialized and destroyed` | Iterative traversals (ASan) |
-| `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz.Ry.Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: EulerFromQuaternion equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
+| `Hierarchy: a 100,000-deep chain is built, updated and destroyed without recursion` (3.3; built bottom-up, each new entity becoming the parent of the chain built so far, so every `SetParent` is O(1)); `SceneSerializer: a 100,000-deep chain round-trips` (3.4) | Iterative traversals (ASan) |
+| `TransformMath: rotation equals glm::quat(radians(Rotation)) and Rz times Ry times Rx`; `TransformMath: compose then decompose round-trips 10,000 seeded transforms`; `TransformMath: ComputeEulerAngles equals DecomposeTransform's rotation` | Euler convention; gimbal lock and negative scale within 1e-5 |
 | `TransformMath: shear is detected and dropped`; `Hierarchy: SetParent keeps the world transform`; `TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform` | Keep-world path, world math |
 | `ActiveState: InactiveInHierarchy matches a brute-force reference over 1,000 seeded edits` | Maintenance, reported flips |
 | `DestroyQueue: requests apply at the flush in request order`; `DestroyQueue: callback requests join the flush and the cap leaves the rest queued` | Deferral, FIFO, re-entrancy, no hang |
-| `Entity: a handle stops resolving after its slot is recycled 4,096 times`; `Scene: CreateEntity and Instantiate fail cleanly at MaxEntities`; `Scene: FindEntityByIndex returns the live entity of GetEntityIndex and nothing for a freed slot` | Sim D8; capacity; `EntityID` lookup |
+| `Entity: a handle stops resolving after its slot is recycled 4,096 times`; `Scene: CreateEntity fails cleanly at MaxEntities` (3.3); `Scene: Instantiate fails cleanly at MaxEntities` (3.4); `Scene: FindEntityByIndex returns the live entity of GetEntityIndex and nothing for a freed slot` | Sim D8; capacity; `EntityID` lookup |
 | `Scene: invariants hold after 1,000 seeded random operations` | §10 property test |
-| `ComponentTypes: every data member is described exactly once`; `ComponentTypes: names follow Arch §10.1`; `ComponentTypes: every synonym of §3.1 suggests its field` | **(A)** completeness (arity of `T{ AnyField{}... }` = described count, distinct members); name rules; suggestions |
-| `ComponentLaw: non-default values survive JSON and validate against the generated schema`; `ComponentLaw: Copy equals a JSON round trip` | **(A)** component law, JSON part, for every `AllComponents` type; Copy |
+| `ComponentTypes: every data member is described exactly once`; `ComponentTypes: names follow Arch section 10.1`; `ComponentTypes: every synonym of section 3.1 suggests its field` | **(A)** completeness (arity of `T{ AnyField{}... }` = described count, distinct members); name rules; suggestions |
+| `ComponentLaw: non-default values survive JSON and validate against the generated schema`; `ComponentLaw: Copy equals a JSON round trip` | **(A)** component law, JSON part, for every `AllComponents` type; Copy. Both are `TEST_CASE_TEMPLATE`s registered once per component as `<name><Type>` (Requirements B20 cites a glob); the values come from WP 3.4's `NonDefaultValues.h` and the schema check from its `JSONSchemaValidator` (Testing.md §3) |
 | `ComponentRegistry: Transform cannot be removed and a second collider is rejected`; `ComponentRegistry: ApplyComponentsPatch swaps collider types and is all-or-nothing` | Constraints, patch semantics |
 | `SceneSerializer: FeatureTest.oxscene save, load, save is byte-identical` | **(A)** canonical writer (enabled once 3.5 lands) |
 | `SceneSerializer: Postion fails at /Entities/0/Components/Transform/Postion with a suggestion` | **(A)** strict reader |
 | `SceneSerializer: collects at most 50 errors and creates no scene`; `SceneSerializer: duplicate IDs, dangling parents and parent cycles fail` | Error cap, reference validation |
 | `SceneSerializer: missing fields take defaults and unordered entities keep sibling order`; `SceneSerializer: wrong types, non-finite numbers, unknown enums and range violations fail` | Leniency, strictness |
 | `SceneSerializer: an unknown RigidBody layer fails and hex colors read as arrays`; `SceneSerializer: undeclared Script fields are kept with a warning`; `SceneSerializer: uniqueness warnings name the first entity in scene order` | Context rules (stub resolver), warnings |
-| `SceneMigrations: an injected Scene v0 → v1 step runs through the serializer`; `SceneMigrations: every production step has fixtures and newer versions fail with VersionTooNew` | **(A)** migration fixture (Core's `MigrationTest` fixtures pass in Phase 2); fixture rule |
+| `SceneMigrations: an injected Scene v0 -> v1 step runs through the serializer`; `SceneMigrations: every production step has fixtures and newer versions fail with VersionTooNew` | **(A)** migration fixture (Core's `MigrationTest` fixtures pass in Phase 2); fixture rule |
 | `Prefab: instantiation remaps internal references, Script Entity fields included, and keeps external ones`; `PrefabLibrary: caches per handle and drops an entry on a change notification` | **(A)** remapping; prefab cache |
 | `Prefab: documents with zero or two roots fail`; `Prefab: the same generator seed gives the same UUIDs`; `Prefab: PreserveUUIDs restores a destroyed subtree to identical JSON` | One root, determinism, undo restore |
 | `ModelInstantiation: one root plus one entity per node, with TRS, MeshRenderer materials, lights and cameras (Primary false)` | **(A)** model mapping (synthetic converted `ModelData`) |
 | `ProjectSettings: defaults round-trip byte-identically and layer, Name and Publishing rules fail with pointers` | Project document |
+| `ProjectSettings: StartScene resolves paths to Scene handles and warns for unknown handles` | Reference rule for `StartScene` (§3.3, §9; Assets.md §2.4): a path resolves to its `Scene` handle, and an unknown well-formed handle is kept with a warning |
+| `ScriptLimits: the TypeInfo describes every field with its range and default` | `ScriptLimits`' ranges and defaults (Scripting.md §4.1) |
 | `Robustness: 10,000 seeded mutations of FeatureTest.oxscene fail without crashing` | Arch Q2 under ASan |
 | `FeatureTest: every component appears on an active entity, every field is non-default on some instance and every enumerator appears` | **(A)** Feature Test presence (3.5), per (component, field) (Arch D54): every component is on at least one entity active in the hierarchy, inactive entities may carry the extra non-default copies, and the primary camera and the first `Environment`, `PostProcess` and `AudioListener` keep their features on |

@@ -618,6 +618,37 @@ namespace Onyx::Testing {
 			CHECK(run.Exit.Code == static_cast<uint32_t>(SkipExitCode));
 			CHECK(Contains(run.Stderr, "[Onyx] Skipped: TestMain probe: no display"));
 		}
+
+		TEST_CASE("TestMain: the pending-marker check accepts exactly N.k")
+		{
+			// OX_TEST_PENDING's static_assert turns every false answer into a compile error, so only direct calls show
+			// the check's answers; each one is evaluated at compile time into a constant
+			constexpr bool PhaseAndPackage = Detail::IsPendingWorkPackage("2.4");
+			constexpr bool MultiDigitParts = Detail::IsPendingWorkPackage("10.12");
+			CHECK(PhaseAndPackage);
+			CHECK(MultiDigitParts);
+
+			// Anything else: no text, a phase without its period or package, a package without its phase, a trailing
+			// letter, a third part, a leading space, another separator and the placeholder itself
+			constexpr bool EmptyText = Detail::IsPendingWorkPackage("");
+			constexpr bool PhaseOnly = Detail::IsPendingWorkPackage("3");
+			constexpr bool PhaseAndPeriod = Detail::IsPendingWorkPackage("3.");
+			constexpr bool PackageOnly = Detail::IsPendingWorkPackage(".1");
+			constexpr bool TrailingLetter = Detail::IsPendingWorkPackage("3.1a");
+			constexpr bool ThreeParts = Detail::IsPendingWorkPackage("3.1.2");
+			constexpr bool LeadingSpace = Detail::IsPendingWorkPackage(" 3.1");
+			constexpr bool CommaSeparator = Detail::IsPendingWorkPackage("3,1");
+			constexpr bool Placeholder = Detail::IsPendingWorkPackage("N.k");
+			CHECK_FALSE(EmptyText);
+			CHECK_FALSE(PhaseOnly);
+			CHECK_FALSE(PhaseAndPeriod);
+			CHECK_FALSE(PackageOnly);
+			CHECK_FALSE(TrailingLetter);
+			CHECK_FALSE(ThreeParts);
+			CHECK_FALSE(LeadingSpace);
+			CHECK_FALSE(CommaSeparator);
+			CHECK_FALSE(Placeholder);
+		}
 	}
 
 }

@@ -40,7 +40,8 @@ limiter, recording, device selection, audio that survives a scene switch, and cl
 Files under `Onyx/Source/Onyx/`: `Audio/{AudioTypes.h, AudioEngine, AudioWorld, AudioVFS}`,
 `Audio/Internal/Miniaudio.h` (includes `<miniaudio.h>`; only `Audio/*.cpp` and Audio unit tests may include it, Arch
 D28; WP 8.3 owns it), `Audio/AudioClipProbe.{h,cpp}` (`ProbeAudioClip`, header frozen by WP 3.0, implemented by WP 3.2
-for import validation, Assets.md A14) and `Runtime/Systems/AudioSystem`.
+for import validation, Assets.md A14) and `Runtime/Systems/AudioSystem`. `ProbeAudioClip` returns `CookedClipInfo`
+(`Asset/CookedFormats.h`), which the importer writes unchanged as the `.oxclip` product (Assets.md §3.3, §4).
 
 | Object | Created | Destroyed | Owner |
 |---|---|---|---|
@@ -311,7 +312,11 @@ decode (the `.oxclip` product, Assets.md §4), for every clip and mode; the cloc
 calls `ma_sound_get_length_in_pcm_frames`. That call would return 0 for every Vorbis stream: `ma_decoder_init_vfs`
 runs stb_vorbis in push mode, whose length is unknown (`miniaudio.h:66248-66250`, documented at `:10095`), and the
 resource manager stores that 0 as the stream's total length (`:73478-73490`). Only a recorded length of 0 is refused
-(one warning, no voice). Clip edits during play do not affect the running world.
+(one warning, no voice). `ProbeAudioClip` returns `ParseError` for a truncated or empty clip, so WP 3.2 and WP 8.3 agree
+on what a complete clip is: a WAV whose data chunk declares more bytes than the file holds, or that decodes to fewer
+frames than declared; a FLAC whose non-zero STREAMINFO total exceeds the decoded frames, or, with a total of 0, that
+fails to decode before its end; an Ogg Vorbis stream whose last page lacks the end-of-stream flag, or that fails to
+decode before it; and a clip without frames. Clip edits during play do not affect the running world.
 
 ## 7. `AudioSystem` bridge
 

@@ -3446,8 +3446,12 @@ def _case_pending_listing(sandbox: _Sandbox) -> None:
             + "\nTEST_CASE(\"Log: SetFile appends and reopens\"\n\t* OX_TEST_PENDING(\"2.4\"))\n{\n}\n\n"
             "TEST_CASE_FIXTURE(LogFixture, \"Log: \\\"quoted\\\" name\" * OX_TEST_PENDING(\"3.1\"))\n{\n}\n",
             "Tests/Support/Testing.h": "#pragma once\n// TEST_CASE(\"X\" * OX_TEST_PENDING(\"9.9\"))\n"
-            "#define OX_TEST_PENDING(workPackage) ::doctest::skip(true)\n"
-            "const char* message = \"OX_TEST_PENDING takes a work package\";\n",
+            "#define OX_TEST_PENDING(workPackage) \\\n"
+            "\t::doctest::skip([]() noexcept { \\\n"
+            "\t\tstatic_assert(::Onyx::Testing::Detail::IsPendingWorkPackage(workPackage), \\\n"
+            "\t\t\t\"OX_TEST_PENDING takes a work package such as \\\"2.4\\\"\"); \\\n"
+            "\t\treturn true; \\\n"
+            "\t}())\n",
             "Onyx/Source/Onyx/Core/Log.cpp": "// OX_TEST_PENDING(\"5.5\") outside Tests/ is not listed\n",
         }
     )

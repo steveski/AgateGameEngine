@@ -194,9 +194,10 @@ entry.
   `"<Type>: <behaviour>"`, unique case-insensitively across the repository, printable ASCII only (0x20–0x7E: the pinned
   `doctestAddTests.cmake` reads the `--list-test-cases` output through `execute_process` and sets no policy, so on
   Windows CMake decodes the names in the console or ANSI code page, `ENCODING AUTO` before CMake 3.31 or while CMP0176
-  is unset, and can register a name like `V0 → V1` garbled, whose `--test-case` filter then selects no case; so `x`,
-  `->`, `-`, `...`, `.`, `<=` and `section 3.1` stand in for `×`, `→`, `−` or `–`, `…`, `·`, `≤` and `§3.1`, also in the
-  names that the design documents quote; `docs/Decisions.md`, 2.amend-5, J-f), free of `*` and `?` (they are
+  is unset, and can register a name like `V0 → V1` garbled, whose `--test-case` filter then selects no case; so `->`,
+  `-`, `...`, `<=` and `section 3.1` stand in for `→`, `−` or `–`, `…`, `≤` and `§3.1`, `x` for `×` only in a dimension
+  (`5x5`) and `times` for a product, `·` or `×` in a formula (`Rz times Ry times Rx`), also in the names that the design
+  documents quote; `docs/Decisions.md`, 2.amend-5, J-f, and 3.amend-3), free of `*` and `?` (they are
   `--test-case` filters; `RunTests.py` checks these three rules, §10.1) and of `;`: the pinned `doctestAddTests.cmake`
   reads the `--list-test-cases` output as a CMake list, so `"A: b; c"` would register the tests `A: b` and ` c`, each
   of which selects no case and passes while the case never runs [verified in WP 2.2]. A case joins its clauses with
@@ -222,9 +223,11 @@ entry.
   Discovery never registers a child, and unlike `OX_TEST_PENDING` no scan sees a plain skip decorator, so reviews
   check that each one decorates a child that a case of the same file runs.
 - **Pending tests** (T17): `TEST_CASE("<Type>: <behaviour>" * OX_TEST_PENDING("N.k"))` compiles the case with
-  doctest's skip decorator (`::doctest::skip`, after a compile-time check that the argument has the form `N.k`), so the
-  discovery's `--list-test-cases`, which the pinned `doctestAddTests.cmake` runs without `--no-skip`, never lists it and
-  CTest never registers it (CMake filters nothing itself); `RunTests.py` finds the pending cases through
+  doctest's skip decorator (`::doctest::skip`, whose argument is the value of an immediately invoked `noexcept` lambda
+  whose `static_assert` checks the form `N.k`, so the static initializer that registers the case calls nothing that may
+  throw and needs no `NOLINT` for clang-tidy's bugprone-throwing-static-initialization), so the discovery's
+  `--list-test-cases`, which the pinned `doctestAddTests.cmake` runs without `--no-skip`, never lists it and CTest never
+  registers it (CMake filters nothing itself); `RunTests.py` finds the pending cases through
   `Scripts/CheckFiles.py pending --json`, the source scan of rule F13 (no executable's listing can name the WP: the
   marker compiles to `::doctest::skip(true)`), lists them under `Pending`, fails `--gate wp` when `N.k` appears in a
   `Work-Package:` trailer on `main`, and fails `--gate phase` and `--gate release` on any marker.
@@ -239,22 +242,26 @@ entry.
 STATIC (Arch §3.1), namespace `Onyx::Testing`, include root `Tests/` (`"Support/GPU/GPUTestFixture.h"`); links `Onyx`,
 `OnyxTools`, `OnyxEditorLib`, `OnyxStbImage`, doctest. Module helpers live in `Tests/Support/<Module>/`, owned by their
 modules' WPs: `Scene/NonDefaultValues.h` WP 3.4, `Physics/` (`PhysicsFixture`) WP 8.2, `Audio/` (tone generator) WP 8.3,
-`ScriptTestHost` WP 9.0; the editor GUI harness `EditorGUI*`: header WP 11.0, implementation WP 11.1. Shared fixture
-data: `Tests/Data/Projects/{Empty,Scene,Play}` WP 4.0 (frozen; 4.1–4.6 use them in parallel; `Empty` is a
-`Project.oxproj` whose start scene has no entity, committed with its `.meta` files, so players run a copy uncooked),
-`Tests/Data/{Core,Platform}/` WPs 2.2 and 2.4, `Tests/Data/Script/` WP 9.1, `Tests/Data/Projects/PlayerStatic/` WP 6.5.
-Tests that include a module's `Internal/` headers live under that module's `Tests/Unit/<Module>/` and link its
-third-party targets (Arch D28): `Tests/CMakeLists.txt` (WP 2.1) gives `OnyxUnitTests` PRIVATE `glfw`, `Vulkan::Headers`,
-`nvrhi_vk`, `Jolt::Jolt`, `OnyxLua`, `OnyxSol2`, `OnyxMiniaudio`, `OnyxStbRuntime`, `OnyxCgltf` (synthetic glTF files
-and `cgltf_decode_uri`, Assets.md §13), `OnyxMikkTSpace` and `OnyxShaderTools` (the `ShaderCompiler` cases, RHI.md §15),
-and `OnyxGPUTests` PRIVATE `glfw`, `Vulkan::Headers`, `nvrhi_vk` and `OnyxShaderTools` (`ShaderBindings` and
-`BindingProbes` recompile shaders with reflection, RHI.md §15); both compile with `VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
-VK_NO_PROTOTYPES` (Arch §3.2). EnTT and NVRHI come with `Onyx`, stb_image with `OnyxTestSupport`.
-`Vendor/Integration/DoctestImpl.cpp` holds `DOCTEST_CONFIG_IMPLEMENT`, so no Onyx file defines a non-`OX_` macro.
+`ScriptTestHost` WP 9.0; the editor GUI harness `EditorGUI*`: header WP 11.0, implementation WP 11.1.
+`JSONSchemaValidator.h` (WP 3.4) checks a JSON value against a generated schema of the Arch D39 subset, reporting every
+violation with its JSON Pointer and failing on any keyword outside the subset (Scene.md §15 component law; Automation.md
+§22's Registry case; Editor.md's action exemplars). Shared fixture data: `Tests/Data/Projects/{Empty,Scene,Play}` WP 4.0
+(frozen; 4.1–4.6 use them in parallel; `Empty` is a `Project.oxproj` whose start scene has no entity, committed with its
+`.meta` files, so players run a copy uncooked), `Tests/Data/{Core,Platform}/` WPs 2.2 and 2.4, `Tests/Data/Script/` WP
+9.1, `Tests/Data/Projects/PlayerStatic/` WP 6.5. Tests that include a module's `Internal/` headers live under that
+module's `Tests/Unit/<Module>/` and link its third-party targets (Arch D28): `Tests/CMakeLists.txt` (WP 2.1) gives
+`OnyxUnitTests` PRIVATE `glfw`, `Vulkan::Headers`, `nvrhi_vk`, `Jolt::Jolt`, `OnyxLua`, `OnyxSol2`, `OnyxMiniaudio`,
+`OnyxStbRuntime`, `OnyxCgltf` (`cgltf_decode_uri`, Assets.md §13), `OnyxMikkTSpace` and `OnyxShaderTools` (the
+`ShaderCompiler` cases, RHI.md §15), and `OnyxGPUTests` PRIVATE `glfw`, `Vulkan::Headers`, `nvrhi_vk` and
+`OnyxShaderTools` (`ShaderBindings` and `BindingProbes` recompile shaders with reflection, RHI.md §15); both compile
+with `VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VK_NO_PROTOTYPES` (Arch §3.2). EnTT and NVRHI come with `Onyx`, stb_image
+with `OnyxTestSupport`. `Vendor/Integration/DoctestImpl.cpp` holds `DOCTEST_CONFIG_IMPLEMENT`, so no Onyx file defines a
+non-`OX_` macro.
 
 ```cpp
-// Tests/Support/: Testing.h, LogCapture.h, TempDirectory.h, FixtureFile.h (WP 2.0); EditorFixture.h, ProcessRunner.h,
-// CoverageRecorder.h (4.0, implemented by 4.1); GPU/GPUTestFixture.h (5.0, 5.2); Image/, Golden/ (5.0, 5.4)
+// Tests/Support/: Testing.h, LogCapture.h, TempDirectory.h, FixtureFile.h (WP 2.0); JSONSchemaValidator.h (3.4);
+// EditorFixture.h, ProcessRunner.h, CoverageRecorder.h (4.0, implemented by 4.1); GPU/GPUTestFixture.h (5.0, 5.2);
+// Image/, Golden/ (5.0, 5.4)
 namespace Onyx::Testing {
 
 	// Reads a committed fixture (repository-relative path) with the standard library only, so Core's tests (WP 2.2)
@@ -277,8 +284,15 @@ namespace Onyx::Testing {
 	// noexcept: it runs in static initializers (clang-tidy bugprone-throwing-static-initialization)
 	bool RegisterHelper(std::string_view name, HelperFunction helper) noexcept;
 	#define OX_TEST_HELPER(name) /* defines static int name(std::span<const std::string_view>) and registers it */
-	// A pending case (§2.4, T17): doctest's skip decorator; the consteval check rejects a workPackage other than "N.k"
-	#define OX_TEST_PENDING(workPackage) ::doctest::skip(Detail::IsPendingWorkPackage(workPackage))
+	// A pending case (§2.4, T17): doctest's skip decorator. A static_assert inside a noexcept lambda rejects a
+	// workPackage other than "N.k", so registering a marked case calls nothing that may throw and needs no
+	// clang-tidy suppression
+	#define OX_TEST_PENDING(workPackage) \
+		::doctest::skip([]() noexcept { \
+			static_assert(::Onyx::Testing::Detail::IsPendingWorkPackage(workPackage), \
+				"OX_TEST_PENDING takes a work package such as \"2.4\""); \
+			return true; \
+		}())
 
 	const std::string& GetTestOutputDirectory(); // Compiled-in absolute paths: build/<preset>/TestOutput,
 	const std::string& GetRepositoryDirectory(); // the source root (fixtures, goldens)
@@ -294,7 +308,8 @@ namespace Onyx::Testing {
 		void ReportFailure(std::string_view message) noexcept;
 		std::string GetCurrentTestName(); // The running case, the helper in a helper process, "" between cases
 		bool HasCurrentTestFailed();      // A failed check, FAIL, escaped exception or ReportFailure (TempDirectory)
-		consteval bool IsPendingWorkPackage(std::string_view workPackage); // OX_TEST_PENDING's "N.k" check
+		// OX_TEST_PENDING's "N.k" check: true exactly for digits, '.', digits
+		consteval bool IsPendingWorkPackage(std::string_view workPackage) noexcept;
 	}
 	// LogCapture.h, for TestMain: T6's check of the entries since the last one (after each case) and the final check
 	// at exit (live captures, Error or Critical entries evicted before any check read them). Main thread.
@@ -674,7 +689,7 @@ FNV-1a 64 over the sorted IDs joined by `\n`. File: `TestOutput/Coverage/<Kind>.
 | Completeness; JSON round trip and generated-schema validation | `ComponentTypes: every data member is described exactly once`; `ComponentLaw: non-default values survive JSON and validate against the generated schema` (Scene.md, 3) |
 | Play copy (Edit → Play JSON → `SceneRuntime`) | `ComponentLaw: the play copy preserves every non-default field` (`T/Unit/Runtime/`, WP 8.1; §20 R10) |
 | Lua get/set | `Components: every TypeInfo field round-trips through Lua` (Scripting.md, 9) |
-| Inspector | `FieldDrawerRegistry: every field … has a drawer` (Editor.md, 11) |
+| Inspector | `FieldDrawerRegistry: every field ... has a drawer` (Editor.md, 11) |
 
 ### 7.2 Undo law and property test (`Tests/Editor/Laws/`, WP 4.6; command set in Automation.md §22)
 - **Undo law** (`UndoLaw: every undoable command's examples undo and redo byte-identically`, a registry walk): for
@@ -1419,7 +1434,7 @@ and `macos` jobs use them; a LunarG validation-layer pin for the Linux GPU jobs,
 | `Perf: physics step` | 1,000 active boxes, 11 workers (helper) | ≤ 2 ms (Physics.md §12) | Phase 8, release |
 | `Perf: audio mixer` | 128 spatial voices (helper) | Recorded (Audio.md §15) | Phase 8, release |
 | `Perf: script dispatch` | 10,000 empty `OnUpdate`; count-hook overhead on the Feature Test | ≤ 3 ms per frame; overhead recorded (Scripting.md §15) | Phase 9, release |
-| `Soak: …` | §8.3 | RSS growth < 5 % | release |
+| `Soak: ...` | §8.3 | RSS growth < 5 % | release |
 
 CPU benchmarks are TestMain helpers in `Tests/Perf/<Module>/` with their own `Tests.cmake`, owned by the measuring
 module's WP (Physics 8.2, Audio 8.3, Script 9.1; renderer and the perf project 7.4) and exempt from rule F9. Each test
@@ -1549,7 +1564,7 @@ step's process (§10.1); the other scripts are single-threaded.
 | `ProcessRunner: exit code, stderr file, timeout kill and environment` · `EditorProcess: a call round-trips, and closing stdin exits 0` · `CoverageRecorder: dumps are canonical, named <Kind>.<pid>.json and never overwritten` · `TestMain: SkipProcess exits 77 after writing coverage dumps` | editor, 4 |
 | `Lint: AgentRun self-test` (recorded `system/init` fixtures: a connected `onyx` passes; a failed server, a `mcp_server_errors` entry or a missing registry tool fails; the deny list holds every tool other than `mcp__onyx__*` and `ToolSearch`, and `ToolLoading` follows `system/init`; a transcript with another `tool_use` or a permission denial fails; the repository root is replaced by `<repo>`; a fake `claude` on `PATH` proves: against a fixture `ToolVersions.json` that holds Arch D118's `NotVerified` entry, a seeded `ANTHROPIC_API_KEY` → exit 3 and no `claude` started; against fixtures without that entry, a run without a cap in `AgentRunGrant` (§10.4) with the key still seeded → exit 3 and no process, and a capped run without a credential → exit 3 and no process (Arch §12.2 step 1); a seeded key never appears in any file written; a version below `Tools.ClaudeCode.Minimum` → exit 4; the child environment has `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_TMPDIR`, `TMPDIR`, `XDG_CACHE_HOME` and `MESA_SHADER_CACHE_DIR` inside the run directory, `VK_LOADER_LAYERS_DISABLE=~implicit~` and `ENABLE_TOOL_SEARCH=true`, and the arguments include `--no-session-persistence` and `--max-budget-usd` with the fixture's cap for the run; a recorded `asset.import` source under `<Dir>/Inputs/` becomes `${InputsDir}` with the `Inputs` directive, a run without inputs gets no directive, a recorded `player.run {Directory: <abs project>/Exports/X}` replays as `${ProjectDir}/Exports/X`, and no absolute path remains; the replay check runs the new scenario from a detached worktree of `HEAD` before `Result` is written, with `XDG_CACHE_HOME`, `MESA_SHADER_CACHE_DIR`, `VK_LOADER_LAYERS_DISABLE=~implicit~` and the rest of the `scenario` label's environment, and removes the worktree; `ProjectFiles` omits what the project's `.gitignore` ignores and hashes a CRLF `.lua` under the project's `* text=auto eol=lf` as the LF content a commit stores (Arch D114); attempts are numbered under `Attempts/Attempt<n>/` and never overwritten; from WP 10.4, the pak rerun for a `player.run` that reports `HashComparable: false` runs the tested build's `OnyxPlayer` with `--project <pak>`, the cache and layer environment above and every hash-relevant argument of the call (`--frames`, `--seed`, `--width`/`--height`, `--input`, `--fixed-dt` for a non-zero `FixedTimestep`, `--tests` for `RunTests: true`) and no `--screenshot`; from WP 12.1, the workflow runs: `workflow` against D118's entry → exit 3 and no `claude` started, as `run`; `repository` runs in a local clone, never a worktree, whose own `.claude/settings.local.json` holds `ONYX_EDITOR`; the generated settings list in `claudeMdExcludes` a canary `CLAUDE.md` and a canary `.claude/AGENTS.md` planted in an ancestor directory inside the repository and register the `InstructionsLoaded` hook; a logged instruction file outside the session root fails the run while a logged managed-policy `CLAUDE.md` path passes, a log without the session root's own `CLAUDE.md` is a `HarnessError`, and the report writes the repository root as `<repo>` (Arch D110); Arch D68, D69, D95–D97, D111) · `Lint: Trifall provenance` (12.1, registered only when `Examples/Trifall/Project.oxproj` exists, §2.4, Arch D118: every file of `Examples/Trifall/`, staged into a temporary index of the repository, has the content hash that the passing attempt's `ProjectFiles` lists, and none is missing or extra, Arch D114; its self-test, 12.1 and always registered, passes a CRLF `.lua` under a nested `.gitattributes` with `* text=auto eol=lf` and fails a changed byte or an extra file) | lint, 4 (10, 12) |
 | `Lint: CheckCoverage self-test` (sums across dumps, missing IDs, mixed universes or builds, a Lua dump from another project, an incomplete run → 77; from 10.4 the feature matrix: a universe ID without a row, a boolean field with only one value's row, a row without an entry, an unknown entry kind, an unlisted CTest name, a glob matching nothing, a `Golden` entry without its image and a `FeatureTest` entry naming no case of a main-run record, while an error-path record, `MainRun: false`, is ignored) · `CoverageReset` · `CoverageCheck` | lint, coverage, 4 (10) |
-| `ImageCompare: identical images pass` · `one channel off by 5 on 0.3 % of pixels fails, on 0.1 % passes` · `a +1 global shift fails by the mean rule alone` · `a size mismatch fails without asserting` · `the heat map is the absolute difference × 8, clamped` | unit, 5 |
+| `ImageCompare: identical images pass` · `one channel off by 5 on 0.3 % of pixels fails, on 0.1 % passes` · `a +1 global shift fails by the mean rule alone` · `a size mismatch fails without asserting` · `the heat map is the absolute difference times 8, clamped` | unit, 5 |
 | `GoldenTest: a missing golden fails and writes .actual` · `ONYX_UPDATE_GOLDENS rewrites golden and sidecar and still fails` · `a DriverInfo mismatch warns` · `a non-lavapipe adapter fails` · `an in-case comparison with another DriverInfo records GoldenNotCompared and the result file` · `SystemTests: every case belongs to exactly one of feature and export` (CMake script comparing the three listings; `Readme:*` is export; a `Trifall:` case belongs to neither while `Examples/Trifall/Project.oxproj` is absent, §2.2) | golden, lint, 5 |
 | Feature Test cases (§5.3) · `Robustness: <Area> corpus never crashes or asserts` × 6 · `Fuzz: <Area> runs 600 s without findings` × 6 · `Soak: 30-minute play keeps memory growth under 5 %` | feature/export 9–10; unit, fuzz, perf 12 |
 
@@ -1571,7 +1586,7 @@ run runs at the next gate.
 | 5 | Device, swapchain, readback, the device-wide timer pool, negative meta-tests, loader notices (T20), goldens, ImGui, shader toolchain incl. sidecar reconfigure and pruning, `--gpu` → RHI.md §15 (§4.3); Linux windowing and GLFW error mapping → Core.md §9 (5.1); player shell → `PlayerShell: headless report` (with `--project` on a copy of `Empty`); ASan on GPU labels → the `phase` gate's `linux-clang-asan` step (T16); asan and tsan presets from clean with every build-time `OnyxShaderCompiler` run → the `phase` gate's fresh sanitizer builds (§10.1); `ShaderBindings` over `OX_REGISTER_PIPELINES` → RHI.md §15; validation layer on CI (Arch §18, D108) → the Phase 5 `--fetch-ci` summaries of `linux-clang` and `linux-asan` |
 | 6 | Goldens and numeric tests → Renderer.md §22 (§4.3); player golden → `PlayerScreenshot: the static player scene matches its golden`; `Tests/Scenarios/Rendering/Screenshot.jsonl`; per-pass timers → `Renderer: stats name every pass with a timer`; four outputs → `Renderer: four SceneRenderers share the timer pool` |
 | 7 | Goldens, cascade and clamp unit tests, the numeric shadow and GTAO tests, auto exposure → Renderer.md §22; suite < 5 min → `Summary.json` `LabelSeconds.golden` ≤ 300 at the gate; budget → `Perf: renderer budgets on the discrete GPU` |
-| 8 | Physics.md §12, Audio.md §14, Runtime.md §15 (`RuntimeDeterminism: laws L1-L4`, `Parity: editor and player agree every frame`, `InputScript: … Tap`, frame-order trace, flush, switch, Simulate); screenshot overlays → Automation.md §22 `ViewportCommands` (8.4); end-to-end `--update-expectations` → `Scenario: --update-expectations rewrites the seeded hash` (8.4, registered in `Tests/Scenarios/Play/Tests.cmake` over `Tests/Scenarios/Play/UpdateExpectations.jsonl`: a copy with its one recorded `play.step` hash seeded wrong exits 1 with exactly that value and the `Environment` directive rewritten (unchanged where the copy's directive already equals this build's), then passes); TSan → `phase` gate step `linux-clang-tsan`; agent run (with asset import, `${InputsDir}` replay) → `Tests/AgentRuns/Phase8/` |
+| 8 | Physics.md §12, Audio.md §14, Runtime.md §15 (`RuntimeDeterminism: laws L1-L4`, `Parity: editor and player agree every frame`, `InputScript: ... Tap`, frame-order trace, flush, switch, Simulate); screenshot overlays → Automation.md §22 `ViewportCommands` (8.4); end-to-end `--update-expectations` → `Scenario: --update-expectations rewrites the seeded hash` (8.4, registered in `Tests/Scenarios/Play/Tests.cmake` over `Tests/Scenarios/Play/UpdateExpectations.jsonl`: a copy with its one recorded `play.step` hash seeded wrong exits 1 with exactly that value and the `Environment` directive rewritten (unchanged where the copy's directive already equals this build's), then passes); TSan → `phase` gate step `linux-clang-tsan`; agent run (with asset import, `${InputsDir}` replay) → `Tests/AgentRuns/Phase8/` |
 | 9 | Sandbox, limits, isolation, hot reload, `pairs()`, stubs and their grammar, `script.check`, the Lua-level physics and viewport rules, "no checks" → Scripting.md §20; Feature Test → §5.3; the three Lua kinds → `CoverageCheck` (`AssertedBindings` reported); host wiring → `ScriptHosting:` cases (Scripting.md §20); count hook → `Perf: script dispatch`; agent run → `Tests/AgentRuns/Phase9/` |
 | 10 | `project.validate`, byte-identical paks, manifest hashes, smoke run (no `--tests`), a 100-frame test case → Export.md; exported player → `ExportParity: exported player matches editor checkpoints` (Export.md §11); interactive run → `Player: a windowed run of the exported Feature Test logs no error and exits 0`; `--gpu none` variant (three-process set) → `FeatureTest: --gpu none run passes`; feature matrix → `CoverageCheck` and the RunTests post-run check; `AssertedBindings` → `CoverageCheck`; `player.run`, corrupt pak → `Player: exit codes and --version`; symbol scan → `PlayerSymbols: no editor, importer or socket symbols` (dev; Dist in the `release` gate); gates and laws → `CoverageCheck`, §7; packaging → Export.md `Packaging:` cases (native Dist and container cases; a container case that the gate could not run is a `NotVerified` item that the requirements check needs accepted at that gate, Arch D46, §10.1) in `RunTests.py --gate release`, whose `GateRecord` the requirements check reads from this gate on (Arch D116); agent run → `Tests/AgentRuns/Phase10/` and the Trifall dry run, with 10.4's pak rerun for a runtime of another toolchain (`Lint: AgentRun self-test`) |
 | 11 | Editor.md §16 table (incl. every field drawer's commit, GUI import, GUI hot reload, MCP attach to the GUI); GUI parity → §5.3; release gate (when Phase 10 is gated, Arch D116) → `RunTests.py --gate release`, Dist parity included, and its `GateRecord` in the requirements check |

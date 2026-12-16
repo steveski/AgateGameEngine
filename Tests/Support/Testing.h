@@ -81,9 +81,11 @@ namespace Onyx::Testing {
 		// ReportFailure (TempDirectory keeps its directory then). Thread-safe.
 		bool HasCurrentTestFailed();
 
-		// The check behind OX_TEST_PENDING: workPackage names a work package "N.k" (digits, '.', digits). Anything else
-		// fails to compile, because the throw is not a constant expression.
-		consteval bool IsPendingWorkPackage(std::string_view workPackage)
+		// The check behind OX_TEST_PENDING: true exactly when workPackage names a work package "N.k" (digits, '.',
+		// digits). noexcept and free of throws, so the static initializer that registers a marked case calls nothing
+		// that may throw (clang-tidy bugprone-throwing-static-initialization); OX_TEST_PENDING's static_assert turns
+		// false into an error.
+		consteval bool IsPendingWorkPackage(std::string_view workPackage) noexcept
 		{
 			size_t index = 0;
 			const auto skipDigits = [&]() {
@@ -97,9 +99,7 @@ namespace Onyx::Testing {
 			if (hasPeriod)
 				++index;
 			const bool hasPackage = skipDigits();
-			if (!hasPhase || !hasPeriod || !hasPackage || index != workPackage.size())
-				throw std::invalid_argument("OX_TEST_PENDING takes a work package such as \"2.4\"");
-			return true;
+			return hasPhase && hasPeriod && hasPackage && index == workPackage.size();
 		}
 
 	}
@@ -125,5 +125,12 @@ namespace Onyx::Testing {
 //   TEST_CASE("Log: SetFile appends and reopens" * OX_TEST_PENDING("2.4"))
 // The case compiles but carries doctest's skip decorator, so test discovery ("--list-test-cases" without --no-skip)
 // never registers it with CTest; RunTests.py lists the marker under Pending (CheckFiles F13) and fails the wp gate
-// once N.k has merged and the phase gate on any marker. The argument is a string literal naming the work package.
-#define OX_TEST_PENDING(workPackage) ::doctest::skip(::Onyx::Testing::Detail::IsPendingWorkPackage(workPackage))
+// once N.k has merged and the phase gate on any marker. The argument is a string literal naming the work package,
+// checked by a static_assert inside a noexcept lambda, so registering a marked case calls nothing that may throw and
+// needs no clang-tidy suppression.
+#define OX_TEST_PENDING(workPackage)                                                                                   \
+	::doctest::skip([]() noexcept {                                                                                    \
+		static_assert(::Onyx::Testing::Detail::IsPendingWorkPackage(workPackage),                                      \
+			"OX_TEST_PENDING takes a work package such as \"2.4\"");                                                   \
+		return true;                                                                                                   \
+	}())

@@ -538,9 +538,9 @@ the builder use the same `GetPresentationWorld` rule, so the listener hears what
 
 | Mount | Directory project (must be cooked) | Pak |
 |---|---|---|
-| `Assets/` | `ProjectDirectorySource` without importer: a cache miss logs `<path> is not imported; open the project in OnyxEditor or run asset.refresh` and uses the fallback | `PakSource` |
-| `Builtin/` | Generated in memory | Same |
-| `Engine/` | `<exeDir>/Resources`, beside every dev and runtime player on every OS (no dev player is a bundle, Arch D84) | The pak's `Engine/` only, so exports are self-contained |
+| `Assets/` | `ProjectDirectorySource(directory, fileSystem, ProjectAccess::ReadOnly)` without a cook function: a missing product is `NotFound` "`<path>`: not imported: run asset.refresh" (Assets.md §6), which `GetOrFallback` logs once as a warning before the fallback | `PakSource` |
+| `Builtin/` | Registered in memory: meshes, materials and textures are made by code, environments and fonts are read from `Engine/` (below) | Same |
+| `Engine/` | `<exeDir>/Resources`, beside every dev and runtime player on every OS (no dev player is a bundle, Arch D84); the built-in environments and fonts are read from this mount through the data source (Assets.md §6) | The pak's `Engine/` only, so exports are self-contained; `PakSource` reads the built-in environments and fonts from these entries |
 
 Pak checks (WP 10.2): magic, version and TOC CRC-32 at mount (failure → exit 3); each entry's CRC-32 on read (failure →
 `IOError` for that read: exit 3 while reading `Project.oxproj`, `AssetRegistry.json` or the start scene, afterwards an
@@ -664,7 +664,9 @@ namespace Onyx {
 	// UserConfigDirectory (UserSettings.h is a Phase 10 header), an additive change listed in Roadmap 10.0.
 	struct GameData // Discovery result: the owned data source plus the effective runtime settings
 	{
-		Scope<IAssetDataSource> Assets; // ProjectDirectorySource or PakSource (Assets.md §6)
+		// ProjectDirectorySource (which reads built-ins from fileSystem's Engine/ mount, so the Application's file
+		// system outlives it) or PakSource (Assets.md §6)
+		Scope<IAssetDataSource> Assets;
 		ProjectSettings Project;         // With UserSettings window/quality keys and flags applied
 		UserSettings User;               // (10.0) OutputVolume goes to AudioEngine::SetOutputVolume only
 		AssetHandle StartScene;          // Null-constructed (AssetHandle's constructor is explicit)
@@ -702,9 +704,10 @@ report), and is the only class in the executable besides `main`.
   `PhysicsWorld::Step`; contact callbacks only append to the mutex-guarded buffer (Physics.md); miniaudio threads exist
   only with a device. The runtime adds no thread. `unit` and `editor` labels run clean under TSan (Phase 8).
 - **Errors.** Scene and settings data → `Result` with a JSON Pointer (start scene: exit 3; switch: logged, scene kept).
-  Script errors fault one instance. Asset errors → fallbacks plus one error log. Invalid service arguments → an error to
-  the calling script. Re-entrant `Update`, `Update` after quit and calls from other threads → asserts. Nothing in the
-  runtime throws; sol2 exceptions stop at the Script boundary (Arch §7).
+  Script errors fault one instance. Asset errors → fallbacks plus one log line per handle from `GetOrFallback`: a
+  warning for `NotFound` (missing or not imported), an error for any other failure (Assets.md §6). Invalid service
+  arguments → an error to the calling script. Re-entrant `Update`, `Update` after quit and calls from other threads →
+  asserts. Nothing in the runtime throws; sol2 exceptions stop at the Script boundary (Arch §7).
 
 | Platform | Notes |
 |---|---|
@@ -737,7 +740,7 @@ Cases follow Arch §16.1 (`TEST_SUITE("Runtime")`, `"<Type>: <behaviour>"`); fix
 | `StateHash: composition equals a hand-built stream` | unit, 8 | Fixture bytes → fixture hash; flipping any one input field (scene field, velocity bit, sleep flag, RNG word, session value, frame, step count) changes it |
 | `InputScript: strict reader and Tap semantics` | unit, 8 | Unknown key and decreasing frames fail with pointers; a Tap makes `WasKeyPressed` true on exactly one frame and holds `HoldFrames` frames |
 | `InputPlayback: one queue for scripts and injections` | unit, 8 | Events of `AttachInputScript` and `InjectInput` apply by (absolute frame, submission order), Tap releases first; injecting into a started frame is `InvalidArgument`; pending events survive a scene switch; `GetLastPendingInputFrame` reports the last one |
-| `SceneRuntime: frame-order trace equals Arch §5` | unit, 8 (callbacks and test cases added in 9) | `RuntimeTrace` of 3 frames with 0, 1 and 2 fixed steps equals the expected sequence, including the pre-sync order of Physics.md §6.2 and `Test` cases after `OnUpdate` |
+| `SceneRuntime: frame-order trace equals Arch section 5` | unit, 8 (callbacks and test cases added in 9) | `RuntimeTrace` of 3 frames with 0, 1 and 2 fixed steps equals the expected sequence, including the pre-sync order of Physics.md §6.2 and `Test` cases after `OnUpdate` |
 | `ComponentLaw: the play copy preserves every non-default field` | unit, 8 | The component law's play-copy part (Arch §16.5): a scene with every field non-default (`Tests/Support/Scene/NonDefaultValues.h`) goes Edit → JSON → `SceneRuntime::Create` and serializes back byte-identically |
 | `ScriptSystem: teardown ignores structural requests` | unit, 9 (WP 9.1, `T/Unit/Script/Vm/ScriptSystem*`, Arch §16.1) | `Instantiate` and `Destroy` from `OnDestroy` during a switch are ignored with one warning each; every instance gets `OnDestroy` once |
 | `SceneRuntime: destroy flush order` | unit, 8 | `End` to outside partners while the subtree is valid, then removal, children first |

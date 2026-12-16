@@ -51,7 +51,8 @@ PollEvents                  imgui_impl_glfw (chained after the Window callbacks,
 GUICommandQueue::Drain()    GUI commands submitted during the previous ImGui frame, in order (§3)
 automation.Pump(4 ms)       agent commands (Arch §5)
 OnUpdate(dt)                play session; picking readback → Select (§6.3); AssetManager::PollForChanges(1 ms),
-                            which only detects: a change queues asset.refresh (origin GUI) for the next Drain
+                            which only detects and latches (HasDetectedChanges): while it holds, no interaction is
+                            open and none is queued, one asset.refresh (origin GUI) is queued for the next Drain
 OnRender()
   ImGui NewFrame → ImGuizmo::BeginFrame (RHI §8.3)
   EditorGUI::BuildFrame     panels read const EditorContext and submit actions; ViewportPanel pins its texture
@@ -689,7 +690,7 @@ injecting mouse and key events; panels are built, nothing is rendered. GPU fixtu
 | "EditorActions: every entry maps to a registered command" · "every action's exemplar validates against its command schema" · "every panel action yields the expected journal entries" (table-driven; an action without an exemplar fails) · "view-only state changes leave the journal and SceneRevision unchanged" | CPU | Mapping, journal, key names, §4.3 |
 | "GUICommandQueue: commands run only at Drain, in order, continuations first" · "an interaction not kept alive is committed at EndFrame" | CPU | §3 |
 | "Toolbar: Play sends Paused false and RunTests false, and RunTests true with the RunTestsInPlay preference" (`T/Editor/App/`, WP 11.1, with the `EditorPreferences`, `EditorState`, `EditorStyle` and `FormatShortcut` cases below) | CPU | §4.2, Arch D90 |
-| "GizmoController: IsUsing edges make one Begin/End pair; Esc ends with commit=false and suppresses until release" · "multi-selection rules" · "Euler continuity across ±180°" | CPU | §3.2, §6.2 |
+| "GizmoController: IsUsing edges make one Begin/End pair, and Esc ends with commit=false and suppresses until release" · "multi-selection rules" · "Euler continuity across plus or minus 180 degrees" | CPU | §3.2, §6.2 |
 | "Gizmo: a translate drag makes exactly one undo entry" · "Esc restores the pre-drag transform" (real ImGuizmo, injected drag) · "Alt+LMB orbits without activating" · "an entity behind the camera shows no gizmo" | CPU | Acceptance, §6.2 |
 | "Gizmo: drags on an instantiated glTF model root" (`T/Editor/Gizmo/`, WP 11.2; the real ImGuizmo with injected drags on the root of a three-node model instantiated with `scene.instantiate`): translate unsnapped and snapped to 0.5 m, rotate snapped to 15°, scale, each in World and Local space, give the expected local `Transform` within 1e-4 (computed from the drag's start and end rays and §6.2's rules); the children's world transforms equal root world × their unchanged local transforms; each drag makes exactly one undo entry, and undo restores the root byte-identically | CPU | Acceptance (Roadmap Phase 11), brief: "gizmo to position them" |
 | "Inspector: a slider drag makes exactly one undo entry" · "Esc and right-click restore the value" · "a color drag stores sRGB unchanged" · "a cross-field violation leaves the scene unchanged" · "Add Component disables a second collider" | CPU | Acceptance, §5 |
@@ -698,13 +699,13 @@ injecting mouse and key events; panels are built, nothing is rendered. GPU fixtu
 | "ContentBrowser: ImportAssets from the button and from a simulated OS FileDropEvent imports into the current folder" (a `.gltf` with its `.bin` and texture, a PNG; one `asset.import` journal entry with origin `GUI` each; the registry lists the sub-assets) | CPU | Acceptance (asset import in the GUI) |
 | "HotReload: a script rewritten on disk during GUI Play is detected by polling, journals one GUI asset.refresh and runs OnReload with fields kept" (`T/GPU/EditorGUI/`, the real `PollForChanges`, injected file time) | GPU | Acceptance (hot reload in the editor, Arch §9.3, §11.4) |
 | "HierarchyModel: scene order, filter keeps ancestors, range selection, drop index, cycles refused" · "ContentBrowserModel: order, unique names, rename validation" · "ConsoleModel: filters, Dropped, click targets" | CPU | §5 |
-| "EditorCamera: orbit keeps the focus; pan tracks the cursor (1e-4); clamps; viewport camera round trip" · "Picking: an icon within 12 px wins, nearest to the camera" | CPU | §6 |
-| "EditorPreferences, EditorState: canonical round trip; invalid files fall back; LayoutVersion mismatch applies the default layout" · "EditorStyle: rescaling is idempotent" · "FormatShortcut: Cmd+S on macOS, Ctrl+S elsewhere" | CPU | §8, §9 |
+| "EditorCamera: orbit keeps the focus, pan tracks the cursor (1e-4), clamps, and viewport camera round trip" · "Picking: an icon within 12 px wins, nearest to the camera" | CPU | §6 |
+| "EditorPreferences, EditorState: canonical round trip, invalid files fall back, and LayoutVersion mismatch applies the default layout" · "EditorStyle: rescaling is idempotent" · "FormatShortcut: Cmd+S on macOS, Ctrl+S elsewhere" | CPU | §8, §9 |
 | "CoEditing: an agent edit over TCP appears in the inspector" (a recording drawer decorator observes the drawn value) | CPU + TCP | Acceptance |
 | "CoEditing: an agent undo with a stale ExpectedRevision after a human edit fails with Conflict" · "a GUI undo queued behind a revision-changing GUI command fails with Conflict" | CPU + TCP | Acceptance |
-| "CoEditing: an agent mutation during a human drag returns Busy after 2 s; reads proceed" (injectable clock) · "an agent destroys the inspected entity; selection revalidates" | CPU + TCP | Acceptance, robustness |
+| "CoEditing: an agent mutation during a human drag returns Busy after 2 s, while reads proceed" (injectable clock) · "an agent destroys the inspected entity, and selection revalidates" | CPU + TCP | Acceptance, robustness |
 | "CoEditing: an OnyxEditor mcp client started in the repository root opens Games/<X> held by the GUI editor, attaches, and its scene_set_components edit appears in the inspector" (Arch D70; a child `OnyxEditor mcp` with `CLAUDE_PROJECT_DIR` = the repository root) | GPU + MCP | Acceptance |
-| "Picking: the entity at a known pixel after MaxFramesInFlight frames; background → none; a 1-px line inside the 5×5 block" · "an icon hit issues no GPU pick" · "viewport.pick equals the GUI pick" · "Overlays: binding reflection of every overlay shader" | GPU | Acceptance, Arch §13.3 |
+| "Picking: the entity at a known pixel after MaxFramesInFlight frames, background -> none, and a 1-px line inside the 5x5 block" · "an icon hit issues no GPU pick" · "viewport.pick equals the GUI pick" · "Overlays: binding reflection of every overlay shader" | GPU | Acceptance, Arch §13.3 |
 | Goldens `Editor/Grid`, `Editor/SelectionOutlineVisibleAndOccluded`, `Editor/ColliderAndLightLines` (256², `Test` preset, Rendering §12) | Golden | Acceptance |
 | "EditorGUI: smoke 300 frames" (`T/GPU/EditorGUI/`): every panel open; create, select, injected gizmo and inspector drags, undo, redo, play, pause, step, stop, one agent command, every view-only toggle; zero validation messages and error logs; the journal equals the expectation; after stop, the canonical edit scene, `SceneRevision`, both undo stacks and the dirty flag equal their pre-play values (Runtime.md §15's PlaySession check, repeated in the GUI) | GPU | Acceptance |
 | Golden `EditorWindow/DefaultLayout`: 1280×720, scale 1.0, Feature Test scene with a mesh selected, `viewport.screenshot {Source: Window}` at frame 240 | Golden | Acceptance |
@@ -722,8 +723,8 @@ injecting mouse and key events; panels are built, nothing is rendered. GPU fixtu
 | The `Window` screenshot of the default layout matches its golden | `EditorWindow/DefaultLayout` |
 | Co-editing: agent edit visible; undo honours ExpectedRevision; Busy after 2 s; an MCP client from the repository root attaches | CoEditing cases |
 | Inspector commits every field of every component through its drawer | "Inspector: every field of every component commits through its drawer" |
-| Asset import from the button and an OS drop | "ContentBrowser: ImportAssets …" |
-| GUI hot reload during Play | "HotReload: a script rewritten on disk during GUI Play …" |
+| Asset import from the button and an OS drop | "ContentBrowser: ImportAssets ..." |
+| GUI hot reload during Play | "HotReload: a script rewritten on disk during GUI Play ..." |
 
 Manual verification (Roadmap): open a project, drop in a glTF, place it with gizmos, add a script, play, pause, step,
 stop, then undo everything.

@@ -275,7 +275,8 @@ namespace Onyx {
 	};
 
 	// CPU font faces (stb_truetype) and SDF glyph pages (§13). Fonts load only through AssetManager (Builtin/ and the
-	// project; stb_truetype is unsafe on untrusted files); a failure falls back to Builtin/Fonts/Default (one warning).
+	// project; stb_truetype is unsafe on untrusted files); a failure falls back to Builtin/Fonts/Default (one log line
+	// from GetOrFallback, Assets.md §6).
 	class FontLibrary
 	{
 	public:
@@ -492,8 +493,9 @@ an explicit `clearTextureFloat`/`clearDepthStencilTexture`. Every target is clea
 - **Constants.** `BaseColor.rgb` and `Emissive` are linearized once with the exact EOTF (D15); alpha stays linear.
   `EmissiveFactor = linear(Emissive) × EmissiveStrength`. UV rows implement T·R·S
   (`gltf-spec/KHR_texture_transform.md:35-44`) with θ = radians(Rotation): Row0 = (cos θ·Sx, −sin θ·Sy, Ox), Row1 = (sin
-  θ·Sx, cos θ·Sy, Oy). Each fallback logs one warning naming the material, the slot, the texture and the fix, for
-  example "set ColorSpace = Linear in its import settings".
+  θ·Sx, cos θ·Sy, Oy). Each fallback for a texture in the wrong color space logs one warning naming the material, the
+  slot, the texture and the fix, for example "set ColorSpace = Linear in its import settings"; a texture that fails to
+  load is logged only by `GetOrFallback`, once per handle (Assets.md §6).
 - **Variants** (sidecar, ≤ 8, Arch §13.4): lit {Opaque, Mask, Blend} × {Lit, Unlit}; depth {Opaque, Mask}. Cull Back,
   or None if `DoubleSided`; `frontCounterClockwise = !Mirrored`. Mask uses alpha-to-coverage at s > 1, with alpha
   sharpened to `(a − cutoff)/max(fwidth(a), 1e-4) + 0.5`, and `discard` at s = 1. The prepass and the lit pass both
@@ -765,11 +767,12 @@ namespace Onyx {
    matrix helper. An entity with a `PresentationPose` takes the pose's translation and rotation with its world scale,
    and its children inherit it (`GetPresentationWorld` gives the same matrix for single lookups: audio, cameras).
 2. **Skipped:** entities inactive in the hierarchy (Arch §10.2); `MeshRenderer` or UI elements with
-   `Visible = false`; empty `UIText.Text`; a null or unloadable `Mesh`, with one warning per entity.
+   `Visible = false`; empty `UIText.Text`; a null `Mesh`, with one warning per entity. A `Mesh` that fails to load
+   renders as the empty-mesh fallback of `GetOrFallback`, which alone logs it, once per handle (Assets.md §6).
 3. **Meshes.** One `MeshInstance` per submesh, in scene order and then submesh order. This order is the renderer's sort
    tie-break. Material i is the first that loads of: `Materials[i]` (when non-null), the submesh's own material, and
-   `Builtin/Materials/Default`. One warning per (entity, i). `EntityID` = entity index + 1. `Tint`, `CastShadows` and
-   `ReceiveShadows` are copied.
+   `Builtin/Materials/Default`; one that fails to load is logged only by `GetOrFallback`, once per handle (Assets.md
+   §6). `EntityID` = entity index + 1. `Tint`, `CastShadows` and `ReceiveShadows` are copied.
 4. **Lights.** Every active light, in scene order. Direction = normalized world −Z, position = world translation, values
    as authored. The renderer applies the limits (§6).
 5. **Environment and PostProcess.** The first active one in scene order; when absent, the component defaults
@@ -808,10 +811,10 @@ starts a thread, and only the RHI validation sink is thread-safe.
 | Condition | Behaviour |
 |---|---|
 | Missing or unreadable SPIR-V at `Renderer::Create` | `Result` error (GPUError, file named); the player exits 3 (Arch §15). Layout mismatches are caught by the reflection test |
-| Asset missing, of the wrong type, or failing to load | Fallback (§7, §16); one warning per handle |
+| Asset missing, of the wrong type, or failing to load | Fallback (§7, §16); one log line per handle from `GetOrFallback` (Assets.md §6): a warning when missing, an error otherwise |
 | Non-finite item or camera matrix | Item skipped, or the `HasCamera = false` path; one warning per entity |
 | > 4 directional, > 256 punctual, or more shadowed spots than tiles | First 4 / nearest 256 / nearest that fit; one warning per SceneRenderer and kind |
-| Glyph pages full, invalid UTF-8, or unloadable font | U+FFFD, replacement character, or `Builtin/Fonts/Default`; one warning each |
+| Glyph pages full, invalid UTF-8, or unloadable font | U+FFFD, replacement character, or `Builtin/Fonts/Default`; one warning each for the first two, and for a font one log line per handle from `GetOrFallback` (Assets.md §6) |
 | `Width` or `Height` is 0 | Nothing is recorded; ViewportColor keeps its last image |
 | Settings beyond the device caps | Clamped; one info line per adjustment |
 | Programmer error: closed command list, a second Render in a frame, a double `AddOverlay` | `OX_CORE_ASSERT` |
