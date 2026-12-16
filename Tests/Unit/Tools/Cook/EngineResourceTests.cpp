@@ -59,8 +59,7 @@ namespace Onyx {
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE(
-			"EngineResources: two cooks of each HDRI equal each other and <bin>/Resources" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("EngineResources: two cooks of each HDRI equal each other and <bin>/Resources")
 		{
 			for (const EngineEnvironment& environment : EngineEnvironments)
 			{
@@ -76,6 +75,8 @@ namespace Onyx {
 					CAPTURE(run.Stderr);
 					REQUIRE(run.Exit.Kind == ProcessExitKind::Exited);
 					REQUIRE(run.Exit.Code == 0);
+					// The engine form reports through the log only
+					CHECK(run.Stdout.empty());
 				}
 				const Buffer first = Testing::RequireValue(FileSystem::ReadFile(outputs[0]));
 				const Buffer second = Testing::RequireValue(FileSystem::ReadFile(outputs[1]));
@@ -98,7 +99,7 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("EngineResources: the engine fonts are the pinned Dear ImGui fonts" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("EngineResources: the engine fonts are the pinned Dear ImGui fonts")
 		{
 			for (const std::string_view font : EngineFonts)
 			{

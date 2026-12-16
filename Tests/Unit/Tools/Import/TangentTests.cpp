@@ -4,6 +4,7 @@
 #include "Onyx/Asset/MeshData.h"
 #include "Onyx/Core/JSON.h"
 #include "OnyxTools/Import/GltfImporter.h"
+#include "OnyxTools/Import/Internal/Tangents.h"
 #include "Unit/Tools/Import/GltfDocument.h"
 #include "Unit/Tools/Import/ImportCapture.h"
 
@@ -20,7 +21,8 @@
 #include <vector>
 
 // MikkTSpace as GltfImporter runs it with GenerateTangents Always (Design/Assets.md §3.2): genTangSpaceDefault on
-// (u, 1 - v), unwelded per corner, then re-welded by bit-exact equality of all attributes in first-occurrence order.
+// (u, 1 - v), unwelded per corner, then re-welded by bit-exact equality of all attributes in first-occurrence order;
+// and the helpers of OnyxTools/Import/Internal/Tangents.h, Duff et al.'s orthonormal tangent and the re-weld.
 namespace Onyx {
 
 	namespace {
@@ -121,7 +123,7 @@ namespace Onyx {
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE("MikkTSpace: a unit quad gives tangent (1, 0, 0, +1)" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("MikkTSpace: a unit quad gives tangent (1, 0, 0, +1)")
 		{
 			// The unit quad in the XY plane facing +Z; glTF's v runs down, so (u, 1 - v) increases along +Y
 			SourceMesh quad;
@@ -139,7 +141,7 @@ namespace Onyx {
 				CHECK(Testing::IsNear(vertex.Tangent, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), 1e-5f));
 		}
 
-		TEST_CASE("MikkTSpace: re-welding restores the vertex count of a smooth sphere" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("MikkTSpace: re-welding restores the vertex count of a smooth sphere")
 		{
 			const SourceMesh sphere = MakeSphere(32, 16);
 			REQUIRE(sphere.GetVertexCount() == 559);
@@ -160,6 +162,93 @@ namespace Onyx {
 				badTangents += isUnit && isOrthogonal && vertex.Tangent.w == 1.0f ? 0u : 1u;
 			}
 			CHECK(badTangents == 0);
+		}
+
+		TEST_CASE("Tangents: the orthonormal tangent is a unit vector orthogonal to its normal, with w = +1")
+		{
+			// Duff et al. 2017, Listing 3: +Z gives +X, and every direction stays well conditioned, -Z included
+			CHECK(Testing::IsNear(Utils::ComputeOrthonormalTangent(glm::vec3(0.0f, 0.0f, 1.0f)),
+				glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), 0.0f));
+			const std::array<glm::vec3, 9> normals = { glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+				glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+				glm::vec3(0.0f, -1.0f, 0.0f), glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)),
+				glm::normalize(glm::vec3(-0.3f, 0.2f, -0.999f)), glm::normalize(glm::vec3(1e-4f, 0.0f, -1.0f)) };
+			for (const glm::vec3& normal : normals)
+			{
+				CAPTURE(normal.x);
+				CAPTURE(normal.y);
+				CAPTURE(normal.z);
+				const glm::vec4 tangent = Utils::ComputeOrthonormalTangent(normal);
+				CHECK(std::abs(glm::length(glm::vec3(tangent)) - 1.0f) <= 1e-6f);
+				CHECK(std::abs(glm::dot(glm::vec3(tangent), normal)) <= 1e-6f);
+				CHECK(tangent.w == 1.0f);
+			}
+		}
+
+		TEST_CASE("Tangents: WeldCorners merges bit-equal corners in first-occurrence order")
+		{
+			const auto makeCorner = [](const glm::vec3& position, const glm::vec2& texCoord) {
+				Utils::CornerVertex corner;
+				corner.Position = position;
+				corner.Attributes.TexCoord0 = texCoord;
+				corner.Attributes.TexCoord1 = texCoord;
+				return corner;
+			};
+			const Utils::CornerVertex first = makeCorner({ 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f });
+			const Utils::CornerVertex second = makeCorner({ 1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f });
+			const Utils::CornerVertex third = makeCorner({ 0.0f, 1.0f, 0.0f }, { 0.0f, 1.0f });
+			const Utils::CornerVertex fourth = makeCorner({ 1.0f, 1.0f, 0.0f }, { 1.0f, 1.0f });
+			// -0 differs from +0 bit for bit, and so does a corner that differs in TexCoord1 alone
+			const Utils::CornerVertex negativeZero = makeCorner({ -0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f });
+			Utils::CornerVertex otherSet = third;
+			otherSet.Attributes.TexCoord1 = { 0.5f, 0.5f };
+
+			// Three triangles' corners appended after two existing vertices, whose count offsets the new indices
+			const std::array<Utils::CornerVertex, 9> corners = { first, second, third, third, second, fourth,
+				negativeZero, otherSet, first };
+			std::vector<glm::vec3> positions(2, glm::vec3(9.0f));
+			std::vector<MeshVertexAttributes> attributes(2);
+			std::vector<uint32_t> indices = { 0, 1 };
+			Utils::WeldCorners(corners, positions, attributes, indices);
+
+			CHECK(indices == std::vector<uint32_t>{ 0, 1, 2, 3, 4, 4, 3, 5, 6, 7, 2 });
+			REQUIRE(positions.size() == 8);
+			REQUIRE(attributes.size() == 8);
+			CHECK(positions[2] == first.Position);
+			CHECK(positions[5] == fourth.Position);
+			CHECK(std::signbit(positions[6].x));
+			CHECK(attributes[7].TexCoord1 == glm::vec2(0.5f, 0.5f));
+		}
+
+		TEST_CASE("Tangents: WeldCorners keeps every distinct vertex of a large primitive")
+		{
+			// 4096 distinct vertices, each named by three corners, exercise the hash table's probing at scale
+			constexpr size_t GridSize = 64;
+			constexpr size_t VertexCount = GridSize * GridSize;
+			std::vector<Utils::CornerVertex> corners;
+			corners.reserve(3 * VertexCount);
+			for (size_t repeat = 0; repeat < 3; ++repeat)
+			{
+				for (size_t vertex = 0; vertex < VertexCount; ++vertex)
+				{
+					const size_t column = vertex % GridSize;
+					const size_t row = vertex / GridSize;
+					Utils::CornerVertex corner;
+					corner.Position = glm::vec3(static_cast<float>(column), static_cast<float>(row), 0.0f);
+					corners.push_back(corner);
+				}
+			}
+			std::vector<glm::vec3> positions;
+			std::vector<MeshVertexAttributes> attributes;
+			std::vector<uint32_t> indices;
+			Utils::WeldCorners(corners, positions, attributes, indices);
+
+			CHECK(positions.size() == VertexCount);
+			REQUIRE(indices.size() == corners.size());
+			size_t misplaced = 0;
+			for (size_t corner = 0; corner < corners.size(); ++corner)
+				misplaced += indices[corner] == corner % VertexCount ? 0u : 1u;
+			CHECK(misplaced == 0);
 		}
 	}
 

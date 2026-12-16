@@ -10,6 +10,7 @@
 #include "Onyx/Asset/ModelData.h"
 #include "Onyx/Asset/TextureData.h"
 #include "Onyx/Core/Buffer.h"
+#include "Onyx/Core/Image.h"
 #include "Onyx/Core/JSON.h"
 #include "Onyx/Core/RenderTypes.h"
 #include "Onyx/Core/Result.h"
@@ -17,9 +18,15 @@
 #include "Onyx/Platform/FileSystem.h"
 #include "OnyxTools/Cook/AssetCooker.h"
 #include "OnyxTools/Cook/CookedWriters.h"
+#include "Support/GeneratedFixture.h"
 #include "Support/TempDirectory.h"
 #include "Support/Testing.h"
+#include "Unit/Audio/AudioClipProbeFiles.h"
+#include "Unit/Tools/Import/GeneratedFiles.h"
+#include "Unit/Tools/Import/GltfDocument.h"
 #include "Unit/Tools/Import/ImportCapture.h"
+#include "Unit/Tools/Import/PNGFiles.h"
+#include "Unit/Tools/Import/RadianceFiles.h"
 
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
@@ -33,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Onyx {
@@ -261,11 +269,169 @@ namespace Onyx {
 			CHECK(actual.Filter == expected.Filter);
 		}
 
+		// Sets texel number texel of RGBA8 pixels to the low bytes of rgba
+		void SetTexel(std::span<std::byte> pixels, size_t texel, const std::array<uint32_t, 4>& rgba)
+		{
+			for (size_t channel = 0; channel < rgba.size(); ++channel)
+				pixels[texel * 4 + channel] = static_cast<std::byte>(rgba[channel] & 0xFFu);
+		}
+
+		// The verification model of Roadmap 3.2, one self-contained file: the root node Hull with the mesh Hull (a quad
+		// with normals and texture coordinates) and the perspective camera Deck, and its child Lantern with the mesh
+		// Lantern (a triangle) and the point light Lantern. Both meshes are drawn with the material Paint, whose base
+		// color texture is an embedded 4 × 4 PNG with a KHR_texture_transform. Every number is exact in binary.
+		Buffer MakeTwoNodesModel()
+		{
+			constexpr std::array<float, 12> HullPositions = { -0.5f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.5f, 1.0f, 0.0f,
+				-0.5f, 1.0f, 0.0f };
+			constexpr std::array<float, 12> HullNormals = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+				0.0f, 1.0f };
+			constexpr std::array<float, 8> HullTexCoords = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f };
+			constexpr std::array<uint32_t, 6> HullIndices = { 0, 1, 2, 0, 2, 3 };
+			constexpr std::array<float, 9> LanternPositions = { -0.25f, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, 0.5f,
+				0.0f };
+			constexpr std::array<uint32_t, 3> LanternIndices = { 0, 1, 2 };
+
+			// The checker: two colors in alternate texels
+			Image checker(4, 4, ImageFormat::RGBA8);
+			for (uint32_t texel = 0; texel < 16; ++texel)
+			{
+				const bool isDark = ((texel % 4 + texel / 4) & 1u) != 0;
+				SetTexel(checker.GetPixels(), texel,
+					isDark ? std::array<uint32_t, 4>{ 48, 64, 96, 255 }
+						   : std::array<uint32_t, 4>{ 224, 208, 176, 255 });
+			}
+			const Buffer png = Testing::RequireValue(checker.EncodePNG());
+
+			Testing::GltfDocument document;
+			document.Add("images",
+				JSON{ { "name", "Checker" },
+					{ "uri", "data:image/png;base64," + Testing::GltfDocument::EncodeBase64(png.GetBytes()) } });
+			// NEAREST filtering and CLAMP_TO_EDGE wrapping
+			document.Add("samplers",
+				JSON{ { "magFilter", 9728 }, { "minFilter", 9728 }, { "wrapS", 33071 }, { "wrapT", 33071 } });
+			document.Add("textures", JSON{ { "sampler", 0 }, { "source", 0 } });
+			const JSON transform = { { "offset", JSON::array({ 0.25, 0.5 }) }, { "rotation", 0.5 },
+				{ "scale", JSON::array({ 2.0, 2.0 }) } };
+			document.Add("materials",
+				JSON{ { "name", "Paint" },
+					{ "pbrMetallicRoughness",
+						JSON{ { "baseColorFactor", JSON::array({ 1.0, 0.75, 0.5, 1.0 }) },
+							{ "baseColorTexture",
+								JSON{ { "extensions", JSON{ { "KHR_texture_transform", transform } } },
+									{ "index", 0 } } },
+							{ "metallicFactor", 0.0 }, { "roughnessFactor", 0.5 } } } });
+
+			// One statement per accessor, so their indices never depend on an evaluation order
+			const uint32_t hullPositions = document.AddFloatAccessor(HullPositions, "VEC3");
+			const uint32_t hullNormals = document.AddFloatAccessor(HullNormals, "VEC3");
+			const uint32_t hullTexCoords = document.AddFloatAccessor(HullTexCoords, "VEC2");
+			const uint32_t hullIndices = document.AddIndexAccessor(HullIndices);
+			JSON hull = Testing::GltfDocument::MakePrimitive(
+				JSON{ { "NORMAL", hullNormals }, { "POSITION", hullPositions }, { "TEXCOORD_0", hullTexCoords } },
+				hullIndices);
+			hull["material"] = 0;
+			const uint32_t hullMesh = document.AddMesh(std::move(hull), "Hull");
+			const uint32_t lanternPositions = document.AddFloatAccessor(LanternPositions, "VEC3");
+			const uint32_t lanternIndices = document.AddIndexAccessor(LanternIndices);
+			JSON lantern =
+				Testing::GltfDocument::MakePrimitive(JSON{ { "POSITION", lanternPositions } }, lanternIndices);
+			lantern["material"] = 0;
+			const uint32_t lanternMesh = document.AddMesh(std::move(lantern), "Lantern");
+
+			document.Add("cameras",
+				JSON{ { "name", "Deck" },
+					{ "perspective",
+						JSON{ { "aspectRatio", 1.5 }, { "yfov", 0.75 }, { "zfar", 128.0 }, { "znear", 0.125 } } },
+					{ "type", "perspective" } });
+			JSON& root = document.GetJSON();
+			root["extensionsUsed"] = JSON::array({ "KHR_lights_punctual", "KHR_texture_transform" });
+			root["extensions"]["KHR_lights_punctual"]["lights"] =
+				JSON::array({ JSON{ { "color", JSON::array({ 1.0, 0.875, 0.75 }) }, { "intensity", 20.0 },
+					{ "name", "Lantern" }, { "range", 16.0 }, { "type", "point" } } });
+			const uint32_t hullNode =
+				document.AddNode(JSON{ { "camera", 0 }, { "mesh", hullMesh }, { "name", "Hull" } });
+			const uint32_t lanternNode = document.AddNode(
+				JSON{ { "extensions", JSON{ { "KHR_lights_punctual", JSON{ { "light", 0 } } } } },
+					{ "mesh", lanternMesh }, { "name", "Lantern" }, { "translation", JSON::array({ 0.0, 2.0, 0.0 }) } },
+				false);
+			root["nodes"][hullNode]["children"] = JSON::array({ lanternNode });
+			return document.ToGltf();
+		}
+
+		// A one-mesh model: a right triangle facing +Z with normals, drawn with the material named materialName
+		Testing::GltfDocument MakeTriangleModel(std::string_view meshName, std::string_view materialName)
+		{
+			constexpr std::array<float, 9> Positions = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+			constexpr std::array<float, 9> Normals = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+			constexpr std::array<uint32_t, 3> Indices = { 0, 1, 2 };
+			Testing::GltfDocument document;
+			document.Add("materials",
+				JSON{ { "name", std::string(materialName) },
+					{ "pbrMetallicRoughness", JSON{ { "baseColorFactor", JSON::array({ 0.25, 0.5, 0.75, 1.0 }) } } } });
+			const uint32_t positions = document.AddFloatAccessor(Positions, "VEC3");
+			const uint32_t normals = document.AddFloatAccessor(Normals, "VEC3");
+			const uint32_t indices = document.AddIndexAccessor(Indices);
+			JSON primitive =
+				Testing::GltfDocument::MakePrimitive(JSON{ { "NORMAL", normals }, { "POSITION", positions } }, indices);
+			primitive["material"] = 0;
+			const uint32_t mesh = document.AddMesh(std::move(primitive), meshName);
+			document.AddNode(JSON{ { "mesh", mesh }, { "name", std::string(meshName) } });
+			return document;
+		}
+
+		// Gltf/: the verification model TwoNodes.gltf, the binary Triangle.glb, and External.gltf, whose buffer is the
+		// file External.bin beside it
+		std::vector<Testing::GeneratedFile> MakeModelFiles()
+		{
+			const Testing::GltfDocument triangle = MakeTriangleModel("Triangle", "Paint");
+			const Testing::GltfDocument external = MakeTriangleModel("Plank", "Wood");
+			std::vector<Testing::GeneratedFile> files;
+			files.push_back({ .Path = "Tests/Data/Gltf/TwoNodes.gltf", .Bytes = MakeTwoNodesModel() });
+			files.push_back({ .Path = "Tests/Data/Gltf/Triangle.glb", .Bytes = triangle.ToGlb() });
+			files.push_back({ .Path = "Tests/Data/Gltf/External.gltf", .Bytes = external.ToGltf("External.bin") });
+			files.push_back({ .Path = "Tests/Data/Gltf/External.bin", .Bytes = Buffer::Copy(external.GetBinary()) });
+			return files;
+		}
+
+		// Textures/: Checker.png, 8 × 8 RGBA8 through Image::EncodePNG, and Gradient16.png, an 8 × 4 RGB PNG of 16-bit
+		// samples built by hand, since stb_image_write writes 8-bit samples only
+		std::vector<Testing::GeneratedFile> MakeTextureFiles()
+		{
+			Image image(8, 8, ImageFormat::RGBA8);
+			for (uint32_t texel = 0; texel < 64; ++texel)
+			{
+				const uint32_t x = texel % 8;
+				const uint32_t y = texel / 8;
+				SetTexel(image.GetPixels(), texel,
+					{ x * 32 + 16, y * 32 + 16, ((x ^ y) & 1u) != 0 ? 224u : 32u, 255 - 8 * (x + y) });
+			}
+			std::vector<uint8_t> scanlines;
+			for (uint32_t y = 0; y < 4; ++y)
+			{
+				scanlines.push_back(0); // Filter type None
+				for (uint32_t x = 0; x < 8; ++x)
+				{
+					for (const uint32_t sample : { x * 9362u, y * 21845u, 65535u - x * 4681u })
+					{
+						scanlines.push_back(static_cast<uint8_t>(sample >> 8u));
+						scanlines.push_back(static_cast<uint8_t>(sample & 0xFFu));
+					}
+				}
+			}
+			std::vector<Testing::GeneratedFile> files;
+			files.push_back(
+				{ .Path = "Tests/Data/Textures/Checker.png", .Bytes = Testing::RequireValue(image.EncodePNG()) });
+			files.push_back({ .Path = "Tests/Data/Textures/Gradient16.png",
+				.Bytes = Testing::MakePNGFile(8, 4, 16, 2, std::span<const uint8_t>(scanlines)) });
+			return files;
+		}
+
 	}
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE("Cook: two cooks of every T/Data input are byte-identical" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("Cook: two cooks of every T/Data input are byte-identical")
 		{
 			// Every source that the importers read, its glTF dependencies beside it, cooked twice into two directories
 			const Testing::TempDirectory directory;
@@ -295,6 +461,12 @@ namespace Onyx {
 						cooks[cook] = CookSource(type, source, {}, outputDirectory, {});
 					}
 
+					// Every committed input cooks; the negative fixtures live in the Corrupt/ folders
+					std::string diagnostics;
+					for (const AssetDiagnostic& diagnostic : cooks[0].Diagnostics)
+						diagnostics += diagnostic.Pointer + ": " + diagnostic.Message + "\n";
+					INFO(diagnostics);
+					CHECK(cooks[0].Succeeded);
 					CHECK(cooks[0].Succeeded == cooks[1].Succeeded);
 					REQUIRE(cooks[0].Diagnostics.size() == cooks[1].Diagnostics.size());
 					for (size_t index = 0; index < cooks[0].Diagnostics.size(); ++index)
@@ -323,7 +495,35 @@ namespace Onyx {
 			CHECK(sourceCount > 0);
 		}
 
-		TEST_CASE("CookedWriters: each format round-trips through its reader" * OX_TEST_PENDING("3.2"))
+		TEST_CASE(
+			"Cook: T/Data/Gltf/ holds the generated TwoNodes.gltf, Triangle.glb and External.gltf with its buffer")
+		{
+			const std::vector<Testing::GeneratedFile> files = MakeModelFiles();
+			Testing::CheckGeneratedFiles(files);
+		}
+
+		TEST_CASE("Cook: T/Data/Textures/ holds the generated 8-bit and 16-bit PNG images")
+		{
+			const std::vector<Testing::GeneratedFile> files = MakeTextureFiles();
+			Testing::CheckGeneratedFiles(files);
+		}
+
+		TEST_CASE("Cook: T/Data/HDR/ holds the generated ASCII-pixel Gradient.hdr")
+		{
+			// 16 × 8 texels: the 2:1 aspect of an equirectangular environment
+			const std::string text = Testing::MakeRadianceHeader("-Y 8 +X 16") + Testing::MakeASCIIScanlines(16, 8);
+			const Buffer hdr = Buffer::Copy(std::string_view(text));
+			CHECK(Testing::CheckGeneratedFixture("Tests/Data/HDR/Gradient.hdr", hdr.GetBytes()));
+		}
+
+		TEST_CASE("Cook: T/Data/Audio/ holds the generated Tone.wav")
+		{
+			// 10 ms of 48 kHz mono 16-bit PCM
+			const Buffer wav = Testing::MakeWavFile(1, 48000, 480);
+			CHECK(Testing::CheckGeneratedFixture("Tests/Data/Audio/Tone.wav", wav.GetBytes()));
+		}
+
+		TEST_CASE("CookedWriters: each format round-trips through its reader")
 		{
 			// Write, read and write again: the reader returns every written field and the second bytes equal the first
 			SUBCASE("Mesh")
@@ -474,13 +674,13 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("CookedWriters: a one-triangle mesh equals its golden bytes" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("CookedWriters: a one-triangle mesh equals its golden bytes")
 		{
 			const Buffer written = Testing::RequireValue(WriteCookedMesh(MakeOneTriangleMesh()));
 			CHECK(std::ranges::equal(written.GetBytes(), std::as_bytes(std::span(OneTriangleMeshBytes))));
 		}
 
-		TEST_CASE("CookedWriters: data that its reader would refuse is InvalidArgument" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("CookedWriters: data that its reader would refuse is InvalidArgument")
 		{
 			// A writer validates what it writes, so a cook never publishes an entry that every load would refuse
 			std::optional<ErrorCode> code;

@@ -19,16 +19,21 @@
 #include "Support/Testing.h"
 #include "Unit/Tools/Import/GltfDocument.h"
 #include "Unit/Tools/Import/ImportCapture.h"
+#include "Unit/Tools/Import/PNGFiles.h"
 
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
+#include <stb_image.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <numbers>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -53,6 +58,30 @@ namespace Onyx {
 			const std::string path = "Assets/Models/" + std::string(name) + ".gltf";
 			const ImportSource source = Testing::RequireValue(
 				ReadImportSource(file, path, AssetType::Model, Testing::ImportSourceHandle, settings));
+			const GltfImporter importer{};
+			return Testing::CaptureImport(importer, source);
+		}
+
+		// ImportSample with each image file (.png, .jpg, .jpeg) served as a generated 1 × 1 white PNG, for a case
+		// that checks no texel: every material, texture slot and sampler stays the file's, and each image still
+		// decodes, so its slots keep their textures, while the importer no longer decodes and filters the samples'
+		// full-size images
+		Testing::ImportCapture ImportSampleWithTinyImages(std::string_view name)
+		{
+			const std::string file = JoinPath(Testing::GetRepositoryDirectory(), GetSampleFile(name));
+			const std::string path = "Assets/Models/" + std::string(name) + ".gltf";
+			ImportSource source = Testing::RequireValue(
+				ReadImportSource(file, path, AssetType::Model, Testing::ImportSourceHandle, ModelImportSettings{}));
+			constexpr std::array<uint8_t, 5> WhiteScanline = { 0, 255, 255, 255, 255 }; // Filter byte, then RGBA
+			for (ImportFile& dependency : source.Files)
+			{
+				const std::string_view dependencyPath = dependency.Path;
+				if (dependencyPath.ends_with(".png") || dependencyPath.ends_with(".jpg")
+					|| dependencyPath.ends_with(".jpeg"))
+				{
+					dependency.Bytes = Testing::MakePNGFile(1, 1, 8, 6, std::span<const uint8_t>(WhiteScanline));
+				}
+			}
 			const GltfImporter importer{};
 			return Testing::CaptureImport(importer, source);
 		}
@@ -87,20 +116,23 @@ namespace Onyx {
 			return vector;
 		}
 
-		// A glTF material's textureInfo and the MaterialAsset slot that it becomes
+		// A glTF material's textureInfo, the MaterialAsset slot that it becomes and the color space of its texture
+		// sub-asset (Index = 2 × image + ColorSpace)
 		struct SlotMapping
 		{
-			std::string_view Parent; // "pbrMetallicRoughness", or empty for a member of the material itself
-			std::string_view Name;   // The textureInfo's key
-			TextureSlot MaterialAsset::* Slot;
+			std::string_view Parent = {}; // "pbrMetallicRoughness", or empty for a member of the material itself
+			std::string_view Name = {};   // The textureInfo's key
+			TextureSlot MaterialAsset::* Slot = nullptr;
+			uint32_t ColorSpace = 0; // 0 for SRGB (BaseColor, Emissive), 1 for Linear
 		};
 
 		constexpr std::array<SlotMapping, 5> SlotMappings = {
-			SlotMapping{ "pbrMetallicRoughness", "baseColorTexture", &MaterialAsset::BaseColorTexture },
-			SlotMapping{ "pbrMetallicRoughness", "metallicRoughnessTexture", &MaterialAsset::MetallicRoughnessTexture },
-			SlotMapping{ "", "normalTexture", &MaterialAsset::NormalTexture },
-			SlotMapping{ "", "occlusionTexture", &MaterialAsset::OcclusionTexture },
-			SlotMapping{ "", "emissiveTexture", &MaterialAsset::EmissiveTexture },
+			SlotMapping{ "pbrMetallicRoughness", "baseColorTexture", &MaterialAsset::BaseColorTexture, 0 },
+			SlotMapping{
+				"pbrMetallicRoughness", "metallicRoughnessTexture", &MaterialAsset::MetallicRoughnessTexture, 1 },
+			SlotMapping{ "", "normalTexture", &MaterialAsset::NormalTexture, 1 },
+			SlotMapping{ "", "occlusionTexture", &MaterialAsset::OcclusionTexture, 1 },
+			SlotMapping{ "", "emissiveTexture", &MaterialAsset::EmissiveTexture, 0 },
 		};
 
 		// The default range of a light without one (§3.2): where its illuminance falls below 0.01 lx
@@ -176,19 +208,113 @@ namespace Onyx {
 			return false;
 		}
 
-		// Imports the Khronos sample name with default settings: the import succeeds without an error diagnostic,
-		// writes the model, and every product reads back through its reader
-		void CheckSampleReadsBack(std::string_view name)
+		// The Texture sub-asset indices of document: 2 × image + the color space of each (image, color space) pair
+		// that a material slot uses
+		std::set<uint32_t> GetUsedTextures(const JSON& document)
 		{
+			std::set<uint32_t> textures;
+			const JSON* materials = FindMember(&document, "materials");
+			if (materials == nullptr)
+				return textures;
+			for (const JSON& material : *materials)
+			{
+				for (const SlotMapping& mapping : SlotMappings)
+				{
+					const JSON* owner = mapping.Parent.empty() ? &material : FindMember(&material, mapping.Parent);
+					const JSON* textureInfo = FindMember(owner, mapping.Name);
+					if (textureInfo == nullptr)
+						continue;
+					const JSON& texture = document.at("textures").at(textureInfo->at("index").get<size_t>());
+					if (const JSON* source = FindMember(&texture, "source"))
+						textures.insert(2 * source->get<uint32_t>() + mapping.ColorSpace);
+				}
+			}
+			return textures;
+		}
+
+		// True when a triangle primitive of document has no material, so the import adds the default material
+		bool HasDefaultMaterial(const JSON& document)
+		{
+			for (const JSON& mesh : document.at("meshes"))
+			{
+				for (const JSON& primitive : mesh.at("primitives"))
+				{
+					const int64_t mode = ReadInteger(&primitive, "mode", 4);
+					const bool isTriangles = mode >= 4 && mode <= 6;
+					if (isTriangles && FindMember(&primitive, "material") == nullptr)
+						return true;
+				}
+			}
+			return false;
+		}
+
+		// A warning that a sample's import must give: its JSON Pointer and a part of its message
+		struct ExpectedWarning
+		{
+			std::string_view Pointer = {};
+			std::string_view Part = {};
+		};
+
+		// Imports the Khronos sample name with default settings (Design/Assets.md §13): the import succeeds without an
+		// error diagnostic; it writes exactly one model, one mesh per glTF mesh, one material per material (and the
+		// default material when a primitive has none) and one texture per (image, color space) pair that a slot uses;
+		// every product reads back through its reader, each texture with stbi_info's size of its image; and the
+		// warnings are exactly expectedWarnings
+		void CheckSampleReadsBack(std::string_view name, std::initializer_list<ExpectedWarning> expectedWarnings = {})
+		{
+			const JSON document = ReadSampleJSON(name);
 			const Testing::ImportCapture capture = ImportSample(name);
 			REQUIRE(capture.Succeeded);
 			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Error) == nullptr);
+
+			const size_t meshCount = document.at("meshes").size();
+			const size_t materialCount = document.at("materials").size();
+			const std::set<uint32_t> textures = GetUsedTextures(document);
+			const bool hasDefaultMaterial = HasDefaultMaterial(document);
+			CHECK(capture.Products.size()
+				== 1 + meshCount + materialCount + textures.size() + (hasDefaultMaterial ? 1 : 0));
 			CHECK(capture.FindProduct(AssetType::Model, 0) != nullptr);
+			for (uint32_t mesh = 0; mesh < meshCount; ++mesh)
+				CHECK(capture.FindProduct(AssetType::Mesh, mesh) != nullptr);
+			for (uint32_t material = 0; material < materialCount; ++material)
+				CHECK(capture.FindProduct(AssetType::Material, material) != nullptr);
+			for (const uint32_t texture : textures)
+				CHECK(capture.FindProduct(AssetType::Texture, texture) != nullptr);
 			for (const Testing::CapturedProduct& product : capture.Products)
 			{
 				CAPTURE(static_cast<uint32_t>(product.Type));
 				CAPTURE(product.Index);
 				CHECK(ReadsBack(product));
+			}
+
+			// Every texture has its image's size, read from the file's header as the importer's check reads it
+			const std::string folder = "Vendor/GltfSampleAssets/Models/" + std::string(name) + "/glTF/";
+			for (const uint32_t index : textures)
+			{
+				CAPTURE(index);
+				const JSON& image = document.at("images").at(index / 2);
+				const Buffer bytes = Testing::ReadRepositoryFile(folder + image.at("uri").get<std::string>());
+				int width = 0;
+				int height = 0;
+				int channels = 0;
+				REQUIRE(stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(bytes.GetBytes().data()),
+							static_cast<int>(bytes.GetSize()), &width, &height, &channels)
+					== 1);
+				const Buffer* product = capture.FindProduct(AssetType::Texture, index);
+				REQUIRE(product != nullptr);
+				const TextureData texture = Testing::RequireValue(ReadCookedTexture(*product));
+				CHECK(texture.Width == static_cast<uint32_t>(width));
+				CHECK(texture.Height == static_cast<uint32_t>(height));
+			}
+
+			CHECK(capture.CountDiagnostics(DiagnosticSeverity::Warning) == expectedWarnings.size());
+			for (const ExpectedWarning& expected : expectedWarnings)
+			{
+				CAPTURE(expected.Pointer);
+				const AssetDiagnostic* warning =
+					capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, expected.Pointer);
+				REQUIRE(warning != nullptr);
+				CHECK(warning->Message.find(expected.Part) != std::string::npos);
 			}
 		}
 
@@ -196,8 +322,7 @@ namespace Onyx {
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE("GltfSample: every TextureTransform slot's Offset, Rotation, Scale and TexCoord equal the file"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: every TextureTransform slot's Offset, Rotation, Scale and TexCoord equal the file")
 		{
 			const JSON document = ReadSampleJSON("TextureTransformTest");
 			const Testing::ImportCapture capture = ImportSample("TextureTransformTest");
@@ -244,8 +369,7 @@ namespace Onyx {
 		}
 
 		TEST_CASE("GltfSample: NormalTangentMirror tangents generated with Always match the supplied ones (w per "
-				  "vertex, xyz within 1e-3)"
-			* OX_TEST_PENDING("3.2"))
+				  "vertex, xyz within 1e-3)")
 		{
 			ModelImportSettings supplied;
 			supplied.GenerateTangents = TangentGeneration::IfMissing;
@@ -281,8 +405,7 @@ namespace Onyx {
 			CHECK(directionMismatches == 0);
 		}
 
-		TEST_CASE("GltfSample: LightsPunctual lights import with candela, cone angles and sRGB colors"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: LightsPunctual lights import with candela, cone angles and sRGB colors")
 		{
 			SUBCASE("The point lights of LightsPunctualLamp")
 			{
@@ -398,13 +521,14 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("GltfSample: every material's factors, alpha mode, cutoff, sides and samplers equal the file"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: every material's factors, alpha mode, cutoff, sides and samplers equal the file")
 		{
 			// Every vendored sample against its own JSON with the spec's defaults (§3.2's Material and Texture slot
 			// rows): among them AlphaBlendModeTest's OPAQUE, BLEND and MASK with cutoffs 0.25, 0.75 and the default,
 			// the empty sampler of AlphaBlendModeTest and the clamped ones of MetalRoughSpheres and
-			// TextureTransformTest
+			// TextureTransformTest. The case checks no texel, so it serves every image as a 1 × 1 PNG: importing the
+			// seven samples' full-size images took about 9 s alone in Clang Debug and 24 s in a loaded wp gate, and
+			// the cases 'GltfSample: <Model> imports without an error and every product reads back' cook them.
 			constexpr std::array<std::string_view, 7> Samples = { "AlphaBlendModeTest", "EmissiveStrengthTest",
 				"LightsPunctualLamp", "MetalRoughSpheres", "NormalTangentMirrorTest", "NormalTangentTest",
 				"TextureTransformTest" };
@@ -412,7 +536,7 @@ namespace Onyx {
 			{
 				CAPTURE(sample);
 				const JSON document = ReadSampleJSON(sample);
-				const Testing::ImportCapture capture = ImportSample(sample);
+				const Testing::ImportCapture capture = ImportSampleWithTinyImages(sample);
 				REQUIRE(capture.Succeeded);
 				const JSON& materials = document.at("materials");
 				for (uint32_t index = 0; index < materials.size(); ++index)
@@ -473,7 +597,7 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("GltfSample: EmissiveStrength values match" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: EmissiveStrength values match")
 		{
 			const JSON document = ReadSampleJSON("EmissiveStrengthTest");
 			const Testing::ImportCapture capture = ImportSample("EmissiveStrengthTest");
@@ -494,8 +618,7 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE(
-			"GltfImporter: cameras map yfov, ymag, znear and an absent zfar as section 3.2" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfImporter: cameras map yfov, ymag, znear and an absent zfar as section 3.2")
 		{
 			// aspectRatio and xmag are ignored: the aspect comes from the viewport (Arch §10.3)
 			Testing::GltfDocument document;
@@ -555,44 +678,38 @@ namespace Onyx {
 		}
 
 		// One case per sample of the glTF suite (Assets.md section 13), so a failure names its sample
-		TEST_CASE("GltfSample: AlphaBlendModeTest imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: AlphaBlendModeTest imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("AlphaBlendModeTest");
 		}
 
-		TEST_CASE("GltfSample: EmissiveStrengthTest imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: EmissiveStrengthTest imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("EmissiveStrengthTest");
 		}
 
-		TEST_CASE("GltfSample: LightsPunctualLamp imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: LightsPunctualLamp imports without an error and every product reads back")
 		{
-			CheckSampleReadsBack("LightsPunctualLamp");
+			// Its third material uses KHR_materials_transmission, which Onyx does not implement
+			CheckSampleReadsBack("LightsPunctualLamp", { { "/extensionsUsed/0", "KHR_materials_transmission" } });
 		}
 
-		TEST_CASE("GltfSample: MetalRoughSpheres imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: MetalRoughSpheres imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("MetalRoughSpheres");
 		}
 
-		TEST_CASE("GltfSample: NormalTangentMirrorTest imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: NormalTangentMirrorTest imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("NormalTangentMirrorTest");
 		}
 
-		TEST_CASE("GltfSample: NormalTangentTest imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: NormalTangentTest imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("NormalTangentTest");
 		}
 
-		TEST_CASE("GltfSample: TextureTransformTest imports without an error and every product reads back"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("GltfSample: TextureTransformTest imports without an error and every product reads back")
 		{
 			CheckSampleReadsBack("TextureTransformTest");
 		}

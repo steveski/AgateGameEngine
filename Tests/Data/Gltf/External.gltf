@@ -1,0 +1,87 @@
+{
+	"accessors": [
+		{
+			"bufferView": 0,
+			"componentType": 5126,
+			"count": 3,
+			"max": [1, 1, 0],
+			"min": [0, 0, 0],
+			"type": "VEC3"
+		},
+		{
+			"bufferView": 1,
+			"componentType": 5126,
+			"count": 3,
+			"max": [0, 0, 1],
+			"min": [0, 0, 1],
+			"type": "VEC3"
+		},
+		{
+			"bufferView": 2,
+			"componentType": 5125,
+			"count": 3,
+			"type": "SCALAR"
+		}
+	],
+	"asset": {
+		"version": "2.0"
+	},
+	"bufferViews": [
+		{
+			"buffer": 0,
+			"byteLength": 36,
+			"byteOffset": 0
+		},
+		{
+			"buffer": 0,
+			"byteLength": 36,
+			"byteOffset": 36
+		},
+		{
+			"buffer": 0,
+			"byteLength": 12,
+			"byteOffset": 72
+		}
+	],
+	"buffers": [
+		{
+			"byteLength": 84,
+			"uri": "External.bin"
+		}
+	],
+	"materials": [
+		{
+			"name": "Wood",
+			"pbrMetallicRoughness": {
+				"baseColorFactor": [0.25, 0.5, 0.75, 1]
+			}
+		}
+	],
+	"meshes": [
+		{
+			"name": "Plank",
+			"primitives": [
+				{
+					"attributes": {
+						"NORMAL": 1,
+						"POSITION": 0
+					},
+					"indices": 2,
+					"material": 0
+				}
+			]
+		}
+	],
+	"nodes": [
+		{
+			"mesh": 0,
+			"name": "Plank"
+		}
+	],
+	"scene": 0,
+	"scenes": [
+		{
+			"nodes": [0]
+		}
+	]
+}

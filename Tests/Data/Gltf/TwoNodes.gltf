@@ -1,0 +1,205 @@
+{
+	"accessors": [
+		{
+			"bufferView": 0,
+			"componentType": 5126,
+			"count": 4,
+			"max": [0.5, 1, 0],
+			"min": [-0.5, 0, 0],
+			"type": "VEC3"
+		},
+		{
+			"bufferView": 1,
+			"componentType": 5126,
+			"count": 4,
+			"max": [0, 0, 1],
+			"min": [0, 0, 1],
+			"type": "VEC3"
+		},
+		{
+			"bufferView": 2,
+			"componentType": 5126,
+			"count": 4,
+			"type": "VEC2"
+		},
+		{
+			"bufferView": 3,
+			"componentType": 5125,
+			"count": 6,
+			"type": "SCALAR"
+		},
+		{
+			"bufferView": 4,
+			"componentType": 5126,
+			"count": 3,
+			"max": [0.25, 0.5, 0],
+			"min": [-0.25, 0, 0],
+			"type": "VEC3"
+		},
+		{
+			"bufferView": 5,
+			"componentType": 5125,
+			"count": 3,
+			"type": "SCALAR"
+		}
+	],
+	"asset": {
+		"version": "2.0"
+	},
+	"bufferViews": [
+		{
+			"buffer": 0,
+			"byteLength": 48,
+			"byteOffset": 0
+		},
+		{
+			"buffer": 0,
+			"byteLength": 48,
+			"byteOffset": 48
+		},
+		{
+			"buffer": 0,
+			"byteLength": 32,
+			"byteOffset": 96
+		},
+		{
+			"buffer": 0,
+			"byteLength": 24,
+			"byteOffset": 128
+		},
+		{
+			"buffer": 0,
+			"byteLength": 36,
+			"byteOffset": 152
+		},
+		{
+			"buffer": 0,
+			"byteLength": 12,
+			"byteOffset": 188
+		}
+	],
+	"buffers": [
+		{
+			"byteLength": 200,
+			"uri": "data:application/octet-stream;base64,AAAAvwAAAAAAAAAAAAAAPwAAAAAAAAAAAAAAPwAAgD8AAAAAAAAAvwAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAQAAAAIAAAAAAAAAAgAAAAMAAAAAAIC+AAAAAAAAAAAAAIA+AAAAAAAAAAAAAAAAAAAAPwAAAAAAAAAAAQAAAAIAAAA="
+		}
+	],
+	"cameras": [
+		{
+			"name": "Deck",
+			"perspective": {
+				"aspectRatio": 1.5,
+				"yfov": 0.75,
+				"zfar": 128,
+				"znear": 0.125
+			},
+			"type": "perspective"
+		}
+	],
+	"extensions": {
+		"KHR_lights_punctual": {
+			"lights": [
+				{
+					"color": [1, 0.875, 0.75],
+					"intensity": 20,
+					"name": "Lantern",
+					"range": 16,
+					"type": "point"
+				}
+			]
+		}
+	},
+	"extensionsUsed": ["KHR_lights_punctual", "KHR_texture_transform"],
+	"images": [
+		{
+			"name": "Checker",
+			"uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAGklEQVR4XmN4cGHDfwOHhP8wmgGZAxIkrAIAdkcpcV49snAAAAAASUVORK5CYII="
+		}
+	],
+	"materials": [
+		{
+			"name": "Paint",
+			"pbrMetallicRoughness": {
+				"baseColorFactor": [1, 0.75, 0.5, 1],
+				"baseColorTexture": {
+					"extensions": {
+						"KHR_texture_transform": {
+							"offset": [0.25, 0.5],
+							"rotation": 0.5,
+							"scale": [2, 2]
+						}
+					},
+					"index": 0
+				},
+				"metallicFactor": 0,
+				"roughnessFactor": 0.5
+			}
+		}
+	],
+	"meshes": [
+		{
+			"name": "Hull",
+			"primitives": [
+				{
+					"attributes": {
+						"NORMAL": 1,
+						"POSITION": 0,
+						"TEXCOORD_0": 2
+					},
+					"indices": 3,
+					"material": 0
+				}
+			]
+		},
+		{
+			"name": "Lantern",
+			"primitives": [
+				{
+					"attributes": {
+						"POSITION": 4
+					},
+					"indices": 5,
+					"material": 0
+				}
+			]
+		}
+	],
+	"nodes": [
+		{
+			"camera": 0,
+			"children": [1],
+			"mesh": 0,
+			"name": "Hull"
+		},
+		{
+			"extensions": {
+				"KHR_lights_punctual": {
+					"light": 0
+				}
+			},
+			"mesh": 1,
+			"name": "Lantern",
+			"translation": [0, 2, 0]
+		}
+	],
+	"samplers": [
+		{
+			"magFilter": 9728,
+			"minFilter": 9728,
+			"wrapS": 33071,
+			"wrapT": 33071
+		}
+	],
+	"scene": 0,
+	"scenes": [
+		{
+			"nodes": [0]
+		}
+	],
+	"textures": [
+		{
+			"sampler": 0,
+			"source": 0
+		}
+	]
+}

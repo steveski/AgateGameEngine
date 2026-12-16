@@ -11,10 +11,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -104,7 +107,7 @@ namespace Onyx {
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE("AudioClipImporter: truncated WAV, Ogg Vorbis and FLAC files are errors" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: truncated WAV, Ogg Vorbis and FLAC files are errors")
 		{
 			std::string_view path;
 			Buffer bytes;
@@ -130,8 +133,7 @@ namespace Onyx {
 			CHECK(capture.Products.empty());
 		}
 
-		TEST_CASE(
-			"AudioClipImporter: a total-0 FLAC with a frame that fails its CRC is an error" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: a total-0 FLAC with a frame that fails its CRC is an error")
 		{
 			// miniaudio's FLAC decoder skips a frame whose CRC-16 fails and decodes on (Audio.md section 6.4), so a
 			// stream whose STREAMINFO total is 0 ends short without an error. ProbeAudioClip's last-frame check catches
@@ -171,8 +173,85 @@ namespace Onyx {
 			CHECK(capture.Products.empty());
 		}
 
-		TEST_CASE("AudioClipImporter: the length of 48000-stereo.ogg equals a full decode in 48 kHz frames"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: a total-0 FLAC followed by other data is an error")
+		{
+			// With a total of 0 in STREAMINFO, the stream ends with its last frame, whose CRC-16 footer has to end the
+			// file (Audio.md section 6.4), so data after it leaves the stream's end unproven. A FLAC whose STREAMINFO
+			// declares its total ends there, so the same data after it imports.
+			const Buffer fixture = Testing::ReadRepositoryFile(Testing::FlacFixture);
+			std::vector<std::byte> bytes(fixture.GetBytes().begin(), fixture.GetBytes().end());
+			const uint64_t totalSamples = ReadFlacTotalSamples(bytes);
+			REQUIRE(totalSamples > 0);
+			// An appended ID3v1 tag: "TAG", then title, artist, album, year, comment and genre in 125 bytes
+			std::vector<std::byte> tag(128, std::byte{ 0x20 });
+			tag[0] = std::byte{ 'T' };
+			tag[1] = std::byte{ 'A' };
+			tag[2] = std::byte{ 'G' };
+			tag[127] = std::byte{ 0xFF };
+			bytes.insert(bytes.end(), tag.begin(), tag.end());
+
+			const Testing::ImportCapture withTotal =
+				ImportClip("Assets/Audio/Theme.flac", Buffer::Copy(std::span<const std::byte>(bytes)));
+			REQUIRE(withTotal.Succeeded);
+			const CookedClipInfo withTotalInfo = Testing::ReadClipInfoProduct(withTotal);
+			CHECK(withTotalInfo.SourceFrames == totalSamples);
+
+			bytes[21] &= std::byte{ 0xF0 };
+			for (size_t index = 22; index < 26; ++index)
+				bytes[index] = std::byte{ 0 };
+			REQUIRE(ReadFlacTotalSamples(bytes) == 0);
+			const Testing::ImportCapture withoutTotal =
+				ImportClip("Assets/Audio/Theme.flac", Buffer::Copy(std::span<const std::byte>(bytes)));
+			CHECK_FALSE(withoutTotal.Succeeded);
+			CHECK(withoutTotal.CountDiagnostics(DiagnosticSeverity::Error) == 1);
+			CHECK(withoutTotal.Products.empty());
+		}
+
+		TEST_CASE("AudioClipImporter: a probe error is the import's one diagnostic and names the source")
+		{
+			// An MPEG audio file: an empty ID3v2.4 tag, then an MPEG-1 Layer III frame header
+			constexpr std::array<uint8_t, 14> MpegAudioFile = { 'I', 'D', '3', 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0xFF, 0xFB, 0x90, 0x00 };
+			const Testing::ImportCapture capture =
+				ImportClip("Assets/Audio/Theme.mp3", Buffer::Copy(std::as_bytes(std::span(MpegAudioFile))));
+			CHECK_FALSE(capture.Succeeded);
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics.front();
+			CHECK(error.Severity == DiagnosticSeverity::Error);
+			CHECK(error.Path == "Assets/Audio/Theme.mp3");
+			CHECK(error.Message.find("MP3 is not supported") != std::string::npos);
+			CHECK(capture.Products.empty());
+		}
+
+		TEST_CASE("AudioClipImporter: a product that cannot be staged is an error naming the source")
+		{
+			// A sink whose staging fails, as a full disk makes it fail
+			class FailingSink final : public IProductSink
+			{
+			public:
+				Result<void> Write(AssetType, uint32_t, Buffer) override
+				{
+					return Error{ .Code = ErrorCode::IOError, .Message = "the staging directory is full" };
+				}
+			};
+
+			const AudioClipImporter importer{};
+			const ImportSource source =
+				Testing::MakeImportSource(ClipPath, Testing::MakeWavFile(1, 8000, 100), AudioClipImportSettings{});
+			FailingSink sink;
+			const ImportResult result = importer.Import(source, {}, sink);
+			CHECK_FALSE(result.Succeeded);
+			const auto isError = [](const AssetDiagnostic& diagnostic) {
+				return diagnostic.Severity == DiagnosticSeverity::Error;
+			};
+			REQUIRE(std::ranges::count_if(result.Diagnostics, isError) == 1);
+			const auto error = std::ranges::find_if(result.Diagnostics, isError);
+			REQUIRE(error != result.Diagnostics.end());
+			CHECK(error->Path == ClipPath);
+			CHECK(error->Message == "the staging directory is full");
+		}
+
+		TEST_CASE("AudioClipImporter: the length of 48000-stereo.ogg equals a full decode in 48 kHz frames")
 		{
 			// Arch D59: the clip info's LengthFrames ends and wraps every voice, so it must count every decoded frame
 			Buffer bytes = Testing::ReadRepositoryFile(Testing::VorbisFixture);
@@ -192,7 +271,7 @@ namespace Onyx {
 			CHECK(info.Channels == expected.Channels);
 		}
 
-		TEST_CASE("AudioClipImporter: a clip without frames is an error" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: a clip without frames is an error")
 		{
 			const Testing::ImportCapture capture = ImportClip(ClipPath, Testing::MakeWavFile(2, 48000, 0));
 			CHECK_FALSE(capture.Succeeded);
@@ -200,8 +279,7 @@ namespace Onyx {
 			CHECK(capture.Products.empty());
 		}
 
-		TEST_CASE("AudioClipImporter: the product is the probe's clip info and an info diagnostic reports it"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: the product is the probe's clip info and an info diagnostic reports it")
 		{
 			const Testing::ImportCapture capture = ImportClip(ClipPath, Testing::MakeWavFile(2, 22050, 1000));
 			REQUIRE(capture.Succeeded);
@@ -216,7 +294,7 @@ namespace Onyx {
 			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Warning) == nullptr);
 		}
 
-		TEST_CASE("AudioClipImporter: a clip longer than 300 s warns unless it streams" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("AudioClipImporter: a clip longer than 300 s warns unless it streams")
 		{
 			// Audio refuses to load a clip above 300 × 48000 frames whole (Audio.md §6.4). At 1000 Hz, 300,000 frames
 			// play exactly 300 s and one frame more plays 48 output frames longer.

@@ -1,0 +1,4 @@
+FORMAT=32-bit_rle_rgbe
+
+-Y 8 +X 16
+  ~~# y~& t~) o~, j~/ e~2 `~5 [~8 V~; Q~> L~A G~D B~G =~J 8~M 3~ 'y}#'t}&'o})'j},'e}/'`}2'[}5'V}8'Q};'L}>'G}A'B}D'=}G'8}J'3}M'.} .t|#.o|&.j|).e|,.`|/.[|2.V|5.Q|8.L|;.G|>.B|A.=|D.8|G.3|J..|M.)| 5o{#5j{&5e{)5`{,5[{/5V{25Q{55L{85G{;5B{>5={A58{D53{G5.{J5){M5${ <jz#<ez&<`z)<[z,<Vz/<Qz2<Lz5<Gz8<Bz;<=z><8zA<3zD<.zG<)zJ<$zM<~z Cey#C`y&C[y)CVy,CQy/CLy2CGy5CBy8C=y;C8y>C3yAC.yDC)yGC$yJC~yMCyy J`x#J[x&JVx)JQx,JLx/JGx2JBx5J=x8J8x;J3x>J.xAJ)xDJ$xGJ~xJJyxMJtx Q[w#QVw&QQw)QLw,QGw/QBw2Q=w5Q8w8Q3w;Q.w>Q)wAQ$wDQ~wGQywJQtwMQow

@@ -42,8 +42,7 @@ namespace Onyx {
 
 	TEST_SUITE("Tools")
 	{
-		TEST_CASE("ScriptImporter: UTF-8 text passes with or without a byte order mark and cooks nothing"
-			* OX_TEST_PENDING("3.2"))
+		TEST_CASE("ScriptImporter: UTF-8 text passes with or without a byte order mark and cooks nothing")
 		{
 			std::string_view text;
 			SUBCASE("ASCII")
@@ -70,7 +69,7 @@ namespace Onyx {
 			CHECK(capture.SubAssets.empty());
 		}
 
-		TEST_CASE("ScriptImporter: a binary chunk is an error" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("ScriptImporter: a binary chunk is an error")
 		{
 			// Lua's precompiled chunks start with "\x1BLua"; a byte order mark in front hides none
 			std::string_view text;
@@ -88,7 +87,7 @@ namespace Onyx {
 			CheckRefused(ImportScript(text));
 		}
 
-		TEST_CASE("ScriptImporter: invalid UTF-8 is an error" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("ScriptImporter: invalid UTF-8 is an error")
 		{
 			std::string_view text;
 			SUBCASE("A sequence cut off at the end")
@@ -111,7 +110,7 @@ namespace Onyx {
 			CheckRefused(ImportScript(text));
 		}
 
-		TEST_CASE("ScriptImporter: a file above MaxScriptFileSize is an error" * OX_TEST_PENDING("3.2"))
+		TEST_CASE("ScriptImporter: a file above MaxScriptFileSize is an error")
 		{
 			// One Lua comment that is a byte longer than the limit; at the limit it passes
 			std::string text = "--";

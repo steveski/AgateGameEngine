@@ -1,0 +1,5 @@
+#?RADIANCE
+FORMAT=32-bit_rle_rgbe
+
+-Y 8 +X 16
+  ~~# y~& t~) o~, j~/ e~2 `~5 [~8 V~; Q~> L~A G~D B~G =~J 8~M 3~ 'y}#'t}&'o})'j},'e}/'`}2'[}5'V}8'Q};'L}>'G}A'B}D'=}G'8}J'3}M'.} .t|#.o|&.j|).e|,.`|/.[|2.V|5.Q|8.L|;.G|>.B|A.=|D.8|G.3|J..|M.)|

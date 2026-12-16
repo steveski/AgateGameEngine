@@ -22,10 +22,21 @@
 // Synthetic glTF 2.0 files for the importer and cooker tests (Design/Assets.md §13), and the one builder of them: the
 // JSON and one binary buffer, which the .gltf form embeds as a base64 data: URI or names as an external file and the
 // .glb form carries as its BIN chunk. A case states only the parts it is about and can break any of them on purpose
-// (an overflowing count, a URI that leaves the folder, a required extension that the importer lacks). cgltf_write
-// cannot build such files: it writes extensionsRequired only for the extensions that it writes itself
-// (KHR_draco_mesh_compression, EXT_mesh_gpu_instancing) and never writes a malformed document. Main thread.
+// (an overflowing count, a URI that leaves the folder, a required extension that the importer lacks). Every synthetic
+// file is built here, not with cgltf_write: cgltf_write writes counts and URIs verbatim and lists
+// KHR_draco_mesh_compression and EXT_mesh_gpu_instancing as required extensions when it writes them, but it requires
+// no other extension and cannot write raw JSON damage or a damaged GLB container. Main thread.
 namespace Onyx::Testing {
+
+	// text with each '~' replaced by a backslash. Tests spell the backslash of a raw JSON escape that they splice into
+	// a document as '~' ("Caf~u00e9"), one form for every escape: in an ordinary C++ string literal, a backslash, u
+	// and four hex digits form a universal character name, which the compiler replaces before the test sees the text.
+	inline std::string MakeJSONEscapes(std::string_view text)
+	{
+		std::string escaped(text);
+		std::ranges::replace(escaped, '~', '\\');
+		return escaped;
+	}
 
 	// glTF accessor componentType values
 	enum class GltfComponentType : uint32_t
