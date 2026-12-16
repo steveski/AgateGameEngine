@@ -135,8 +135,15 @@ namespace Onyx::NativeFileSystem {
 	// while no other thread removes or lists files.
 	void SetTreeWalkHook(TreeWalkHook hook);
 #endif
-	// The absolute, lexically normalized form of path ('/'-separated; no "." or ".." segment, no repeated or trailing
-	// '/'): POSIX joins a relative path to getcwd(); Windows uses GetFullPathNameW, which also resolves "C:x" and "\x"
+	// The absolute form of path, '/'-separated, with no trailing '/' but that of "/" and of a drive root ("C:/").
+	// POSIX joins a relative path to getcwd() and normalizes the result lexically: no "." or ".." segment and no
+	// repeated '/'. Windows gives the form that every Windows call receives (Utils::ToExtendedPath): a drive or share
+	// path normalized as text the same way, a path without a root ("x", "\x", "C:x") first made absolute by
+	// GetFullPathNameW, and an input already in the "\\?\" or "\\.\" form changed only in its separators, so it keeps
+	// its "." and ".." segments and repeated separators as the Windows call receives them: Windows takes a "\\?\"
+	// path literally and normalizes a "\\.\" path itself ("\\?\C:\a\..\b" gives "C:/a/../b", "\\.\pipe\x" gives
+	// "//./pipe/x"). IOError when the working directory cannot be read (getcwd(), GetFullPathNameW); on Windows the
+	// errors of Utils::ToExtendedPath, InvalidArgument for a path that no Windows call can take included.
 	Result<std::string> MakeAbsolute(std::string_view path);
 
 	// How a path names what Remove, RemoveAll and Move refuse before any OS call changes anything (Design/Core.md §3.1;
@@ -200,12 +207,14 @@ namespace Onyx::NativeFileSystem {
 	// path made absolute without changing what the OS call resolves it to, '/'-separated. POSIX joins a relative path
 	// to getcwd(), collapses repeated '/' and keeps every "." and ".." segment, which the kernel resolves through
 	// links, and a trailing '/', which makes the kernel resolve a link at the last segment. Windows gives the '/' form
-	// of exactly the "\\?\" path that every Windows call receives (Utils::ToExtendedPath): MakeAbsolute(path), with
-	// "." and ".." removed as text and a rootless path resolved by GetFullPathNameW, which also trims trailing dots
-	// and spaces, except that an input already in the "\\?\" or "\\.\" form keeps its trailing separator, which
-	// Windows receives too. Every other trailing separator is dropped as text before any call, so on Windows the call
-	// acts on a link at the last segment itself ("C:/x/Link/" gives "C:/x/Link"), and only a root keeps its '/'.
-	// Errors are those of MakeAbsolute.
+	// of exactly the path that every Windows call receives (Utils::ToExtendedPath), as MakeAbsolute(path) does: a
+	// drive or share path with "." and ".." resolved as text, a rootless path resolved by GetFullPathNameW, which also
+	// trims trailing dots and spaces, and an input already in the "\\?\" or "\\.\" form changed only in its
+	// separators, so it keeps its "." and ".." segments, repeated separators and trailing separator as the Windows
+	// call receives them (MakeAbsolute: a "\\?\" path is taken literally, a "\\.\" path normalized by Windows itself);
+	// unlike MakeAbsolute, it keeps that trailing separator. Every other trailing separator is dropped as text before
+	// any call, so on Windows the call acts on a link at the last segment itself ("C:/x/Link/" gives "C:/x/Link"), and
+	// only a root keeps its '/'. Errors are those of MakeAbsolute.
 	Result<std::string> MakeAbsoluteForResolution(std::string_view path);
 	// The physical path of the existing entry at path, every link on it and at it followed and "." and ".." resolved as
 	// the OS resolves them, '/'-separated: realpath (POSIX); CreateFileW with FILE_FLAG_BACKUP_SEMANTICS and

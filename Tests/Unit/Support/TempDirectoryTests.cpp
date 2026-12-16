@@ -239,27 +239,32 @@ namespace Onyx::Testing {
 			// A missing source is NotFound; paths that fail ValidateProjectPath fail with its code. A destination
 			// such as "../Outside" names a path outside this case's TempDirectory, so the test write guard is narrowed
 			// to the directory first, which the case REQUIREs: a refusal that regressed would end the process before
-			// it changed anything outside the directory (Design/Testing.md §3, S1).
+			// it changed anything outside the directory (Design/Testing.md §3, S1). A refused source keeps its ".."
+			// inside the repository ("Tests/../Outside"), so a regressed refusal would look up <repository>/Outside,
+			// which does not exist, and read nothing outside the repository. The case inspects only its own directory
+			// (rule S3), where a regressed "Copies/../Tree" would copy the tree to Tree, as the narrowed guard allows.
 			{
 				const ScopedWriteRoot narrowed(directory.GetPath());
 				const bool isNarrowed = ReadEnvironmentVariable(TestWriteGuard::RootsVariable) == directory.GetPath();
 				REQUIRE(isNarrowed);
 				const Result<std::string> root = TestWriteGuard::ResolveRoot(directory.GetPath());
 				REQUIRE_MESSAGE(root.IsOk(), DescribeError(root));
+				const std::string treeTarget = JoinPath(directory.GetPath(), "Tree");
+				REQUIRE_FALSE(FileSystem::Exists(treeTarget));
 				// Never throws, so a CHECK may compare it (rule S4)
 				const auto getErrorCode = [](const Result<void>& result) {
 					return result.IsOk() ? std::optional<ErrorCode>()
 										 : std::optional<ErrorCode>(result.GetError().Code);
 				};
 				CHECK(getErrorCode(directory.CopyFrom("Tests/Data/Platform/Support/Missing")) == ErrorCode::NotFound);
-				CHECK(getErrorCode(directory.CopyFrom("../Outside")) == ErrorCode::PathOutsideProject);
+				CHECK(getErrorCode(directory.CopyFrom("Tests/../Outside")) == ErrorCode::PathOutsideProject);
 				CHECK(getErrorCode(directory.CopyFrom("/Outside")) == ErrorCode::PathOutsideProject);
 				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "../Outside")) == ErrorCode::PathOutsideProject);
 				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "Copies/../Tree")) == ErrorCode::PathOutsideProject);
+				CHECK_FALSE(FileSystem::Exists(treeTarget));
 				CHECK(getErrorCode(directory.CopyFrom("Tests\\Data")) == ErrorCode::InvalidArgument);
 				CHECK(getErrorCode(directory.CopyFrom(TreeFixture, "Copies//Tree")) == ErrorCode::InvalidArgument);
 			}
-			CHECK_FALSE(FileSystem::Exists(JoinPath(GetParentPath(directory.GetPath()), "Outside")));
 
 #if !defined(_WIN32)
 			// A symbolic link fails with PathOutsideProject, as the source and inside a source tree. The links lie in a

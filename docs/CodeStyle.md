@@ -85,7 +85,9 @@ RNG RPC SDF SDK SHA SRGB TCP UI URL UTF UUID VFS`
 - **Templates:** `template<typename T>`, with no space before `<`.
 - **Braced initialization** has spaces inside the braces: `glm::vec3 Scale = { 1.0f, 1.0f, 1.0f };`.
 - **Switch:** `case` labels are indented one level inside the switch braces.
-- **Line length (Onyx):** 120 columns, enforced by clang-format.
+- **Line length (Onyx):** 120 columns, a tab counting to the next multiple of 4, enforced by clang-format and, in the
+  comments and raw string literals that clang-format leaves as they are, by `CheckFiles.py` rule F19, which measures
+  every line of a C, C++ or GLSL file.
 - **Files (Onyx):** UTF-8, LF line endings, a final newline, no trailing whitespace.
 
 ```cpp

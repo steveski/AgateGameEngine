@@ -2,6 +2,8 @@
 
 #include "Onyx/Platform/Internal/ExtendedLengthPath.h"
 
+#include "Onyx/Platform/Internal/ASCII.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <optional>
@@ -16,11 +18,6 @@ namespace Onyx::Utils {
 		constexpr std::string_view ExtendedPrefix = "\\\\?\\";
 		constexpr std::string_view ExtendedUNCPrefix = "\\\\?\\UNC\\";
 		constexpr std::string_view DevicePrefix = "\\\\.\\";
-
-		bool IsASCIILetter(char character)
-		{
-			return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
-		}
 
 	}
 

@@ -56,7 +56,8 @@ A member named like its type is declared with the qualified type: `Onyx::BodyTyp
 
 ## Formatting (CodeStyle §2; the formatter decides)
 
-- Tabs of width 4, 120 columns, UTF-8, LF and a final newline, no trailing whitespace.
+- Tabs of width 4, 120 columns, UTF-8, LF and a final newline, no trailing whitespace. The formatter leaves comments
+  and raw string literals as they are, so wrap them yourself; `CheckFiles.py` rule F19 measures every line.
 - Allman braces for types, functions, enums and control flow; `namespace Onyx {` on the same line, its contents
   indented, a blank line after `{` and before `}`; lambdas open on the same line.
 - One-line bodies only inside a class definition; outside one every body spans lines, an empty one as `{}`.
@@ -99,5 +100,6 @@ functions (`main` excepted) and camelCase locals (rule F12). Binding and file la
 - `python3 Scripts/Format.py --check --changed` and `python3 Scripts/Tidy.py --preset linux-clang-debug --changed`;
   `--fix` lets clang-tidy apply its fixes, which you then review.
 - `python3 Scripts/CheckLayering.py --changed`: includes, module edges, private headers, forbidden tokens (Arch §4).
-- `python3 Scripts/CheckFiles.py files --changed`: encoding, line endings, `TODO`s, names, acronyms, CMake 3.28.
+- `python3 Scripts/CheckFiles.py files --changed`: encoding, line endings, line width, `TODO`s, names, acronyms, CMake
+  3.28.
 - The pre-commit hook runs the same lints on the staged files; `Lint: NamingSamples` proves the naming rules.

@@ -117,7 +117,8 @@ namespace Onyx::Testing {
 		// Calls one guarded function with path, as the probe helper's <Function> names it, and returns its result;
 		// other is the source of Copy and MoveTo, the target of MoveFrom, the narrower write root that
 		// AtomicFileWriter::Commit runs under and the unresolvable one that UnresolvableRoot sets before its write.
-		// UnsetRoot and EmptyRoot unset or empty the variable before their write.
+		// UnsetRoot and EmptyRoot unset or empty the variable before their write; UnsetRootCheck and EmptyRootCheck
+		// do the same before the guard's check alone, NativeFileSystem::CheckTreeChange, which changes nothing.
 		Result<void> CallGuardedFunction(std::string_view function, const std::string& path, const std::string& other)
 		{
 			if (function == "WriteFileAtomic")
@@ -169,6 +170,17 @@ namespace Onyx::Testing {
 					function == "EmptyRoot" ? std::optional<std::string_view>("") : std::nullopt;
 				OX_TRY(WriteEnvironmentVariable(TestWriteGuard::RootsVariable, value));
 				return FileSystem::WriteFileAtomic(path, AsBytes("probe"));
+			}
+			// The guard's check of every kind of change at path, and no change, after the variable was unset or
+			// emptied: the check only reads the environment and, at most, resolves path
+			if (function == "UnsetRootCheck" || function == "EmptyRootCheck")
+			{
+				const std::optional<std::string_view> value =
+					function == "EmptyRootCheck" ? std::optional<std::string_view>("") : std::nullopt;
+				OX_TRY(WriteEnvironmentVariable(TestWriteGuard::RootsVariable, value));
+				for (const TreeChange change : { TreeChange::Entry, TreeChange::Directory, TreeChange::FollowedEntry })
+					NativeFileSystem::CheckTreeChange(function, path, change);
+				return {};
 			}
 			return Error{ .Code = ErrorCode::InvalidArgument, .Message = fmt::format("Unknown function {}", function) };
 		}
@@ -390,6 +402,32 @@ namespace Onyx::Testing {
 				REQUIRE_FALSE(refused.IsOk());
 				CHECK(refused.GetError().Code == ErrorCode::InvalidArgument);
 			}
+
+#if defined(_WIN32)
+			// Windows also refuses a root that no Windows call can take, and one whose absolute form starts with no
+			// root: a "\\?\" path whose rest starts neither with "UNC" in upper case and a separator, nor with a drive
+			// letter, ':' and a separator, nor with a separator. Both fail before any file-system call.
+			struct WindowsRefusal
+			{
+				std::string Root;
+				std::string_view MessagePart;
+			};
+			const std::vector<WindowsRefusal> windowsRefusals = {
+				{ JoinPath(path, "\xFF"), "is not well-formed UTF-8" },
+				{ "\\\\?\\C:", "starts with no root" },
+				{ "\\\\?\\unc\\server\\share", "starts with no root" },
+				{ "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\", "starts with no root" },
+				{ "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share", "starts with no root" },
+			};
+			for (const WindowsRefusal& refusal : windowsRefusals)
+			{
+				CAPTURE(refusal.Root);
+				const Result<std::string> refused = TestWriteGuard::ResolveRoot(refusal.Root);
+				REQUIRE_FALSE(refused.IsOk());
+				CHECK(refused.GetError().Code == ErrorCode::InvalidArgument);
+				CHECK_MESSAGE(Contains(refused.GetError().Message, refusal.MessagePart), refused.GetError().Message);
+			}
+#endif
 		}
 
 		TEST_CASE("TestWriteGuard: a path resolves as the OS call will resolve it")
@@ -525,6 +563,27 @@ namespace Onyx::Testing {
 				CHECK(ReadText(target) == "probe");
 				CHECK(ReadText(JoinPath(fixture.GetOutside(), "File.txt")) == "outside");
 			}
+
+			// Outside lies in the test output directory, which TestMain makes the write root of an unset or empty
+			// variable, so the writes above would also pass a guard that fell back to that directory or to one that
+			// holds it, such as the preset's build tree. The guard's check alone shows that no directory of that tree
+			// stands in for the variable: each child starts confined to this case's TempDirectory, unsets or empties
+			// the variable and checks every kind of change at a path in the repository root, outside the build tree.
+			// The check changes nothing, and nothing creates or inspects that path, so no call that changes the tree
+			// gets it (rules S1 and S3).
+			const TempDirectory directory;
+			const std::string unconfined = JoinPath(GetRepositoryDirectory(), "TestWriteGuardNeverCreated.txt");
+			REQUIRE_FALSE(TestWriteGuard::IsAtOrBelow(unconfined, GetParentPath(GetTestOutputDirectory())));
+			for (const std::string_view function :
+				{ std::string_view("UnsetRootCheck"), std::string_view("EmptyRootCheck") })
+			{
+				CAPTURE(function);
+				const ProcessResult run = RunProbe(directory.GetPath(), function, unconfined);
+				CAPTURE(run.Stderr);
+				CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+				CHECK(run.Exit.Code == 0);
+				CHECK(SplitLines(run.Stdout) == std::vector<std::string>{ "done" });
+			}
 		}
 
 		TEST_CASE("TestWriteGuard: a tree change outside the write root ends the process before it happens")
@@ -634,6 +693,31 @@ namespace Onyx::Testing {
 				CHECK(run.Exit.Code == 0);
 			}
 			CHECK(FileSystem::GetInfo(JoinPath(newRoot, "a/b")).GetValue().Type == FileType::Directory);
+		}
+
+		TEST_CASE("TestWriteGuard: OpenFileForAppend, and Install on Windows, refuse an empty path before the guard")
+		{
+			// The guard cannot resolve an empty path, so it would count it as outside the write root. The log-file hook
+			// refuses it with IOError first, and so does Termination::Install on Windows, with InvalidArgument, when it
+			// converts the file to a Windows path; on POSIX, Install leaves it to the guard (Core/PlatformHooks.h,
+			// Platform/Termination.h). Each child is confined to this case's TempDirectory and changes nothing.
+			const TempDirectory directory;
+			const ProcessResult append = RunProbe(directory.GetPath(), "OpenFileForAppend", "");
+			CAPTURE(append.Stderr);
+			CHECK(append.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(append.Exit.Code == 1);
+			CHECK(Contains(append.Stdout, "IOError: Cannot open the log file \"\" for appending: the path is empty"));
+
+			const ProcessResult install = RunProbe(directory.GetPath(), "Termination::Install", "");
+#if defined(_WIN32)
+			CAPTURE(install.Stderr);
+			CHECK(install.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(install.Exit.Code == 1);
+			CHECK(Contains(install.Stdout, "InvalidArgument: The path is empty, so it names no file"));
+#else
+			CheckStoppedByGuard(install, "Termination::Install", "");
+			CHECK(Contains(install.Stderr, "it cannot be resolved (Cannot resolve the empty path: it names no file)"));
+#endif
 		}
 	}
 

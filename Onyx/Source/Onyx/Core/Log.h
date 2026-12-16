@@ -139,7 +139,9 @@ namespace Onyx {
 		static void Shutdown();
 		// Appends every later entry to path (UTF-8, the PID in each line, flushed after every entry), opened through
 		// Detail::OpenFileForAppend(path, FileRolloverBytes); "" closes the file. The owner chooses the path (Arch §7,
-		// D38). An IOError keeps the previous file. Thread-safe.
+		// D38). An error of the hook (Core/PlatformHooks.h) is returned and keeps the previous file. In every build but
+		// Dist, while ONYX_TEST_WRITE_ROOTS names a directory, a path that Platform's test write guard does not find
+		// inside it ends the process in the hook instead. Thread-safe.
 		static Result<void> SetFile(std::string_view path);
 		// The frame stamped on later entries (Arch D51: SceneRuntime sets F at step 1 and F + 1 after step 8; 0 outside
 		// play). Thread-safe.

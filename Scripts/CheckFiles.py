@@ -5,8 +5,8 @@
 'files' applies the rules below to every file git tracks or would add (the untracked files that .gitignore does not
 exclude), read from the working tree; the third-party trees Vendor/<Name>/ are out of scope (Vendor/CMakeLists.txt,
 Vendor/Vendor.json and the glue in Vendor/Integration/ are Onyx-owned), and the content-locked agent project
-Examples/Trifall/ skips F1-F4 (Arch D114). C, C++ and GLSL are read after stripping comments and literal contents
-(CheckLayering.py's lexer), Python through the tokenize module, Lua and CMake with their own lexers.
+Examples/Trifall/ skips F1-F4 and F19 (Arch D114). C, C++ and GLSL are read after stripping comments and literal
+contents (CheckLayering.py's lexer), Python through the tokenize module, Lua and CMake with their own lexers.
 
   F1   Text files are valid UTF-8 without a byte order mark.
   F2   Text files use LF only; files whose .gitattributes eol is crlf (.bat, .cmd, .ps1) keep CRLF.
@@ -82,11 +82,18 @@ Examples/Trifall/ skips F1-F4 (Arch D114). C, C++ and GLSL are read after stripp
        of such a name, which select no case, and the case would never run (Testing.md §2.4). No preprocessor
        directive but an #include or #import names one of these macros: the cases of a macro that wraps or aliases
        one have names that this scan never reads, so such a macro needs F18 extended first.
+  F19  No line of a C, C++ or GLSL file is wider than 120 columns (CodeStyle §2, .clang-format's ColumnLimit), also
+       where clang-format leaves a line as it is: comments (ReflowComments: Never) and raw string literals, which it
+       never splits (it splits ordinary ones, BreakStringLiterals). Columns count as clang-format counts them: a tab
+       advances to the next multiple of 4, a wide or full-width East Asian character (East_Asian_Width W or F) takes
+       2, a non-spacing or enclosing combining mark (Mn, Me) none and every other code point 1. Each such line is
+       reported with its width. Checked: every C, C++ and GLSL file outside Vendor/<Name>/, Vendor/Integration/
+       included, which Format.py formats too.
 
 Commands:
   files [--staged | --changed [--base REF]] [PATH ...]
                    Check the files (all candidates, the staged ones or the changed ones, narrowed to PATHs) against
-                   F1-F18. --staged selects 'git diff --cached --name-only --diff-filter=ACMR HEAD' (every staged
+                   F1-F19. --staged selects 'git diff --cached --name-only --diff-filter=ACMR HEAD' (every staged
                    file while HEAD does not exist yet); --changed the files changed since the merge base of --base
                    (default main) and HEAD, untracked files that are not ignored included; files are read from the
                    working tree.
@@ -145,9 +152,9 @@ Exit codes:
        level, a --build-dir that is not a directory
     4  environment: git or cmake is missing, or this script does not lie in a git work tree
 
-API: check_paths, pending_markers (PendingMarker), CheckContext, load_context, lex_cmake, lex_lua, miscased_words,
-parse_trace, split_command, include_directories, load_compile_database, IncludeTrees, check_include_directories.
-Scripts import it as a sibling module: 'import CheckFiles' from Scripts/.
+API: check_paths, pending_markers (PendingMarker), CheckContext, load_context, lex_cmake, lex_lua, line_width,
+miscased_words, parse_trace, split_command, include_directories, load_compile_database, IncludeTrees,
+check_include_directories. Scripts import it as a sibling module: 'import CheckFiles' from Scripts/.
 """
 
 import argparse
@@ -164,6 +171,7 @@ import subprocess
 import sys
 import tempfile
 import tokenize
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Final
@@ -195,7 +203,7 @@ COMPILE_DATABASE_NAME: Final = "compile_commands.json"
 KNOWN_ISSUES_DIRECTORY: Final = PurePosixPath("docs/KnownIssues")
 DEFAULT_BASE: Final = "main"
 CONTENT_LOCKED: Final = "Examples/Trifall/"
-"""The agent project that git stores under its own .gitattributes; F1-F4 skip it (Arch D114)."""
+"""The agent project that git stores under its own .gitattributes; F1-F4 and F19 skip it (Arch D114)."""
 
 C_FAMILY_SUFFIXES: Final = CheckLayering.C_FAMILY_SUFFIXES
 HEADER_SUFFIXES: Final = CheckLayering.HEADER_SUFFIXES
@@ -204,6 +212,10 @@ F12_SUFFIXES: Final = frozenset({".vert", ".frag", ".comp", ".glslh"})
 ONYX_CODE_ROOTS: Final = ("Onyx/", "OnyxEditor/", "OnyxPlayer/", "OnyxShaderTools/", "OnyxTools/", "Tests/", "Tools/")
 """Where Onyx C and C++ code lives (Arch §2); Vendor/Integration/ is the one other, naming-exempt place."""
 INTEGRATION_DIRECTORY: Final = "Vendor/Integration/"
+MAX_LINE_COLUMNS: Final = 120
+"""F19's limit, CodeStyle §2 and .clang-format's ColumnLimit."""
+TAB_COLUMNS: Final = 4
+"""The tab width of CodeStyle §2 and .clang-format's TabWidth: a tab advances to the next multiple of it."""
 
 AREAS: Final = frozenset(
     {
@@ -1053,6 +1065,8 @@ class _FileCheck:
         self.check_line_endings()
         self.check_whitespace()
         self.check_markers()
+        if self.suffix in C_FAMILY_SUFFIXES or self.suffix in GLSL_SUFFIXES:
+            self.check_line_width()
         path = self.path
         if self.suffix in C_FAMILY_SUFFIXES:
             self.check_pragma_and_pch()
@@ -1637,6 +1651,18 @@ class _FileCheck:
                     if problem is not None:
                         self.report(number, "F17", f"{method} {parameter} \"{item}\" {problem} (Arch D95)")
 
+    # F19 --------------------------------------------------------------------------------------------------------------
+
+    def check_line_width(self) -> None:
+        for number, line in enumerate(self.text.split("\n"), start=1):
+            columns = line_width(line.removesuffix("\r"))
+            if columns > MAX_LINE_COLUMNS:
+                message = (
+                    f"the line is {columns} columns wide, more than {MAX_LINE_COLUMNS} (a tab advances to the next "
+                    f"multiple of {TAB_COLUMNS}; CodeStyle §2)"
+                )
+                self.report(number, "F19", message)
+
 
 def _json_walk(value: object, path: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], object]]:
     """(path, value) for every member and element below value; array indices are path segments too."""
@@ -2046,6 +2072,27 @@ def _case_macro_directives(lexed: CheckLayering.LexedSource) -> list[tuple[int, 
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# F19: line width
+
+
+def line_width(line: str) -> int:
+    """The columns of line as clang-format counts them (F19): a tab advances to the next multiple of TAB_COLUMNS, a
+    wide or full-width East Asian character takes 2, a non-spacing or enclosing combining mark none and every other code
+    point 1."""
+    columns = 0
+    for character in line:
+        if character == "\t":
+            columns += TAB_COLUMNS - columns % TAB_COLUMNS
+        elif unicodedata.category(character) in ("Mn", "Me"):
+            continue
+        elif unicodedata.east_asian_width(character) in ("W", "F"):
+            columns += 2
+        else:
+            columns += 1
+    return columns
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # Checking files
 
 
@@ -2069,7 +2116,7 @@ def _rule_order(rule: str) -> int:
 
 
 def check_paths(context: CheckContext, paths: Sequence[str]) -> list[Violation]:
-    """Applies F1-F18 to the repository-relative paths (files that exist under context.root)."""
+    """Applies F1-F19 to the repository-relative paths (files that exist under context.root)."""
     attributes = git_attributes(context.root, paths)
     violations: list[Violation] = []
     for path in paths:
@@ -2692,7 +2739,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-test", action="store_true", help="run the offline self-test")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     files = commands.add_parser(
-        "files", prog="CheckFiles.py files", help="check files against F1-F18", description="Check files against F1-F18"
+        "files", prog="CheckFiles.py files", help="check files against F1-F19", description="Check files against F1-F19"
     )
     selection = files.add_mutually_exclusive_group()
     selection.add_argument("--staged", action="store_true", help="check the staged files (git diff --cached HEAD)")
@@ -2975,6 +3022,20 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
     engine = "Onyx/Source/Onyx"
     lighting = "Onyx/Shaders/Include/Lighting.glslh"
     clock_tests = "Tests/Unit/Core/ClockTests.cpp"
+    width_source = f"{engine}/Core/Width.cpp"
+    width_lines = (
+        "// " + "x" * 117,  # 2: exactly 120 columns
+        "// " + "x" * 118,  # 3: 121
+        "\t// " + "x" * 113,  # 4: a leading tab takes 4 columns, so 120
+        "\t// " + "x" * 114,  # 5: 121
+        "//\t" + "x" * 116,  # 6: an inner tab after 2 columns advances to column 4, so 120
+        "// x\t" + "x" * 113,  # 7: a tab after 4 columns advances to column 8, so 121
+        "// " + "\u00e9" * 117,  # 8: 120 columns of two-byte characters
+        "// " + "\u754c" * 58 + "x",  # 9: a wide character takes 2 columns, so 120
+        "// " + "\u754c" * 59,  # 10: 121
+        "// " + "e\u0301" * 117,  # 11: a combining mark takes none, so 120
+    )
+    width_text = pch + "".join(line + "\n" for line in width_lines)
     cases: list[tuple[str, Callable[[], None]]] = [
         (
             "F1-F3: CRLF, a missing final newline, trailing space and tab, a BOM and invalid UTF-8 fail; a .bat "
@@ -3000,12 +3061,14 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
             ),
         ),
         (
-            "F1-F4 skip the content-locked Examples/Trifall/: a file without final newline, a CRLF .lua line and a "
-            "bare TODO pass",
+            "F1-F4 and F19 skip the content-locked Examples/Trifall/: a file without final newline, a CRLF .lua line, "
+            "a bare TODO and GLSL and C++ lines of 121 columns pass",
             tree(
                 {
                     "Examples/Trifall/Project.oxproj": "{\"Name\": \"Trifall\"}",
                     "Examples/Trifall/Assets/Scripts/Board.lua": "-- TODO make it faster\r\nlocal board = {}\r\n",
+                    "Examples/Trifall/Assets/Shaders/Glow.frag": "// " + "x" * 118 + "\n",
+                    "Examples/Trifall/Assets/Native/Board.cpp": "// " + "x" * 118 + "\n",
                 },
                 set(),
             ),
@@ -3343,6 +3406,22 @@ def _cases(acronyms: frozenset[str], compat: CMakeCompat, sandbox: _Sandbox) -> 
             tree(
                 {"Tests/Scenarios/Play/Restart.jsonl": _scenario()},
                 {("Tests/Scenarios/Play/Restart.jsonl", line, "F17") for line in (2, 6, 8, 9)},
+            ),
+        ),
+        (
+            "F19: C, C++ and GLSL lines of 121 columns fail, also through leading and inner tabs and wide characters, "
+            "in Vendor/Integration/ too; exactly 120 columns, 120 columns of two-byte characters or with combining "
+            "marks, and long Markdown and Python lines pass",
+            tree(
+                {
+                    width_source: width_text,
+                    "Onyx/Shaders/Include/Width.glslh": "// " + "x" * 118 + "\n",
+                    "Vendor/Integration/WidthImpl.c": "// " + "x" * 118 + "\n",
+                    "docs/Wide.md": "x" * 200 + "\n",
+                    "Scripts/Wide.py": "# " + "x" * 200 + "\n",
+                },
+                {(width_source, line, "F19") for line in (3, 5, 7, 10)}
+                | {("Onyx/Shaders/Include/Width.glslh", 1, "F19"), ("Vendor/Integration/WidthImpl.c", 1, "F19")},
             ),
         ),
         (
@@ -3783,6 +3862,31 @@ def _case_words(acronyms: frozenset[str]) -> None:
         _expect_equal(miscased_words(name, acronyms), expected, name)
 
 
+def _case_line_width(acronyms: frozenset[str], compat: CMakeCompat) -> None:
+    samples = {
+        "": 0,
+        "x" * 120: 120,
+        "\t": 4,
+        "\t\t": 8,
+        "\tx": 5,
+        "x\tx": 5,
+        "xxx\tx": 5,
+        "xxxx\tx": 9,
+        "\u00e9": 1,  # e with acute: two bytes, one column
+        "\u754c": 2,  # a wide CJK character
+        "\uff26": 2,  # a full-width F
+        "e\u0301": 1,  # e and a combining acute accent (Mn)
+        "\u20dd": 0,  # a combining enclosing circle (Me)
+    }
+    for line, expected in samples.items():
+        _expect_equal(line_width(line), expected, f"the width of {line!r}")
+    data = ("\t// " + "x" * 114 + "\n").encode("utf-8")
+    check = _FileCheck(CheckContext(REPOSITORY_ROOT, acronyms, compat), "Onyx/Source/Onyx/Core/Width.h", data, {})
+    check.check_line_width()
+    message = "the line is 121 columns wide, more than 120 (a tab advances to the next multiple of 4; CodeStyle §2)"
+    _expect_equal([(item.line, item.rule, item.message) for item in check.violations], [(1, "F19", message)], "F19")
+
+
 def _run_self_test() -> int:
     try:
         acronyms = load_acronyms(REPOSITORY_ROOT / ACRONYMS_PATH)
@@ -3801,6 +3905,11 @@ def _run_self_test() -> int:
                 lambda: _case_pending_listing(sandbox),
             ),
             ("F14: word splitting and the acronym casing rule", lambda: _case_words(acronyms)),
+            (
+                "F19: line_width counts a tab to the next multiple of 4, a wide character as 2 and a combining mark "
+                "as 0, and the diagnostic names the width",
+                lambda: _case_line_width(acronyms, compat),
+            ),
             (
                 "the committed Scripts/CMakeCompat.json, Scripts/Acronyms.json and Scripts/StandardHeaders.json are "
                 "canonical and load",

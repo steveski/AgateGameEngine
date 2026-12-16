@@ -37,8 +37,8 @@ appears with the work package that fills it (`docs/Roadmap.md`).
 
 ## Commands
 
-Run them from the repository or worktree root. Scratch files go to `$TMP`, which is `build/<preset>/TestOutput/Tmp/`
-(create it and export `TMPDIR=$TMP` for tools that write temporary files), never to `/tmp`.
+Run them from the repository or worktree root. Scratch files go to `$TMP` (`build/<preset>/TestOutput/Tmp/`; export
+`TMPDIR=$TMP`), not `/tmp`; shell file commands change only `build/` and `.cache/`, never via a possibly empty variable.
 - Configure and build: `cmake --preset linux-clang-debug` and `cmake --build --preset linux-clang-debug`; that is the
   default developer preset, and `CMakePresets.json` holds the others (Arch §3.4).
 - Configure, build and test in one workflow: `cmake --workflow --preset ci-linux-clang`, also `ci-linux-gcc`.
@@ -46,7 +46,7 @@ Run them from the repository or worktree root. Scratch files go to `$TMP`, which
 - Before every handoff: `python3 Scripts/RunTests.py --gate wp`.
 - Format: `python3 Scripts/Format.py` rewrites C and C++ sources; `python3 Scripts/Format.py --check` only reports.
 - Tidy: `python3 Scripts/Tidy.py --preset linux-clang-debug --changed`.
-- File lints (encoding, line endings, `TODO`s, names): `python3 Scripts/CheckFiles.py files --changed`.
+- File lints (encoding, line endings, line width, `TODO`s, names): `python3 Scripts/CheckFiles.py files --changed`.
 - Layering and agent-document lints: `python3 Scripts/CheckLayering.py` and `python3 Scripts/CheckAgentDocs.py`.
 - Owned paths inside a WP worktree: `python3 Scripts/NewWorkPackage.py check`.
 - The pre-commit hook's checks against `main`, without staging: `python3 Scripts/PreCommit.py check --base main`.

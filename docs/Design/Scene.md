@@ -724,6 +724,8 @@ names through `SceneReadContext::PhysicsLayers`, and an unknown `RigidBody.Layer
 
 Label `unit`, CPU only (no GPU or golden tests), ASan + UBSan through the phase gate; `TEST_SUITE("Scene")` with fixed
 seeds, in `Tests/Unit/Scene/Core/` (3.3), `Tests/Unit/Scene/Serialization/` (3.4) and `Tests/Unit/FeatureTest/` (3.5).
+The `ProjectSettings:` case mirrors its source, `Runtime/ProjectSettings*.cpp`: it lives in
+`Tests/Unit/Runtime/ProjectSettingsTests.cpp` (3.4) under `TEST_SUITE("Runtime")` (docs/Decisions.md, 3.amend-1, P-i).
 **(A)** marks a Roadmap Phase 3 acceptance item.
 
 | Test cases | Prove |

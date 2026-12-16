@@ -94,7 +94,8 @@ namespace Onyx {
 		TEST_CASE("JSONObjectReader: typed reads keep missing keys and fail on wrong types with pointers")
 		{
 			const JSON object = Parse(R"({"Flag": true, "Count": 7, "Whole": 2.0, "Half": 2.5, "Huge": 9007199254740992,
-				"Ratio": 0.25, "Big": 1e39, "Text": "x", "ID": null, "Other": "0123456789ABCDEF", "Number": 16777217})");
+				"Ratio": 0.25, "Big": 1e39, "Text": "x", "ID": null, "Other": "0123456789ABCDEF",
+				"Number": 16777217})");
 			JSONObjectReader reader(object, "/Root", "Owner", ErrorCode::ParseError);
 
 			bool flag = false;

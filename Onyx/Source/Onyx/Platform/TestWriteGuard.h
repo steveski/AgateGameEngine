@@ -32,8 +32,11 @@ namespace Onyx::TestWriteGuard {
 	// The physical form of directory as the guard resolves a write root: every link on it followed, a link at
 	// directory itself too, "." and ".." resolved as the OS resolves them, and a part that does not exist yet kept as
 	// text; '/'-separated, without a trailing '/' unless it is a root. InvalidArgument when directory is not absolute,
-	// holds U+0000, ends in a link to nothing or has a "." or ".." segment after a part that does not exist yet; the
-	// OS error when it cannot be resolved otherwise (a directory that cannot be searched, a loop of links). Reads the
+	// holds U+0000, ends in a link to nothing or has a "." or ".." segment after a part that does not exist yet, and on
+	// Windows also when it is not well-formed UTF-8 or its absolute form starts with no root: a "\\?\" path whose rest
+	// starts neither with "UNC" in upper case and a separator, nor with a drive letter, ':' and a separator, nor with
+	// a separator ("\\?\C:", "\\?\unc\server\share", "\\?\Volume{...}\", "\\?\GLOBALROOT\..."); the OS error when it
+	// cannot be resolved otherwise ("\\?\UNC\server", a directory that cannot be searched, a loop of links). Reads the
 	// file system only. Thread-safe.
 	Result<std::string> ResolveRoot(std::string_view directory);
 	// True when path is directory itself or lies below it by whole segments, both resolved forms: "/T/Inside/x" and

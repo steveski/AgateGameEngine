@@ -1,6 +1,7 @@
 #include "oxpch.h"
 
 #include "Onyx/Platform/FileSystem.h"
+#include "Onyx/Platform/Internal/ASCII.h"
 #include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Windows/UTF16.h"
 
@@ -492,8 +493,7 @@ namespace Onyx::NativeFileSystem {
 	bool IsAbsolutePath(std::string_view path)
 	{
 		const auto isSeparator = [](char character) { return character == '/' || character == '\\'; };
-		const bool isDriveLetter = path.size() >= 3
-			&& ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':';
+		const bool isDriveLetter = path.size() >= 3 && Utils::IsASCIILetter(path[0]) && path[1] == ':';
 		if (isDriveLetter && isSeparator(path[2]))
 			return true;
 		return path.size() >= 2 && isSeparator(path[0]) && isSeparator(path[1]);
@@ -871,8 +871,9 @@ namespace Onyx::NativeFileSystem {
 
 	Result<std::string> MakeAbsolute(std::string_view path)
 	{
-		// ToExtendedPath removes "." and ".." segments and resolves a path without a root ("x", "\x", "C:x") against
-		// the working directory
+		// ToExtendedPath resolves "." and ".." segments as text and a path without a root ("x", "\x", "C:x") against
+		// the working directory, while an input already in the "\\?\" or "\\.\" form keeps its segments as the call
+		// receives them (Windows takes a "\\?\" path literally and normalizes a "\\.\" path itself)
 		const Result<std::wstring> widePath = Utils::ToExtendedPath(path);
 		if (!widePath.IsOk())
 			return widePath.GetError();

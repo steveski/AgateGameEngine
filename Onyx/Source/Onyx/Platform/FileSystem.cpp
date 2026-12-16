@@ -4,6 +4,7 @@
 
 #include "Onyx/Core/Assert.h"
 #include "Onyx/Core/Buffer.h"
+#include "Onyx/Platform/Internal/ASCII.h"
 #include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Process.h"
 
@@ -29,6 +30,7 @@ namespace Onyx {
 	using NativeFileSystem::MakePathError;
 	using NativeFileSystem::NativeHandle;
 	using NativeFileSystem::QuotePath;
+	using Utils::IsASCIILetter;
 
 	namespace {
 
@@ -184,11 +186,6 @@ namespace Onyx {
 		}
 
 		// Project paths (Design/Core.md §3.1, C11) --------------------------------------------------------------------
-
-		bool IsASCIILetter(char character)
-		{
-			return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
-		}
 
 		char ToASCIIUpper(char character)
 		{

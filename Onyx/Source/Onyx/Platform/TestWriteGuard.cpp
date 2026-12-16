@@ -4,6 +4,7 @@
 
 #include "Onyx/Core/Log.h"
 #include "Onyx/Platform/FileSystem.h"
+#include "Onyx/Platform/Internal/ASCII.h"
 #include "Onyx/Platform/Internal/NativeFileSystem.h"
 #include "Onyx/Platform/Process.h"
 
@@ -25,13 +26,9 @@ namespace Onyx {
 #ifndef OX_DIST
 	using NativeFileSystem::MakePathError;
 	using NativeFileSystem::QuotePath;
+	using Utils::IsASCIILetter;
 
 	namespace {
-
-		bool IsASCIILetter(char character)
-		{
-			return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
-		}
 
 		// The length of the root that starts an absolute path as MakeAbsoluteForResolution gives it: "/" (POSIX), "C:/"
 		// or "//server/share/" (Windows); 0 for a path without one

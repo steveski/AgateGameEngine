@@ -129,6 +129,10 @@ namespace Onyx {
 			const Testing::TempDirectory directory;
 			const std::string path = JoinPath(directory.GetPath(), "Hook.log");
 			const std::string old = path + ".old";
+			// No file yet: GetInfo's NotFound is no error, and the open creates the file
+			Append(path, 100, "first\n");
+			CHECK(ReadText(path) == "first\n");
+			CHECK_FALSE(FileSystem::Exists(old));
 			const std::string hundredBytes(100, 'x');
 			WriteText(path, hundredBytes);
 			// 0 never rolls over, and a smaller file is appended to
@@ -150,6 +154,47 @@ namespace Onyx {
 			REQUIRE_FALSE(file.IsOk());
 			CHECK(file.GetError().Code == ErrorCode::IOError);
 			CHECK(file.GetError().Message.find(directory.GetPath()) != std::string::npos);
+		}
+
+		TEST_CASE("PlatformHooks: OpenFileForAppend returns the rollover's InvalidArgument for a last segment \"..\"")
+		{
+			// With rolloverBytes not 0 the hook reads the size of the file through FileSystem::GetInfo, which refuses a
+			// last segment "." or "..", and returns that error as it is; Logs exists, so nothing is created
+			const Testing::TempDirectory directory;
+			const std::string logs = JoinPath(directory.GetPath(), "Logs");
+			const Result<void> created = FileSystem::CreateDirectories(logs);
+			REQUIRE_MESSAGE(created.IsOk(), DescribeError(created));
+			const Result<Detail::FileHandle> file = Detail::OpenFileForAppend(JoinPath(logs, ".."), 1);
+			REQUIRE_FALSE(file.IsOk());
+			CHECK(file.GetError().Code == ErrorCode::InvalidArgument);
+			CHECK(file.GetError().Message.find("names no entry of its own") != std::string::npos);
+
+			// Without a rollover the open itself fails on the directory that the path names
+			const Result<Detail::FileHandle> opened = Detail::OpenFileForAppend(JoinPath(logs, ".."), 0);
+			REQUIRE_FALSE(opened.IsOk());
+			CHECK(opened.GetError().Code == ErrorCode::IOError);
+		}
+
+		TEST_CASE("PlatformHooks: OpenFileForAppend refuses a path no OS call can take before the test write guard")
+		{
+			// The test write guard, which checks the path next, could not resolve such a path and would end the process
+			const Testing::TempDirectory directory;
+			const Result<Detail::FileHandle> file =
+				Detail::OpenFileForAppend(JoinPath(directory.GetPath(), std::string_view("a\0b", 3)), 0);
+			REQUIRE_FALSE(file.IsOk());
+#if defined(_WIN32)
+			// The conversion to a Windows path refuses U+0000 and a path that is not well-formed UTF-8
+			CHECK(file.GetError().Code == ErrorCode::InvalidArgument);
+			CHECK(file.GetError().Message.find("is not well-formed UTF-8 without U+0000") != std::string::npos);
+			const Result<Detail::FileHandle> illFormed =
+				Detail::OpenFileForAppend(JoinPath(directory.GetPath(), "\xFF"), 0);
+			REQUIRE_FALSE(illFormed.IsOk());
+			CHECK(illFormed.GetError().Code == ErrorCode::InvalidArgument);
+			CHECK(illFormed.GetError().Message.find("is not well-formed UTF-8") != std::string::npos);
+#else
+			CHECK(file.GetError().Code == ErrorCode::IOError);
+			CHECK(file.GetError().Message.find("the path is empty or holds a NUL byte") != std::string::npos);
+#endif
 		}
 
 		TEST_CASE("PlatformHooks: IsDebuggerAttached is false in a process that no debugger traces")
