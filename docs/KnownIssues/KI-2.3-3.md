@@ -2,13 +2,15 @@
 
 - **Status:** Open
 - **Area:** Build
-- **Plan:** The Phase 2 gate pushes `main` (Arch D116, D117) and `RunTests.py --fetch-ci` reads the run; each item
-  that fails there is fixed at that gate or recorded in a `KI-2-<n>` file that the user accepts (Arch D108). The first
-  run failed in four jobs, whose causes orchestrator amendment 2.amend-5 fixes, and the second in three, whose causes
-  2.amend-6 fixes, so the gate pushes again. A run that passes every job leaves open only the Windows and macOS paths
-  of the `--ci-job` Command steps (Problem), which join the `windows` and `macos` jobs only when WP 10.3 merges
-  (`Scripts/Ci/Jobs.json`), so this file stays open after such a run and is closed when a run of the Phase 10 gate has
-  passed those jobs with their Command steps
+- **Plan:** Each phase gate pushes `main` (Arch D116, D117) and `RunTests.py --fetch-ci` reads the run; each item that
+  fails there is fixed at that gate or recorded in a `KI-N-<n>` file that the user accepts (Arch D108). At the Phase 2
+  gate the first run failed in four jobs, whose causes orchestrator amendment 2.amend-5 fixes, the second in three,
+  whose causes 2.amend-6 fixes, and the third, 49745456007, only in `macos`, on a test's own argument parser (KI-2-2,
+  which the user accepted there); an orchestrator amendment early in Phase 3 fixes that parser, and the Phase 3 gate's
+  run then verifies `macos`. That leaves open only the Windows and macOS paths of the `--ci-job` Command steps
+  (Problem), which join the `windows` and `macos` jobs only when WP 10.3 merges (`Scripts/Ci/Jobs.json`), so this file
+  stays open after the Phase 3 gate's run and is closed when a run of the Phase 10 gate has passed those jobs with
+  their Command steps
 
 ## Problem
 `.github/workflows/ci.yml`, `Scripts/Ci/Jobs.json` and the CI-facing parts of `Scripts/RunTests.py` have never run on
@@ -49,19 +51,26 @@ The second run, 49466186827 for `main` 8323778 (`docs/Decisions.md`, "2026-12-15
 Each of the three jobs failed one `unit` case and nothing else: `Reflection: ToJSON output passes ValidateJSON` in
 `macos` (Core's `Unique` check ordered JSON values with nlohmann's `<`, which with Xcode 16.0's libc++ compares the
 members of objects by type alone) and `TestMain: test processes disable core dumps and crash dialogs` in both Windows
-jobs (the case's own check of the debug CRT's report file); 2.amend-6 fixes both. Still open: whether `macos`,
-`windows` and `windows-min` pass with those fixes, and the Windows and macOS paths of the `--ci-job` Command steps
-(from WP 10.3).
+jobs (the case's own check of the debug CRT's report file); 2.amend-6 fixes both.
 
-Reproduce at the Phase 2 gate, after its next push:
+The third run, 49745456007 for `main` ebc676d (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate"), settled `windows`
+and `windows-min`: both passed their one step, `unit`, build included; `linux-asan`, `linux-clang`, `linux-gcc13` and
+`release-linux` passed again. `macos` built every target again and failed one `unit` case and nothing else,
+`Process: only the three pipes are inherited`, on the test's own argument parser (KI-2-2), which the user accepted as
+`NotVerified` at the Phase 2 gate (O-d). Still open: whether `macos` passes a whole run, which the Phase 3 gate's run
+decides after the orchestrator amendment that fixes KI-2-2, and the Windows and macOS paths of the `--ci-job` Command
+steps (from WP 10.3).
+
+Reproduce at the Phase 3 gate, after its push:
 
 ```
 python3 Scripts/RunTests.py --fetch-ci
 ```
 
 ## Impact
-`macos`, `windows` and `windows-min` stay unverified until a run passes them, and the Windows and macOS paths of the
-Command steps until a run of the Phase 10 gate passes them; the local gates are unaffected.
+`macos` stays unverified until a run passes it (the Phase 3 gate's, after the orchestrator amendment that fixes
+KI-2-2), and the Windows and macOS paths of the Command steps until a run of the Phase 10 gate passes them; `windows`
+and `windows-min` passed run 49745456007, and the local gates are unaffected.
 
 ## Workaround
 None

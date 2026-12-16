@@ -2,15 +2,14 @@
 
 - **Status:** Open
 - **Area:** Vendor
-- **Plan:** The user chooses at the Phase 2 gate (hard rule 3) between two forms of a `License` with `Spdx`
-  `Zlib AND MIT`: the nine protocol files in `License.Files` after `LICENSE.md` (works with today's `Vendor.py`, at the
-  cost of 260,339 bytes of protocol XML in every export's `LICENSES/GLFW.txt`), or an amendment of `Vendor.py` that
-  joins several `Extract` ranges, so that only the nine `<copyright>` blocks follow `LICENSE.md`. The orchestrator then
-  lands the chosen form as an amendment before WP 10.2, whose `cmake/OnyxPackaging.cmake` first copies license texts
-  into exports, merges: the `GLFW` entry of `Vendor/Vendor.json`, `python3 Scripts/Vendor.py sync GLFW`, Dependencies
-  §2 (GLFW's License: Zlib; MIT for the Wayland protocol files `deps/wayland/*.xml` compiled in with
-  `OX_GLFW_WAYLAND`), §7.1 and Design/Export.md §6.3 (the `Files` users, or the new `License` form), and for the second
-  form also `Scripts/Vendor.py` with its self-test and Dependencies §7.2; this file closes with that amendment
+- **Plan:** The user chose the second form at the Phase 2 gate (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate", O-b):
+  `Vendor.py` learns a `License` that joins several `Extract` ranges, so that only the nine `<copyright>` blocks of the
+  Wayland protocol files follow `LICENSE.md`, with `Spdx` `Zlib AND MIT`. An orchestrator amendment lands it before WP
+  10.2, whose `cmake/OnyxPackaging.cmake` first copies license texts into exports, merges: `Scripts/Vendor.py` with its
+  self-test, the `GLFW` entry of `Vendor/Vendor.json`, `python3 Scripts/Vendor.py sync GLFW`, Dependencies §2 (GLFW's
+  License: Zlib; MIT for the Wayland protocol files `deps/wayland/*.xml` compiled in with `OX_GLFW_WAYLAND`), §7.1 and
+  §7.2 and Design/Export.md §6.3, through skill `onyx-vendor-update`, which only the user starts (a typed
+  `/onyx-vendor-update`, CLAUDE.md); this file closes with that amendment
 
 ## Problem
 The `GLFW` entry of `Vendor/Vendor.json` records `Zlib` with `License.File` `LICENSE.md`. GLFW's kept

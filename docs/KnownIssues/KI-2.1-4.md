@@ -1,14 +1,9 @@
 # KI-2.1-4: The pinned Cousine OFL.txt names other copyright holders than the shipped Cousine font
 
-- **Status:** Open
+- **Status:** Closed (Work-Package 2.gate)
 - **Area:** Vendor
-- **Plan:** The user decides at the Phase 2 gate (hard rule 3) between accepting the text as it is and an OFL text
-  with the shipped font's own notice (from an earlier `google/fonts` commit, if one has it, or from another source that
-  the user approves); the orchestrator lands that change as an amendment (`Vendor/Vendor.json`, `Vendor.py update` and
-  `sync FontLicenses`, and the documents that record the pinned text: Dependencies §3 and §7.2 and Arch §0's data
-  additions, for a source other than `google/fonts` also Dependencies §7.1 and Design/Export.md §6.3) before WP 10.2,
-  whose `cmake/OnyxPackaging.cmake` first copies license texts into exports, merges, and this file closes with that
-  amendment or with the user's acceptance
+- **Plan:** None: the user accepted the pinned text as it is at the Phase 2 gate (`docs/Decisions.md`,
+  "2026-12-16 — Phase 2 gate", O-c)
 
 ## Problem
 `Vendor/FontLicenses/OFL.txt`, Cousine's `ofl/cousine/OFL.txt` from `github.com/google/fonts` at the commit that WP 2.1
@@ -47,4 +42,6 @@ files"). No export exists before Phase 10, so nothing has shipped; development b
 None
 
 ## Resolution
-None yet
+The user accepted the pinned `OFL.txt` as it is at the Phase 2 gate (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate",
+O-c): its license terms are the shipped font's (OFL-1.1), and the font carries its own 2010 notice and its license name
+in its name table, which the OFL's condition 2 allows. No pin or text changed; the `2.gate` commit closes this file.

@@ -5,6 +5,34 @@ decision, consequences, affected documents. The affected documents are updated i
 history and `docs/Architecture.md` the current state. Newest entry first. Only the orchestrator, `N.0` WPs and WP 12.6
 edit this file (Roadmap §0).
 
+## 2026-12-16 — Phase 2 gate
+
+**Context.** The Phase 2 gate (Roadmap Phase 2; Arch §17.4, D116) closed Phase 2 on `main` ebc676d (2.amend-6), whose
+tree e61ef5e6 passed the phase gate: `linux-clang-debug` with every default label (238 tests passed), `linux-gcc-debug`
+`unit` (214), `linux-gcc-release` with every default label (235), `linux-clang-asan` `unit` and `editor` (217; its
+`gpu`, `scenario` and `feature` step has no test yet) and `linux-clang-tsan` `unit` and `editor` (215), with no failure,
+skip or warning, and the commit audit. Phase 10 is not due, so no release gate ran, and Phase 2 names no agent run. The
+user fast-forwarded the main checkout to ebc676d and pushed it through the `pre-push` hook's public-origin check. CI run
+49745456007 for ebc676d passed `linux-asan`, `linux-clang`, `linux-gcc13`, `release-linux`, `windows` and `windows-min`,
+the first run that passes both Windows jobs, and failed one `unit` case in `macos` (KI-2-2). The orchestrator put the
+license questions of KI-2.1-2, KI-2.1-3 and KI-2.1-4 to the user with a recommendation for each, and the user replied,
+verbatim: "I accept your three recommendations". It then asked whether the user accepts as `NotVerified` the `macos`
+job's failure, to be fixed early in Phase 3, and KI-2.4-3's two Windows items that no CI job can check; the user
+replied, verbatim: "Yes, I accept both, keep going". With these acceptances, `python3 Scripts/RunTests.py
+--check-requirements` passed: 41 due proof items, 39 passed and 2 accepted (`CI macos` for B1 and M11), none failed, no
+problem; 146 are not yet due.
+
+**Decisions.**
+
+| ID | Decision | Consequence | Affected documents |
+|---|---|---|---|
+| O-a | KI-2.1-2: the user approves the data addition of cereal's `LICENSE` (BSD-3-Clause) from `github.com/USCiLab/cereal`, at the revision that MoltenVK v1.4.2 builds with, as a macOS-only `Player` entry of `Kind` `File` with `License.Files` that `LICENSE` and `Spdx` `BSD-3-Clause` (hard rule 3) | An orchestrator amendment lands it before WP 10.2 merges, as KI-2.1-2's plan states (`Vendor/Vendor.json`, `Vendor.py sync`, Dependencies §3 and §7.1, Export.md §6.3), through skill `onyx-vendor-update`, which only the user starts (a typed `/onyx-vendor-update`, CLAUDE.md), and closes KI-2.1-2 | `docs/KnownIssues/KI-2.1-2.md` |
+| O-b | KI-2.1-3: the user chooses the second form: `Vendor.py` learns a `License` that joins several `Extract` ranges, so that only the nine `<copyright>` blocks of GLFW's Wayland protocol files follow `LICENSE.md`, with `Spdx` `Zlib AND MIT` | An orchestrator amendment before WP 10.2 merges changes `Scripts/Vendor.py` with its self-test, the `GLFW` entry of `Vendor/Vendor.json` (`Vendor.py sync GLFW`), Dependencies §2, §7.1 and §7.2 and Export.md §6.3, through skill `onyx-vendor-update` (started by the user), and closes KI-2.1-3; no protocol file ships whole | `docs/KnownIssues/KI-2.1-3.md` |
+| O-c | KI-2.1-4: the user accepts the pinned Cousine `OFL.txt` as it is: its terms are the shipped font's (OFL-1.1), and the font carries its own 2010 notice and its license name in its name table, which the OFL's condition 2 allows | No pin or text changes; KI-2.1-4 closes in this commit | `docs/KnownIssues/KI-2.1-4.md` |
+| O-d | The `macos` job of run 49745456007 is accepted as `NotVerified`: it failed only `Process: only the three pipes are inherited`, on the test's own argument parser (KI-2-2) | `Scripts/ToolVersions.json` gets a `NotVerified` entry for `CI macos` whose Reason names KI-2-2; an orchestrator amendment early in Phase 3 fixes the parser and removes the entry, and the Phase 3 gate's CI run verifies `macos` | `Scripts/ToolVersions.json`; `docs/KnownIssues/KI-2-2.md` |
+| O-e | KI-2.4-3's two Windows items that no CI job checks are accepted as `NotVerified`: the Windows test code that only a build without `_DEBUG` compiles, and `GetFullPathNameW` with a rootless path longer than `MAX_PATH` | `Scripts/ToolVersions.json` gets one `NotVerified` entry for both, and KI-2.4-3 becomes `Accepted` and covers them alone (title, Plan and Impact); runs 49466186827 and 49745456007 verified its other Windows and macOS items, and its Problem records the latter and says how each of the two could be observed | `Scripts/ToolVersions.json`; `docs/KnownIssues/KI-2.4-3.md` |
+| O-f | Known issues: KI-2.1-1 and KI-2.3-3 record run 49745456007, as J-g and N-e recorded the earlier runs. `windows` and `windows-min` passed it whole, building `all` (`OnyxVendorSmoke` with `/W4` and warnings as errors included) and passing every `unit` case, so KI-2.1-1's MSVC items hold and KI-2.3-3's Windows jobs are settled; `macos` built `all` and failed only KI-2-2's case (O-d) | KI-2.1-1 covers macOS alone (title, Problem and Impact), and both files plan the `macos` job of the Phase 3 gate's CI run, after the orchestrator amendment that fixes KI-2-2, to verify `macos`; KI-2.3-3 also stays open for the Windows and macOS paths of the `--ci-job` Command steps until a run of the Phase 10 gate has passed them, as before. Both stay `Open` | `docs/KnownIssues/KI-2.1-1.md`; `docs/KnownIssues/KI-2.3-3.md` |
+
 ## 2026-12-15 — Second CI run fixes (2.amend-6)
 
 **Context.** After orchestrator amendment 2.amend-5 the user pushed `main` (8323778) again, and CI run 49466186827

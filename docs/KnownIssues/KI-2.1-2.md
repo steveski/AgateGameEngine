@@ -2,12 +2,14 @@
 
 - **Status:** Open
 - **Area:** Vendor
-- **Plan:** The user decides at the Phase 2 gate on a data addition (hard rule 3): cereal's `LICENSE` from
-  `github.com/USCiLab/cereal` at the revision that MoltenVK v1.4.2 builds with, as a macOS-only `Player` entry of `Kind`
-  `File` (a `Binary` entry takes archive sources only) with `License.Files` that `LICENSE` and `Spdx` `BSD-3-Clause`, so
-  that Design/Export.md §6.3 copies it; the orchestrator lands it as an amendment (`Vendor/Vendor.json`, `Vendor.py
-  sync`, Dependencies §3 and §7.1, Export.md §6.3) before WP 10.2, whose `cmake/OnyxPackaging.cmake` first copies
-  license texts into exports, merges, and this file closes with that amendment
+- **Plan:** The user approved the data addition at the Phase 2 gate (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate",
+  O-a): cereal's `LICENSE` from `github.com/USCiLab/cereal` at the revision that MoltenVK v1.4.2 builds with, as a
+  macOS-only `Player` entry of `Kind` `File` (a `Binary` entry takes archive sources only) with `License.Files` that
+  `LICENSE` and `Spdx` `BSD-3-Clause`, so that Design/Export.md §6.3 copies it. An orchestrator amendment lands it
+  before WP 10.2, whose `cmake/OnyxPackaging.cmake` first copies license texts into exports, merges
+  (`Vendor/Vendor.json`, `Vendor.py sync`, Dependencies §3 and §7.1, Export.md §6.3), through skill
+  `onyx-vendor-update`, which only the user starts (a typed `/onyx-vendor-update`, CLAUDE.md); this file closes with
+  that amendment
 
 ## Problem
 The `MoltenVK` entry of `Vendor/Vendor.json` records `Apache-2.0` with `License.File` `MoltenVK/LICENSE`, the only

@@ -1,22 +1,16 @@
-# KI-2.4-3: The Windows and macOS Platform code and test branches are unverified until a CI run passes them
+# KI-2.4-3: Windows test code without _DEBUG and GetFullPathNameW beyond MAX_PATH are unverified: no CI job checks them
 
-- **Status:** Open
+- **Status:** Accepted (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate")
 - **Area:** Platform
-- **Plan:** The next CI run, when the Phase 2 gate pushes again after orchestrator amendment 2.amend-6 (Arch D108,
-  D116, D117), builds every target and runs `unit` in the `windows` and `windows-min` (MSVC, `/W4 /permissive-` with
-  warnings as errors) and `macos` (Apple Clang 16, deployment target 12.0) jobs; each failure is fixed at that gate (an
-  orchestrator amendment of the files below) or recorded in a `KI-2-<n>` file that the user accepts (Design/Core.md
-  §8). Two items stay unverified even after a run that passes those jobs, and no work package plans to verify them
-  (Problem): the Windows test code that only a build without `_DEBUG` compiles, which no CI job builds, and
-  `GetFullPathNameW` with a rootless path longer than `MAX_PATH`, which no `unit` case resolves. So once those jobs have
-  passed, the orchestrator asks the user at that gate to accept both as `NotVerified` (Arch D46, D108): accepted, this
-  file becomes `Accepted`, naming the `docs/Decisions.md` heading of the acceptance; otherwise it stays open until
-  orchestrator amendments verify what the user did not accept, with a CI step that builds `windows-msvc-release` and
-  runs `unit` or a `unit` case that resolves such a path, and a run has passed them
+- **Plan:** None for the two items that the user accepted as `NotVerified` at the Phase 2 gate (`docs/Decisions.md`,
+  "2026-12-16 — Phase 2 gate", O-e): the Windows test code that only a build without `_DEBUG` compiles, and
+  `GetFullPathNameW` with a rootless path longer than `MAX_PATH`. CI run 49745456007 verified every other item
+  (Problem). A later orchestrator amendment that adds a CI step building `windows-msvc-release` and running `unit`, or a
+  `unit` case that resolves such a path, verifies its item; this file closes once both are verified
 
 ## Problem
 WP 2.4 built and tested Platform and the test support only on the dev box (openSUSE Tumbleweed with glibc; Clang 23.1
-with lld, GCC 16.2). No compiler has seen these files and branches, which were checked by reading only:
+with lld, GCC 16.2). These files and branches were never compiled there, and WP 2.4 checked them by reading only:
 - Windows: every file of `Onyx/Source/Onyx/Platform/Windows/` (`UTF16.{h,cpp}`, `FileSystemWindows.cpp`,
   `PathsWindows.cpp`, `ProcessWindows.cpp`, `DynamicLibraryWindows.cpp`, `SecureRandomWindows.cpp`,
   `TerminationWindows.cpp`, `ConsoleWindows.cpp`, `ErrorDialogWindows.cpp`, `PlatformHooksWindows.cpp`), the `_WIN32`
@@ -75,23 +69,36 @@ to `TestMainTests.cpp` (Clang 23 and GCC 16 have syntax-checked the file's Windo
 against stand-ins for the Windows declarations); that `TestMainAbort`'s own `abort()` ends the process with exit code 3;
 and that the debug CRT's reports reach stderr without a dialog.
 
-Reproduce at the Phase 2 gate, after its next push:
+The third run, 49745456007 for `main` ebc676d (the Phase 2 gate), passed `windows` and `windows-min`, every `unit` case
+included, and in `macos` every `unit` case but `Process: only the three pipes are inherited`, which fails on the test's
+own argument parser (KI-2-2). It verified what the second run left open: MSVC compiled the Windows code that 2.amend-6
+added to `TestMainTests.cpp`, `TestMainAbort`'s own `abort()` ended the process with exit code 3, and the debug CRT's
+reports reached standard error without a dialog. Only the two items that no job builds or runs remain.
+
+Neither item can be observed with a CI job or a local preset. On Windows, a build of `windows-msvc-release` that runs
+`unit` would compile and run the first, in `cmd` after `vcvarsall.bat x64`, as the Windows jobs run `RunTests.py`:
 
 ```
-python3 Scripts/RunTests.py --fetch-ci
+python Scripts\RunTests.py --preset windows-msvc-release --labels unit
 ```
+
+No `unit` case resolves a rootless path longer than `MAX_PATH`, so only a new case would observe the second (Plan): one
+that makes such a path absolute with `FileSystem::MakeAbsolute`, which on Windows calls `Utils::ToExtendedPath`
+(`Onyx/Source/Onyx/Platform/Windows/UTF16.cpp`); that hands a rootless path to `GetFullPathNameW` with a buffer of
+`MAX_PATH + 1` characters and grows the buffer until the result fits.
 
 ## Impact
-MSVC and macOS compiled Platform and its tests in run 49466186827, and every `unit` case but one passed there, but no
-run has passed their jobs yet, so the Windows items above stay unverified, two of them even after such a run: the test
-code without `_DEBUG` and `GetFullPathNameW` with a rootless path beyond `MAX_PATH` (Plan). No local preset builds with
-MSVC or Apple Clang, so only a CI run finds a change that breaks those builds or their `unit` cases. Linux is verified:
-`linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan` and `linux-clang-tsan` build
-warning-free from clean directories and pass every `unit` case, the shared rules of `FileSystem.cpp`,
-`Internal/ExtendedLengthPath.cpp` (the `\\?\` form) and `Internal/ProcessOutput.cpp` included.
+Run 49745456007 passed both Windows jobs and every macOS `unit` case but KI-2-2's, so only the two accepted items stay
+unverified: the test code without `_DEBUG` and `GetFullPathNameW` with a rootless path beyond `MAX_PATH`. No local
+preset builds with MSVC or Apple Clang, so only a CI run finds a change that breaks those builds or their `unit` cases.
+Linux is verified: `linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan` and
+`linux-clang-tsan` build warning-free from clean directories and pass every `unit` case, the shared rules of
+`FileSystem.cpp`, `Internal/ExtendedLengthPath.cpp` (the `\\?\` form) and `Internal/ProcessOutput.cpp` included.
 
 ## Workaround
 None
 
 ## Resolution
-None yet
+The user accepted the two remaining items as `NotVerified` at the Phase 2 gate (`docs/Decisions.md`,
+"2026-12-16 — Phase 2 gate", O-e), recorded with a `Scripts/ToolVersions.json` `NotVerified` entry in the `2.gate`
+commit; CI run 49745456007 verified the other items.

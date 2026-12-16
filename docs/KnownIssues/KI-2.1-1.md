@@ -1,17 +1,17 @@
-# KI-2.1-1: The vendor integration is unverified with MSVC and on macOS until a CI run passes them
+# KI-2.1-1: The vendor integration is unverified on macOS until a CI run passes the macos job
 
 - **Status:** Open
 - **Area:** Vendor
-- **Plan:** The next CI run, when the Phase 2 gate pushes again after orchestrator amendment 2.amend-6 (Arch D108,
-  D116, D117), builds `all`, `OnyxVendorSmoke` included, in the `windows` and `windows-min` (MSVC) and `macos` (Apple
-  Clang 16) jobs; each failure is fixed at that gate (an orchestrator amendment of `Vendor/CMakeLists.txt`,
-  `Vendor/Integration/` or `Tests/Vendor/`) or recorded in a `KI-2-<n>` file that the user accepts, and this file is
-  closed when those jobs have passed
+- **Plan:** The Phase 3 gate's CI run (Arch D108, D116, D117), after the orchestrator amendment early in Phase 3 that
+  fixes KI-2-2, builds `all`, `OnyxVendorSmoke` included, in the `macos` job (Apple Clang 16) and runs its `unit`
+  step; a failure there is fixed at that gate (an orchestrator amendment) or recorded in a `KI-3-<n>` file that the
+  user accepts, and this file is closed when that job has passed. The MSVC items hold since run 49745456007 passed
+  `windows` and `windows-min` (Problem)
 
 ## Problem
 WP 2.1 configured, built and tested its vendor integration only on the dev box (openSUSE Tumbleweed; GCC 16.2,
 Clang 23.1 with lld, CMake 4.4.3; X11 headers, no Wayland packages, no Vulkan SDK). These branches of
-`Vendor/CMakeLists.txt`, `Vendor/Integration/` and `Tests/Vendor/` have never been compiled:
+`Vendor/CMakeLists.txt`, `Vendor/Integration/` and `Tests/Vendor/` were never compiled there:
 - MSVC (`windows-msvc-*` presets, Ninja): Jolt's PUBLIC `JPH_USE_SSE4_1 JPH_USE_SSE4_2` for x64 (the condition is
   `CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"`, Design/Physics.md
   §10), `OnyxLua`'s `_CRT_SECURE_NO_WARNINGS`, `OnyxAsio`'s `_WIN32_WINNT=0x0A00` with `ws2_32` and `mswsock`, GLFW,
@@ -44,17 +44,25 @@ built too, so the `_MSC_VER` branch of the generated Lua forwarding headers hold
 outside the vendor integration, `Reflection: ToJSON output passes ValidateJSON` in `macos` and
 `TestMain: test processes disable core dumps and crash dialogs` in the Windows jobs, which `docs/Decisions.md`
 ("2026-12-15 — Second CI run fixes (2.amend-6)") fixes. Those jobs do not run the `vendor` label
-(`Scripts/Ci/Jobs.json`), and this file stays open until a run passes them.
+(`Scripts/Ci/Jobs.json`).
 
-Reproduce at the Phase 2 gate, after its next push:
+The third run, 49745456007 for `main` ebc676d (`docs/Decisions.md`, "2026-12-16 — Phase 2 gate"), passed `windows`
+and `windows-min` whole: both built `all` again, `OnyxVendorSmoke` with `/W4` and warnings as errors included, and
+passed every `unit` case, so the MSVC items above hold. `macos` built `all` again, `OnyxVendorSmoke` included, and
+failed one `unit` case outside the vendor integration, `Process: only the three pipes are inherited`, on the test's own
+argument parser (KI-2-2), which the user accepted as `NotVerified` at the Phase 2 gate (O-d). Only the macOS items stay
+open, until a run passes the `macos` job.
+
+Reproduce at the Phase 3 gate, after its push:
 
 ```
 python3 Scripts/RunTests.py --fetch-ci
 ```
 
 ## Impact
-MSVC and macOS compiled and linked the vendor targets and the smoke target in run 49466186827, and every `unit` case but
-one passed there; what stays unverified is a whole passing run of those jobs, which do not run the `vendor` label. No
+MSVC and macOS compiled and linked the vendor targets and the smoke target in runs 49466186827 and 49745456007, and the
+latter passed both Windows jobs, so the MSVC items hold. On macOS every `unit` case but KI-2-2's passed in run
+49745456007; what stays unverified is a whole passing run of the `macos` job, which does not run the `vendor` label. No
 local preset builds with MSVC or Apple Clang, so only a CI run finds a change that breaks those builds. Linux is
 verified without GLFW's Wayland backend (`KI-2.1-5`): with GCC 16.2 and Clang 23.1 every preset that a gate builds
 (`linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan`, `linux-clang-tsan`, `linux-gcc-dist`)
