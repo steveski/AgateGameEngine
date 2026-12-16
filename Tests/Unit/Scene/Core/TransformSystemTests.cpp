@@ -55,7 +55,7 @@ namespace Onyx {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE("TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform" * OX_TEST_PENDING("3.3"))
+		TEST_CASE("TransformSystem: UpdateWorldTransforms equals ComputeWorldTransform")
 		{
 			Scene scene("Main");
 			Random random(1234);

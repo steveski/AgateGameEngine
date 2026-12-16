@@ -62,8 +62,7 @@ namespace Onyx {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE("ActiveState: InactiveInHierarchy matches a brute-force reference over 1,000 seeded edits"
-			* OX_TEST_PENDING("3.3"))
+		TEST_CASE("ActiveState: InactiveInHierarchy matches a brute-force reference over 1,000 seeded edits")
 		{
 			constexpr uint64_t Seed = 1234;
 			CAPTURE(Seed);

@@ -2,11 +2,17 @@
 
 #include "Onyx/Scene/Entity.h"
 
+#include "Onyx/Scene/Internal/Core/SceneImplementation.h"
 #include "Onyx/Scene/Scene.h"
 
-// WP 3.0's stub definitions (Arch D109): the engine and the test executables link before WP 3.3 replaces this file
-// with the entity operations. GetRegistry is real, because the header's templates reach the registry through it; every
-// other query returns a neutral value (no entity is valid, active or tagged) and every mutator does nothing.
+#include <algorithm>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The entity operations (Design/Scene.md §5). Every member that Entity.h lists asserts a valid handle; notifications
+// and requests go through the scene's two seams (Internal/Core/SceneImplementation.h).
 namespace Onyx {
 
 	entt::registry& Entity::GetRegistry() const
@@ -17,68 +23,118 @@ namespace Onyx {
 
 	UUID Entity::GetUUID() const
 	{
-		return {};
+		return GetComponent<IDComponent>().ID;
 	}
 
 	const std::string& Entity::GetName() const
 	{
-		static const std::string EmptyName;
-		return EmptyName;
+		return GetComponent<NameComponent>().Name;
 	}
 
-	void Entity::SetName(const std::string&)
-	{}
+	void Entity::SetName(const std::string& name)
+	{
+		OX_CORE_ASSERT(
+			Scene::ValidateEntityName(name).IsOk(), "'{}' is no valid entity name (Scene::ValidateEntityName)", name);
+		GetComponent<NameComponent>().Name = name;
+	}
 
 	Entity Entity::GetParent() const
 	{
-		return {};
+		const UUID parent = GetComponent<RelationshipComponent>().Parent;
+		if (parent.IsNull())
+			return {};
+		return m_Scene->FindEntityByUUID(parent);
 	}
 
 	EntityHandle Entity::GetEntityHandle() const
 	{
-		return {};
+		return EntityHandle{ .Handle = m_Handle, .ID = GetUUID() };
 	}
 
 	bool Entity::IsValid() const
 	{
-		return false;
+		return m_Scene != nullptr && m_Scene->m_Registry.valid(m_Handle);
 	}
 
 	bool Entity::IsActive() const
 	{
-		return false;
+		return !HasComponent<DisabledComponent>();
 	}
 
 	bool Entity::IsActiveInHierarchy() const
 	{
-		return false;
+		return !HasComponent<InactiveInHierarchyComponent>();
 	}
 
-	void Entity::SetActive(bool)
-	{}
-
-	bool Entity::HasTag(std::string_view) const
+	void Entity::SetActive(bool active)
 	{
-		return false;
+		OX_CORE_ASSERT(IsValid(), "SetActive takes a valid Entity");
+		m_Scene->SetActive(*this, active);
 	}
 
-	bool Entity::AddTag(const std::string&)
+	bool Entity::HasTag(std::string_view tag) const
 	{
-		return false;
+		const TagComponent* tags = TryGetComponent<TagComponent>();
+		return tags != nullptr && std::ranges::find(tags->Tags, tag) != tags->Tags.end();
 	}
 
-	bool Entity::RemoveTag(std::string_view)
+	bool Entity::AddTag(const std::string& tag)
 	{
-		return false;
+		OX_CORE_ASSERT(Scene::ValidateTag(tag).IsOk(), "'{}' is no valid tag (Scene::ValidateTag)", tag);
+		if (TagComponent* tags = TryGetComponent<TagComponent>())
+		{
+			if (std::ranges::find(tags->Tags, tag) != tags->Tags.end())
+				return false;
+			tags->Tags.push_back(tag);
+			return true;
+		}
+		// Added with the tag in it, so the observer's OnComponentAdded sees the complete component
+		AddComponent<TagComponent>(std::vector<std::string>{ tag });
+		return true;
 	}
 
-	void Entity::NotifyComponentAdded(const ComponentDescriptor&)
-	{}
+	bool Entity::RemoveTag(std::string_view tag)
+	{
+		TagComponent* tags = TryGetComponent<TagComponent>();
+		if (tags == nullptr)
+			return false;
+		const auto found = std::ranges::find(tags->Tags, tag);
+		if (found == tags->Tags.end())
+			return false;
+		tags->Tags.erase(found);
+		return true;
+	}
 
-	void Entity::RequestRemoveComponent(const ComponentDescriptor&, entt::id_type)
-	{}
+	void Entity::NotifyComponentAdded(const ComponentDescriptor& component)
+	{
+		using Implementation = Scene::Implementation;
+		// The callback holds the scene's own deferral level, so its requests queue; this never flushes, because
+		// AddComponent reads the component after the callback returns. The span points at this call's own copy.
+		const Entity entity = *this;
+		Implementation::Notify(*m_Scene,
+			Implementation::Notification{ .Kind = Implementation::NotificationKind::ComponentAdded,
+				.Entities = std::span<const Entity>(&entity, 1),
+				.Component = &component });
+	}
 
-	void Entity::RequestReplaceComponent(const ComponentDescriptor&, entt::id_type)
-	{}
+	void Entity::RequestRemoveComponent(const ComponentDescriptor& component, entt::id_type storage)
+	{
+		using Implementation = Scene::Implementation;
+		Implementation::Submit(*m_Scene,
+			Implementation::Request{ .Kind = Implementation::RequestKind::RemoveComponent,
+				.Target = GetUUID(),
+				.Storage = storage,
+				.Component = &component });
+	}
+
+	void Entity::RequestReplaceComponent(const ComponentDescriptor& component, entt::id_type storage)
+	{
+		using Implementation = Scene::Implementation;
+		Implementation::Submit(*m_Scene,
+			Implementation::Request{ .Kind = Implementation::RequestKind::ReplaceComponent,
+				.Target = GetUUID(),
+				.Storage = storage,
+				.Component = &component });
+	}
 
 }

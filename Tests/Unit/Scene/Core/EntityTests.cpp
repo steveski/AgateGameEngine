@@ -1,5 +1,6 @@
 #include "oxpch.h"
 
+#include "Onyx/Core/JSON.h"
 #include "Onyx/Core/Random.h"
 #include "Onyx/Core/RenderTypes.h"
 #include "Onyx/Core/UUID.h"
@@ -10,6 +11,7 @@
 #include "Onyx/Scene/Scene.h"
 #include "Onyx/Scene/SceneObserver.h"
 #include "Support/Testing.h"
+#include "Unit/Scene/Core/ComponentLabels.h"
 
 #include <doctest/doctest.h>
 
@@ -23,20 +25,6 @@ namespace Onyx {
 
 	namespace {
 
-		// The name of the component that descriptor describes, found by its address: Get<T> returns one descriptor
-		// per component at a fixed address, while ComponentDescriptor::Name stays empty until WP 3.4 registers the
-		// components (Arch D109), and these WP 3.3 cases run before that
-		std::string GetComponentName(const ComponentDescriptor& descriptor)
-		{
-			if (&descriptor == &ComponentRegistry::Get<CameraComponent>())
-				return "Camera";
-			if (&descriptor == &ComponentRegistry::Get<AudioListenerComponent>())
-				return "AudioListener";
-			if (&descriptor == &ComponentRegistry::Get<TagComponent>())
-				return "Tag";
-			return "UnlistedComponent";
-		}
-
 		// Records component additions and removals and active-state flips, one line each
 		class ComponentObserver final : public SceneObserver
 		{
@@ -44,12 +32,12 @@ namespace Onyx {
 			void OnEntitiesCreated(std::span<const Entity>) override {}
 			void OnComponentAdded(Entity entity, const ComponentDescriptor& component) override
 			{
-				m_Events.push_back("Added " + entity.GetName() + " " + GetComponentName(component));
+				m_Events.push_back("Added " + entity.GetName() + " " + Testing::GetComponentLabel(component));
 			}
 			void OnEntitiesDestroying(std::span<const Entity>) override {}
 			void OnComponentRemoving(Entity entity, const ComponentDescriptor& component) override
 			{
-				m_Events.push_back("Removing " + entity.GetName() + " " + GetComponentName(component));
+				m_Events.push_back("Removing " + entity.GetName() + " " + Testing::GetComponentLabel(component));
 			}
 			void OnParentChanged(Entity) override {}
 			void OnActiveInHierarchyChanged(std::span<const Entity> entities) override
@@ -67,7 +55,7 @@ namespace Onyx {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE("Entity: a handle stops resolving after its slot is recycled 4,096 times" * OX_TEST_PENDING("3.3"))
+		TEST_CASE("Entity: a handle stops resolving after its slot is recycled 4,096 times")
 		{
 			Scene scene("Main");
 			UUIDGenerator generator(Random(1234).GetState());
@@ -96,8 +84,8 @@ namespace Onyx {
 			CHECK(isSameEnTTEntity);
 		}
 
-		TEST_CASE("Entity: AddComponent notifies the observer, while names, tags and the active flag follow their rules"
-			* OX_TEST_PENDING("3.3"))
+		TEST_CASE(
+			"Entity: AddComponent notifies the observer, while names, tags and the active flag follow their rules")
 		{
 			const Entity none;
 			CHECK_FALSE(none.IsValid());
@@ -158,6 +146,30 @@ namespace Onyx {
 			CHECK_FALSE(entity.HasComponent<CameraComponent>());
 			CHECK(observer.TakeEvents()
 				== std::vector<std::string>{ "Active Hero", "Active Hero", "Removing Hero Camera" });
+
+			scene.SetObserver(nullptr);
+		}
+
+		TEST_CASE("Entity: ReplaceComponent applied at once reports a removal, then an addition, and keeps the data")
+		{
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			Entity robot = scene.CreateEntity("Robot", generator.Next());
+			robot.AddComponent<ScriptComponent>().Fields["Speed"] = 4;
+			ComponentObserver observer;
+			scene.SetObserver(&observer);
+
+			robot.ReplaceComponent<ScriptComponent>();
+			CHECK(observer.TakeEvents() == std::vector<std::string>{ "Removing Robot Script", "Added Robot Script" });
+			REQUIRE(robot.HasComponent<ScriptComponent>());
+			CHECK(robot.GetComponent<ScriptComponent>().Fields == JSON{ { "Speed", 4 } });
+
+			// A removal applies at once as well; a later replacement of the absent component asserts
+			robot.RemoveComponent<ScriptComponent>();
+			CHECK(observer.TakeEvents() == std::vector<std::string>{ "Removing Robot Script" });
+			CHECK_FALSE(robot.HasComponent<ScriptComponent>());
+			CHECK_THROWS_AS(robot.ReplaceComponent<ScriptComponent>(), Testing::AssertionFailure);
+			CHECK(observer.TakeEvents().empty());
 
 			scene.SetObserver(nullptr);
 		}
