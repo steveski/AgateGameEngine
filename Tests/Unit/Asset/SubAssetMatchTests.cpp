@@ -80,7 +80,7 @@ namespace Onyx {
 
 	TEST_SUITE("Asset")
 	{
-		TEST_CASE("SubAssets: reordered nodes keep every handle" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: reordered nodes keep every handle")
 		{
 			// Reordering a glTF's nodes leaves its mesh, material and image tables alone, so the importer finds the
 			// recorded entries again, and every one is kept
@@ -100,7 +100,7 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("SubAssets: a renamed mesh keeps its handle by index" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: a renamed mesh keeps its handle by index")
 		{
 			const std::vector<SubAssetRecord> recorded = GetShipRecords();
 			std::vector<SubAssetDescriptor> found = ToDescriptors(recorded);
@@ -116,7 +116,7 @@ namespace Onyx {
 			CHECK(change.PreviousIndex == 0);
 		}
 
-		TEST_CASE("SubAssets: reordered, uniquely named meshes keep their handles" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: reordered, uniquely named meshes keep their handles")
 		{
 			const std::vector<SubAssetRecord> recorded = GetShipRecords();
 			std::vector<SubAssetDescriptor> found = ToDescriptors(recorded);
@@ -140,7 +140,7 @@ namespace Onyx {
 			CHECK(match.Records[2].Handle == hull.Handle);
 		}
 
-		TEST_CASE("SubAssets: duplicate names fall back to index" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: duplicate names fall back to index")
 		{
 			const std::vector<SubAssetRecord> recorded = {
 				{ .Handle = AssetHandle(0x5a11000000000002), .Kind = AssetType::Mesh, .Index = 2, .Name = "Sail" },
@@ -166,7 +166,7 @@ namespace Onyx {
 			CHECK(FindChange(renamedMatch, AssetHandle(0x5a11000000000003)).Status == SubAssetStatus::Renamed);
 		}
 
-		TEST_CASE("SubAssets: added and vanished entries are reported" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: added and vanished entries are reported")
 		{
 			const std::vector<SubAssetRecord> recorded = GetShipRecords();
 			std::vector<SubAssetDescriptor> found = ToDescriptors(recorded);
@@ -187,7 +187,7 @@ namespace Onyx {
 			CHECK(match.Changes.back().Handle == AssetHandle(0x22cef15cb85f3a7d));
 		}
 
-		TEST_CASE("SubAssets: first-import handles equal the section 2.2 example values" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: first-import handles equal the section 2.2 example values")
 		{
 			const std::vector<SubAssetRecord> expected = GetShipRecords();
 			for (const SubAssetRecord& record : expected)
@@ -213,8 +213,7 @@ namespace Onyx {
 			CHECK(unnamedMatch.Records[0].Handle == ComputeSubAssetHandle(ShipHandle, AssetType::Mesh, "#4", 0));
 		}
 
-		TEST_CASE("SubAssets: the salt skips taken values and every handle is at least FirstGenerated"
-			* OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: the salt skips taken values and every handle is at least FirstGenerated")
 		{
 			const AssetHandle unsalted = ComputeSubAssetHandle(ShipHandle, AssetType::Mesh, "Hull", 0);
 			const AssetHandle firstSalt = ComputeSubAssetHandle(ShipHandle, AssetType::Mesh, "Hull", 1);
@@ -239,8 +238,7 @@ namespace Onyx {
 				CHECK(record.Handle.GetValue() >= AssetHandle::FirstGenerated);
 		}
 
-		TEST_CASE(
-			"SubAssets: null, reserved and repeated recorded handles get first-import handles" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("SubAssets: null, reserved and repeated recorded handles get first-import handles")
 		{
 			// A .meta may hold such handles (DeserializeAssetMeta reads them as written, Design/Assets.md §2.2). The
 			// match counts those recorded entries as absent instead of asserting, so each of their found entries is

@@ -111,8 +111,7 @@ namespace Onyx {
 			}
 		}
 
-		TEST_CASE("AssetReference: resolves handles, Assets/ paths, Builtin/ paths and sub-asset name and #index paths"
-			* OX_TEST_PENDING("3.1"))
+		TEST_CASE("AssetReference: resolves handles, Assets/ paths, Builtin/ paths and sub-asset name and #index paths")
 		{
 			const AssetRegistry registry = MakeRegistry();
 			CHECK(Resolve(registry, "ae7b8d32da1f0fff", AssetType::Mesh) == HullHandle);
@@ -139,8 +138,7 @@ namespace Onyx {
 			CHECK(registry.FindByPath("Assets/Models/Ship.glb/Mesh/#1") == MastHandle);
 		}
 
-		TEST_CASE(
-			"AssetReference: malformed input is InvalidArgument with the caller's pointer" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("AssetReference: malformed input is InvalidArgument with the caller's pointer")
 		{
 			const AssetRegistry registry = MakeRegistry();
 			for (const std::string_view reference : { "", "Assets/../Assets/Scripts/Player.lua",
@@ -172,7 +170,7 @@ namespace Onyx {
 			CHECK(ambiguous.GetError().Hint.find("Assets/Models/Ship.glb/Mesh/#3") != std::string::npos);
 		}
 
-		TEST_CASE("AssetReference: a wrong type names both types and suggests sub-asset paths" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("AssetReference: a wrong type names both types and suggests sub-asset paths")
 		{
 			const AssetRegistry registry = MakeRegistry();
 			const Result<AssetHandle> resolved =
@@ -193,7 +191,7 @@ namespace Onyx {
 			CHECK(byHandle.GetError().Message.find("Material") != std::string::npos);
 		}
 
-		TEST_CASE("AssetReference: an unknown path suggests the case-insensitive match" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("AssetReference: an unknown path suggests the case-insensitive match")
 		{
 			const AssetRegistry registry = MakeRegistry();
 			const Result<AssetHandle> resolved =

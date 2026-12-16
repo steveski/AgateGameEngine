@@ -61,7 +61,7 @@ namespace Onyx {
 
 	TEST_SUITE("Asset")
 	{
-		TEST_CASE("CookKey: a fixed input matches the committed digest" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("CookKey: a fixed input matches the committed digest")
 		{
 			// The digest of Design/Assets.md §5's byte sequence for GetFixedInputs, computed independently
 			CHECK(ToHex(ComputeCookKey(GetFixedInputs()))
@@ -83,8 +83,7 @@ namespace Onyx {
 		}
 
 		TEST_CASE("CookKey: changes with source bytes, dependency bytes, a missing dependency, settings, importer "
-				  "version, format version, product type, product index and sub-asset table"
-			* OX_TEST_PENDING("3.1"))
+				  "version, format version, product type, product index and sub-asset table")
 		{
 			const CookKey original = ComputeCookKey(GetFixedInputs());
 			CookKeyInputs changed = GetFixedInputs();
@@ -138,7 +137,7 @@ namespace Onyx {
 			CHECK(ComputeCookKey(changed) != original);
 		}
 
-		TEST_CASE("CookKey: unchanged by path, .meta whitespace or CRLF" * OX_TEST_PENDING("3.1"))
+		TEST_CASE("CookKey: unchanged by path, .meta whitespace or CRLF")
 		{
 			// The same .meta content written canonically, with other whitespace and with CRLF line endings, and once
 			// with another handle (a copied file): none of these is a key input
@@ -167,6 +166,107 @@ namespace Onyx {
 			CHECK(ComputeCookKey(MakeCookKeyInputs(spaced, AssetType::Model, 0, sources)) == key);
 			CHECK(ComputeCookKey(MakeCookKeyInputs(crlf, AssetType::Model, 0, sources)) == key);
 			CHECK(ComputeCookKey(MakeCookKeyInputs(copied, AssetType::Model, 0, sources)) == key);
+		}
+
+		TEST_CASE("CookKey: MakeCookKeyInputs takes the canonical Importer and SubAssets texts and the format versions")
+		{
+			// Settings off their defaults and two sub-assets out of .meta order: the texts are WriteJSON's without the
+			// final newline, with the sub-assets in (Kind name, Index) order
+			const AssetMeta meta = { .AssetType = AssetType::Model,
+				.Handle = AssetHandle(0x8f3a6c1e2b4d5f70),
+				.Importer = ModelImportSettings{ .Scale = 0.01f,
+					.GenerateTangents = TangentGeneration::Always,
+					.ImportLights = false,
+					.ImportCameras = true },
+				.SubAssets = { SubAssetRecord{ .Handle = AssetHandle(0xae7b8d32da1f0fff),
+								   .Kind = AssetType::Mesh,
+								   .Index = 0,
+								   .Name = "Hull" },
+					SubAssetRecord{ .Handle = AssetHandle(0xbe8d73ba35f9fef5),
+						.Kind = AssetType::Material,
+						.Index = 0,
+						.Name = "Wood" } } };
+			const std::vector<std::optional<Digest256>> sources = { Digest("glTF source bytes"), std::nullopt };
+			const CookKeyInputs inputs = MakeCookKeyInputs(meta, AssetType::Material, 0, sources);
+			CHECK(inputs.ProductType == AssetType::Material);
+			CHECK(inputs.ProductIndex == 0);
+			CHECK(inputs.ImporterVersion == ImporterVersion::Model);
+			CHECK(inputs.FormatVersion == CookedFormatVersion::Material);
+			CHECK(inputs.CanonicalSettings
+				== "{\n\t\"GenerateTangents\": \"Always\",\n\t\"ImportCameras\": true,\n\t\"ImportLights\": false,\n"
+				   "\t\"Scale\": 0.01\n}");
+			CHECK(inputs.CanonicalSubAssets
+				== "[\n\t{\n\t\t\"Handle\": \"be8d73ba35f9fef5\",\n\t\t\"Index\": 0,\n\t\t\"Kind\": \"Material\",\n\t\t"
+				   "\"Name\": \"Wood\"\n\t},\n\t{\n\t\t\"Handle\": \"ae7b8d32da1f0fff\",\n\t\t\"Index\": 0,\n\t\t"
+				   "\"Kind\": \"Mesh\",\n\t\t\"Name\": \"Hull\"\n\t}\n]");
+			CHECK(inputs.Sources == sources);
+
+			// Each product of a model takes the model's importer version and its own format version
+			for (const AssetType product :
+				{ AssetType::Model, AssetType::Mesh, AssetType::Material, AssetType::Texture })
+			{
+				CAPTURE(GetAssetTypeName(product));
+				const CookKeyInputs productInputs = MakeCookKeyInputs(meta, product, 3, sources);
+				CHECK(productInputs.ImporterVersion == ImporterVersion::Model);
+				CHECK(productInputs.FormatVersion == GetCookedFormatVersion(product));
+				CHECK(productInputs.ProductIndex == 3);
+			}
+
+			// The other cooked sources, with their own settings ({} for an Environment)
+			const AssetMeta texture = { .AssetType = AssetType::Texture,
+				.Importer = TextureImportSettings{ .ColorSpace = TextureColorSpace::Linear, .GenerateMips = false } };
+			const CookKeyInputs textureInputs = MakeCookKeyInputs(texture, AssetType::Texture, 0, sources);
+			CHECK(textureInputs.ImporterVersion == ImporterVersion::Texture);
+			CHECK(textureInputs.FormatVersion == CookedFormatVersion::Texture);
+			CHECK(textureInputs.CanonicalSettings == "{\n\t\"ColorSpace\": \"Linear\",\n\t\"GenerateMips\": false\n}");
+			CHECK(textureInputs.CanonicalSubAssets == "[]");
+			const AssetMeta environment = { .AssetType = AssetType::Environment };
+			const CookKeyInputs environmentInputs = MakeCookKeyInputs(environment, AssetType::Environment, 0, sources);
+			CHECK(environmentInputs.ImporterVersion == ImporterVersion::Environment);
+			CHECK(environmentInputs.FormatVersion == CookedFormatVersion::Environment);
+			CHECK(environmentInputs.CanonicalSettings == "{}");
+			const AssetMeta clip = { .AssetType = AssetType::AudioClip,
+				.Importer = AudioClipImportSettings{ .Stream = true } };
+			const CookKeyInputs clipInputs = MakeCookKeyInputs(clip, AssetType::AudioClip, 0, sources);
+			CHECK(clipInputs.ImporterVersion == ImporterVersion::AudioClip);
+			CHECK(clipInputs.FormatVersion == CookedFormatVersion::AudioClip);
+			CHECK(clipInputs.CanonicalSettings == "{\n\t\"Stream\": true\n}");
+
+			// The CookedFormats.h tables behind the versions, and the cache extensions
+			struct TableRow
+			{
+				AssetType Type = AssetType::None;
+				std::optional<uint32_t> Importer = {};
+				std::optional<uint32_t> Format = {};
+				std::string_view Extension = {};
+			};
+			const std::vector<TableRow> table = {
+				{ AssetType::None },
+				{ AssetType::Texture, ImporterVersion::Texture, CookedFormatVersion::Texture, ".oxtex" },
+				{ AssetType::Environment, ImporterVersion::Environment, CookedFormatVersion::Environment, ".oxenv" },
+				{ AssetType::Model, ImporterVersion::Model, CookedFormatVersion::Model, ".oxmodel" },
+				{ AssetType::Mesh, std::nullopt, CookedFormatVersion::Mesh, ".oxmesh" },
+				{ AssetType::Material, std::nullopt, CookedFormatVersion::Material, ".oxmat" },
+				{ AssetType::Prefab },
+				{ AssetType::Scene },
+				{ AssetType::Script },
+				{ AssetType::AudioClip, ImporterVersion::AudioClip, CookedFormatVersion::AudioClip, ".oxclip" },
+				{ AssetType::Font },
+				{ AssetType::Other },
+			};
+			REQUIRE(table.size() == static_cast<size_t>(AssetType::Other) + 1);
+			for (const TableRow& row : table)
+			{
+				CAPTURE(GetAssetTypeName(row.Type));
+				CHECK(GetImporterVersion(row.Type) == row.Importer);
+				CHECK(GetCookedFormatVersion(row.Type) == row.Format);
+				CHECK(GetCookedExtension(row.Type) == row.Extension);
+			}
+
+			// A source type without an importer or a product type without a cooked format is a programmer error
+			const AssetMeta scene = { .AssetType = AssetType::Scene };
+			CHECK_THROWS_AS(MakeCookKeyInputs(scene, AssetType::Scene, 0, sources), Testing::AssertionFailure);
+			CHECK_THROWS_AS(MakeCookKeyInputs(meta, AssetType::Prefab, 0, sources), Testing::AssertionFailure);
 		}
 	}
 

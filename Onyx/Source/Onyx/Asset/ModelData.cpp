@@ -2,17 +2,17 @@
 
 #include "Onyx/Asset/ModelData.h"
 
+#include <array>
 #include <span>
 #include <string_view>
 
-// WP 3.0's stub definition (Arch D109): the engine and the test executables link before WP 3.1 replaces this file.
-// The enumerator name list is empty.
 namespace Onyx {
 
 	template<>
 	std::span<const std::string_view> GetEnumNames<ModelLightType>()
 	{
-		return {};
+		static constexpr std::array<std::string_view, 3> Names = { "Directional", "Point", "Spot" };
+		return Names;
 	}
 
 }
