@@ -195,14 +195,17 @@ any `@OX_` token remains.
 
 | File | Source | Included when |
 |---|---|---|
-| `<Name>.txt` | `Vendor/<Name>/LICENSE`, written by Vendor.py from the entry's `License` (one kept file, an `Extract` range, an inline `Text`, or several `Files` joined in order under a header line each, as for FontLicenses, VulkanHeaders, NVRHI and Spdlog; Deps §7.1) | `Distribution` is `Player` and the platform is in `Platforms` |
+| `<Name>.txt` | `Vendor/<Name>/LICENSE`, written by Vendor.py from the entry's `License` (one kept file, an `Extract` range, an inline `Text`, or a `Files` list of whole kept files and `Extract` ranges joined in order under a header line each, as for FontLicenses, VulkanHeaders, NVRHI, Spdlog, GLFW and Cereal; Deps §7.1) | `Distribution` is `Player` and the platform is in `Platforms` |
 
 `LICENSES/` holds third-party texts only: the engine is proprietary (all rights reserved) and has no license file (U2).
-v1 set: GLFW, NVRHI, VulkanHeaders, GLM, Miniaudio, Lua, Sol2, JoltPhysics, EnTT, Spdlog (with the bundled fmt's license, D-b),
+v1 set: GLFW (`LICENSE.md`, then the MIT notices of the nine Wayland protocol files `deps/wayland/*.xml`, whose
+`wayland-scanner` code Linux runtimes built with `OX_GLFW_WAYLAND` compile in; the one text serves every platform),
+NVRHI, VulkanHeaders, GLM, Miniaudio, Lua, Sol2, JoltPhysics, EnTT, Spdlog (with the bundled fmt's license, D-b),
 NlohmannJson, Stb, FontLicenses (Roboto: the Apache-2.0 text from the pinned Vulkan-Headers `LICENSES/Apache-2.0.txt`;
 Cousine: `OFL.txt` from `github.com/google/fonts`), PolyHaven (the CC0 notice for both HDRIs; the downloads carry no
 license file, so `Vendor.json` holds the notice inline as `License.Text` and `Vendor.py` writes it to
-`Vendor/PolyHaven/LICENSE`, Dependencies §7.1) and, on macOS, MoltenVK.
+`Vendor/PolyHaven/LICENSE`, Dependencies §7.1) and, on macOS, MoltenVK and Cereal (the BSD-3-Clause notice of the
+cereal code in `libMoltenVK.dylib`, which MoltenVK's own `LICENSE` lacks).
 `cmake/OnyxPackaging.cmake` (WP 10.2; a stub from 10.0 generates an empty list until then) is the only build rule that
 copies license texts (`OnyxResources` copies SPIR-V, environments and fonts only, Assets.md §8): it reads `Vendor.json`
 with `string(JSON)`, copies the texts of the platform's `Player` entries into `<bin>/Resources/Licenses/<Name>.txt` and

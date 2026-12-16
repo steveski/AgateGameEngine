@@ -4,9 +4,19 @@
 Vendor/Vendor.json (Type "VendorManifest", canonical layout through Scripts/OnyxJSON.py) pins every dependency: one
 or more Sources, each a URL or a member of another entry's pinned archive (Archive + Member), with the SHA-256 of the
 download or of the member; an archive source selects files with Keep and Exclude globs after StripComponents, and a
-File source is written under its last path segment or its As name. Each entry also records its License (Spdx plus one
-of File, Extract, Text or Files; a Files list may name the kept LICENSE, whose upstream text the joined LICENSE then
-carries) and the TreeSHA256 of Vendor/<Name>/.
+File source is written under its last path segment or its As name. Each entry also records the TreeSHA256 of
+Vendor/<Name>/ and its License: Spdx plus exactly one of these forms, from which sync writes Vendor/<Name>/LICENSE.
+  File     The path of a kept file, copied as it is.
+  Extract  A range object {File, Begin, End}: the text of the kept file File from the first occurrence of Begin (so
+           Begin must be unique in the file) through the next occurrence of End after it, plus a line feed. File,
+           Begin and End are required non-empty strings, no other key is allowed, and File is a relative path other
+           than LICENSE, the file that sync writes in place of a kept one.
+  Text     Inline text, written verbatim.
+  Files    A list of items joined in order, each under a line '----- <path> -----', its text ending with a line feed,
+           then one blank line. An item is the path of a whole kept file, or a range object {File, Begin, End} that
+           means what Extract means, by the same rule and refusals, under a line that names its File. No item may
+           repeat another. A whole-file item may name the kept LICENSE, whose upstream text the joined LICENSE then
+           carries.
 
 Commands:
   sync [NAME ...]  For every named entry (default: all), take each source from the download cache or download it,
@@ -19,7 +29,8 @@ Commands:
                    a Keep or Exclude pattern that matches no file, a SHA-256 mismatch, a Commit that differs from
                    the commit ID a GitHub archive records, a kept file named VERSION.txt in any letter case or named
                    LICENSE in another letter case ('License'), a kept LICENSE that the License neither is nor lists in
-                   Files, two names that differ only in letter case,
+                   Files, a License that names a file that no source keeps, a range whose Begin is not in its file or
+                   whose End does not follow Begin, two names that differ only in letter case,
                    a name that Windows cannot hold (< > : " | ? * or a control character, a trailing period or space,
                    a device name such as CON or aux.c) and a file or directory directly in Vendor/<Name>/ whose name
                    is a C or C++ standard library header's when letter case is ignored (Scripts/StandardHeaders.json):
@@ -28,11 +39,12 @@ Commands:
   verify [NAME ...]
                    Offline: check that Vendor.json is canonical, recompute the TreeSHA256 of every entry (or of the
                    named ones) as SHA-256 over the sorted lines 'path\\0sha256(bytes)\\n' of every file except
-                   VERSION.txt, check that every LICENSE is what sync writes from its License form and the kept files
-                   (for a Files list that names the kept LICENSE, every part but that file's replaced text) and that
-                   every VERSION.txt is what sync writes, and fail on any file or directory under Vendor/ that no entry
-                   lists and on a standard header's name directly in Vendor/<Name>/, as sync does. Vendor/Integration/,
-                   Vendor/CMakeLists.txt and Vendor/Vendor.json are ignored.
+                   VERSION.txt, check that every LICENSE is what sync writes from its License form and the kept files,
+                   every range taken from its file again (for a Files list that names the kept LICENSE, every part but
+                   that file's replaced text), and that every VERSION.txt is what sync writes, and fail on any file or
+                   directory under Vendor/ that no entry lists and on a standard header's name directly in
+                   Vendor/<Name>/, as sync does. Vendor/Integration/, Vendor/CMakeLists.txt and Vendor/Vendor.json are
+                   ignored.
   update NAME [--source N] [--ref TAG_OR_SHA]
                    Download source N of NAME afresh (1-based; required when NAME has several sources) and print its
                    URL, SHA-256 and the resulting TreeSHA256 for review. --ref moves a GitHub archive or raw-file URL
@@ -197,14 +209,28 @@ Source: TypeAlias = ArchiveSource | FileSource
 
 
 @dataclass(frozen=True)
+class LicenseRange:
+    """A range of a kept file, License.Extract or a License.Files item of that form: the text from the first occurrence
+    of begin through the next occurrence of end after it (_range_text)."""
+
+    file: str
+    begin: str
+    end: str
+
+
+LicensePart: TypeAlias = str | LicenseRange
+"""A License.Files item: the path of a whole kept file, or a range of one."""
+
+
+@dataclass(frozen=True)
 class LicenseSpec:
     """The entry's license: its SPDX expression and exactly one of file, extract, text and files."""
 
     spdx: str
     file: str | None = None
-    extract: tuple[str, str, str] | None = None  # (kept file, Begin, End)
+    extract: LicenseRange | None = None
     text: str | None = None
-    files: tuple[str, ...] | None = None
+    files: tuple[LicensePart, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -429,11 +455,10 @@ def _hash(reader: OnyxJSON.ObjectReader, key: str, pattern: re.Pattern[str], wha
     return value
 
 
-def _relative_path(reader: OnyxJSON.ObjectReader, value: Any, *tokens: str | int) -> str:
-    """Checks that value, found at tokens below reader's object, is a relative normalized path."""
-    what = f"{reader.owner}.{tokens[0]}"
-    if not isinstance(value, str):
-        raise reader.error(f"{what} must hold strings, not {OnyxJSON.describe_type(value)}", *tokens)
+def _relative_path(reader: OnyxJSON.ObjectReader, value: str, *tokens: str | int) -> str:
+    """Checks that value, found at tokens below reader's object (a key, then array indices), is a relative normalized
+    path; the message names the field as "<owner>.Files[2]"."""
+    what = f"{reader.owner}.{tokens[0]}" + "".join(f"[{token}]" for token in tokens[1:])
     problem = _path_problem(value, pattern=False)
     if problem:
         raise reader.error(f"{what} '{value}' {problem}; it must be a relative path", *tokens)
@@ -509,6 +534,60 @@ def _parse_source(value: Any, number: int, name: str, pointer: str, display: str
     return FileSource(number, url, archive, member, sha256, output)
 
 
+def _parse_license_range(reader: OnyxJSON.ObjectReader) -> LicenseRange:
+    """Reads a range object strictly, by the one rule of License.Extract and of a License.Files item of that form: the
+    keys File, Begin and End are required, each a non-empty string, and no other key is allowed; File is a relative
+    path other than LICENSE. Each message names reader.owner ("GLFW.License.Files[3]") and the field."""
+    path = _relative_path(reader, reader.get("File", str), "File")
+    if path == LICENSE_NAME:
+        # Sync writes LICENSE over a kept one, so verify could not take the range from the kept file again.
+        raise reader.error(
+            f"{reader.owner}.File must not be {LICENSE_NAME}: sync writes {LICENSE_NAME} in place of the kept one, so "
+            f"no range can be taken from it; name the kept {LICENSE_NAME} whole in a Files list instead",
+            "File",
+        )
+    bounds: list[str] = []
+    for key in ("Begin", "End"):
+        bound = reader.get(key, str)
+        if not bound:
+            raise reader.error(f"{reader.owner}.{key} must not be empty", key)
+        bounds.append(bound)
+    reader.finish()
+    return LicenseRange(path, bounds[0], bounds[1])
+
+
+def _parse_license_files(reader: OnyxJSON.ObjectReader, display: str) -> tuple[LicensePart, ...]:
+    """Reads License.Files: a non-empty list whose items are paths of whole kept files or range objects, none
+    repeating another."""
+    values = reader.get("Files", list)
+    if not values:
+        raise reader.error(f"{reader.owner}.Files must not be empty", "Files")
+    items: list[LicensePart] = []
+    for position, value in enumerate(values):
+        owner = f"{reader.owner}.Files[{position}]"
+        item: LicensePart
+        if isinstance(value, str):
+            item = _relative_path(reader, value, "Files", position)
+        elif isinstance(value, dict):
+            pointer = reader.child("Files", position)
+            item = _parse_license_range(OnyxJSON.ObjectReader(value, owner, pointer=pointer, source=display))
+        else:
+            raise reader.error(
+                f"{owner} must be the path of a kept file or a range object {{File, Begin, End}}, not "
+                f"{OnyxJSON.describe_type(value)}",
+                "Files",
+                position,
+            )
+        if item in items:
+            raise reader.error(
+                f"{owner} repeats {reader.owner}.Files[{items.index(item)}]; list each file and each range once",
+                "Files",
+                position,
+            )
+        items.append(item)
+    return tuple(items)
+
+
 def _parse_license(value: Any, name: str, pointer: str, display: str) -> LicenseSpec:
     reader = OnyxJSON.ObjectReader(value, f"{name}.License", pointer=pointer, source=display)
     spdx = reader.get("Spdx", str)
@@ -526,26 +605,14 @@ def _parse_license(value: Any, name: str, pointer: str, display: str) -> License
         extract = OnyxJSON.ObjectReader(
             reader.get("Extract", dict), f"{name}.License.Extract", pointer=reader.child("Extract"), source=display
         )
-        path = _relative_path(extract, extract.get("File", str), "File")
-        begin = extract.get("Begin", str)
-        end = extract.get("End", str)
-        if not begin or not end:
-            raise extract.error(f"{extract.owner}.Begin and End must not be empty")
-        extract.finish()
-        spec = LicenseSpec(spdx, extract=(path, begin, end))
+        spec = LicenseSpec(spdx, extract=_parse_license_range(extract))
     elif form == "Text":
         text = reader.get("Text", str)
         if not text.strip():
             raise reader.error(f"{reader.owner}.Text must not be empty", "Text")
         spec = LicenseSpec(spdx, text=text)
     else:
-        values = reader.get("Files", list)
-        if not values:
-            raise reader.error(f"{reader.owner}.Files must not be empty", "Files")
-        files = tuple(_relative_path(reader, path, "Files", position) for position, path in enumerate(values))
-        if len(set(files)) != len(files):
-            raise reader.error(f"{reader.owner}.Files lists a file twice", "Files")
-        spec = LicenseSpec(spdx, files=files)
+        spec = LicenseSpec(spdx, files=_parse_license_files(reader, display))
     reader.finish()
     return spec
 
@@ -1043,16 +1110,53 @@ def _join_license_files(parts: Iterable[tuple[str, bytes]]) -> bytes:
     return b"".join(joined)
 
 
-def _extract_license(data: bytes, extract: tuple[str, str, str]) -> bytes:
-    """The License.Extract range of data, the kept file extract names: Begin through End, plus a line feed."""
-    path, begin, end = extract
-    start = data.find(begin.encode("utf-8"))
+def _range_text(data: bytes, license_range: LicenseRange, field: str) -> bytes:
+    """The text of a range in data, the bytes of its kept file: from the first occurrence of Begin through the next
+    occurrence of End after it, plus a line feed. The one range rule of License.Extract and of a License.Files item;
+    field names the range in messages ("License.Extract", "License.Files[3]"). Raises VendorError."""
+    begin = license_range.begin.encode("utf-8")
+    end = license_range.end.encode("utf-8")
+    start = data.find(begin)
     if start < 0:
-        raise VendorError(f"License.Extract.Begin {begin!r} is not in {path}")
-    stop = data.find(end.encode("utf-8"), start + len(begin.encode("utf-8")))
+        raise VendorError(f"{field}.Begin {license_range.begin!r} is not in {license_range.file}")
+    stop = data.find(end, start + len(begin))
     if stop < 0:
-        raise VendorError(f"License.Extract.End {end!r} does not follow Begin in {path}")
-    return data[start : stop + len(end.encode("utf-8"))] + b"\n"
+        raise VendorError(f"{field}.End {license_range.end!r} does not follow Begin in {license_range.file}")
+    return data[start : stop + len(end)] + b"\n"
+
+
+_KeptFileReader: TypeAlias = Callable[[str, str], bytes]
+"""read(path, field): the bytes of the kept file path; raises VendorError naming the License field that names path when
+no source keeps it."""
+
+
+def _not_kept(path: str, field: str) -> VendorError:
+    """The error for a License field that names a file that no source of the entry keeps."""
+    return VendorError(f"{field} '{path}' is not one of the kept files")
+
+
+def _license_part(item: LicensePart, position: int, read: _KeptFileReader) -> tuple[str, bytes]:
+    """License.Files item number position (0-based) as (the path its header line names, its text): a whole kept file
+    or a range of one. Raises VendorError."""
+    field = f"License.Files[{position}]"
+    if isinstance(item, LicenseRange):
+        return item.file, _range_text(read(item.file, f"{field}.File"), item, field)
+    return item, read(item, field)
+
+
+def _license_text(spec: LicenseSpec, read: _KeptFileReader) -> bytes | None:
+    """The LICENSE that sync writes for spec from the kept files, or None when the kept LICENSE is the license itself
+    ("File": "LICENSE"). A Files list that names the kept LICENSE needs read to return its upstream text, which only
+    sync still has. Raises VendorError."""
+    if spec.file is not None:
+        data = read(spec.file, "License.File")
+        return None if spec.file == LICENSE_NAME else data
+    if spec.extract is not None:
+        return _range_text(read(spec.extract.file, "License.Extract.File"), spec.extract, "License.Extract")
+    if spec.text is not None:
+        return spec.text.encode("utf-8")
+    assert spec.files is not None
+    return _join_license_files(_license_part(item, position, read) for position, item in enumerate(spec.files))
 
 
 def _kept_license_problem(spec: LicenseSpec) -> str | None:
@@ -1070,30 +1174,19 @@ def _license_bytes(spec: LicenseSpec, staging: Path, outputs: _Outputs, label: s
     """The LICENSE content of an entry, or None when the kept file LICENSE is the license itself. A Files list that
     names the kept LICENSE reads its upstream text here, before build_tree writes the joined LICENSE over it."""
 
-    def kept(path: str) -> bytes:
+    def kept(path: str, field: str) -> bytes:
         if path not in outputs:
-            raise VendorError(f"{label}: the License names '{path}', which is not one of the kept files")
+            raise _not_kept(path, field)
         return (staging / path).read_bytes()
 
-    if LICENSE_NAME in outputs:
-        problem = _kept_license_problem(spec)
-        if problem:
-            raise VendorError(f"{label}: {problem}")
-    if spec.file is not None:
-        if spec.file == LICENSE_NAME:
-            kept(LICENSE_NAME)
-            return None
-        return kept(spec.file)
-    if spec.extract is not None:
-        data = kept(spec.extract[0])
-        try:
-            return _extract_license(data, spec.extract)
-        except VendorError as error:
-            raise VendorError(f"{label}: {error}") from None
-    if spec.text is not None:
-        return spec.text.encode("utf-8")
-    assert spec.files is not None
-    return _join_license_files((path, kept(path)) for path in spec.files)
+    try:
+        if LICENSE_NAME in outputs:
+            problem = _kept_license_problem(spec)
+            if problem:
+                raise VendorError(problem)
+        return _license_text(spec, kept)
+    except VendorError as error:
+        raise VendorError(f"{label}: {error}") from None
 
 
 def _list_files(directory: Path, display: str) -> list[str]:
@@ -1289,9 +1382,9 @@ def _license_mismatch(dependency: Dependency, directory: Path, kept: set[str]) -
     spec = dependency.license
     actual = (directory / LICENSE_NAME).read_bytes()
 
-    def read(path: str) -> bytes:
+    def read(path: str, field: str) -> bytes:
         if path not in kept:
-            raise VendorError(f"the License names '{path}', which no source of {dependency.name} keeps")
+            raise _not_kept(path, field)
         return (directory / path).read_bytes()
 
     try:
@@ -1299,35 +1392,25 @@ def _license_mismatch(dependency: Dependency, directory: Path, kept: set[str]) -
             problem = _kept_license_problem(spec)
             if problem:
                 return problem
-        if spec.file is not None:
-            if spec.file == LICENSE_NAME:
-                read(LICENSE_NAME)
+        if spec.files is None or LICENSE_NAME not in spec.files:
+            expected = _license_text(spec, read)
+            if expected is None or actual == expected:
                 return None
-            expected = read(spec.file)
-        elif spec.extract is not None:
-            expected = _extract_license(read(spec.extract[0]), spec.extract)
-        elif spec.text is not None:
-            expected = spec.text.encode("utf-8")
-        else:
-            assert spec.files is not None
-            if LICENSE_NAME not in spec.files:
-                expected = _join_license_files((path, read(path)) for path in spec.files)
-            else:
-                read(LICENSE_NAME)
-                position = spec.files.index(LICENSE_NAME)
-                before = _join_license_files((path, read(path)) for path in spec.files[:position])
-                after = _join_license_files((path, read(path)) for path in spec.files[position + 1 :])
-                prefix = before + _license_header(LICENSE_NAME)
-                replaced = actual[len(prefix) : len(actual) - len(after)]
-                framed = len(actual) >= len(prefix) + len(after) + 2 and replaced.endswith(b"\n\n")
-                if framed and actual.startswith(prefix) and actual.endswith(after):
-                    return None
-                return f"its parts do not match the License's Files {list(spec.files)} and the kept files"
+            return "it differs from the text that the License and the kept files give"
+        position = spec.files.index(LICENSE_NAME)
+        read(LICENSE_NAME, f"License.Files[{position}]")
+        parts = [_license_part(item, index, read) for index, item in enumerate(spec.files) if index != position]
+        before = _join_license_files(parts[:position])
+        after = _join_license_files(parts[position:])
     except VendorError as error:
         return str(error)
-    if actual != expected:
-        return "it differs from the text that the License and the kept files give"
-    return None
+    prefix = before + _license_header(LICENSE_NAME)
+    replaced = actual[len(prefix) : len(actual) - len(after)]
+    framed = len(actual) >= len(prefix) + len(after) + 2 and replaced.endswith(b"\n\n")
+    if framed and actual.startswith(prefix) and actual.endswith(after):
+        return None
+    items = ", ".join(repr(item) if isinstance(item, str) else f"a range of {item.file!r}" for item in spec.files)
+    return f"its parts do not match the License's Files ({items}) and the kept files"
 
 
 def _verify_dependency(workspace: Workspace, dependency: Dependency) -> list[str]:
@@ -1639,6 +1722,25 @@ _GAMMA_TEXT: Final = "Gamma data: no rights reserved.\nhttps://downloads.example
 _SIGMA_URL: Final = "https://downloads.example.com/sigma/sigma-1.0.tar.gz"
 _SIGMA_LICENSE: Final = b"Sigma License\n\nSigma bundles fmt; see its license below.\n"
 _SIGMA_FMT_LICENSE: Final = b"Copyright (c) 2012 - present, fmt authors\nPermission is granted."
+# Heta, an archaic Greek letter (the classical ones are taken), has GLFW's layout: a license file and protocol files
+# whose <copyright> blocks the joined LICENSE carries as ranges.
+_HETA_URL: Final = "https://downloads.example.com/heta/heta-1.0.tar.gz"
+_HETA_LICENSE: Final = b"Heta License\n\nPermission is granted to use this fixture.\n"
+_HETA_PROTOCOL: Final = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<protocol name="{name}">\n  <copyright>\n'
+    "    Copyright 2026 {owner} Authors\n\n    Permission is hereby granted, free of charge.\n  </copyright>\n"
+    '  <interface name="{name}_manager" version="1"/>\n</protocol>\n'
+)
+_HETA_ONE: Final = _HETA_PROTOCOL.format(name="one", owner="One").encode("utf-8")
+_HETA_TWO: Final = _HETA_PROTOCOL.format(name="two", owner="Two").encode("utf-8")
+_HETA_JOINED: Final = (
+    b"----- LICENSE.md -----\nHeta License\n\nPermission is granted to use this fixture.\n\n"
+    b"----- protocols/one.xml -----\n<copyright>\n    Copyright 2026 One Authors\n\n"
+    b"    Permission is hereby granted, free of charge.\n  </copyright>\n\n"
+    b"----- protocols/two.xml -----\n<copyright>\n    Copyright 2026 Two Authors\n\n"
+    b"    Permission is hereby granted, free of charge.\n  </copyright>\n\n"
+)
+"""Vendor/Heta/LICENSE as sync must write it, spelled out rather than computed by the code under test."""
 
 
 def _alpha_archive(top: str, commit: str, extra: bytes = b"") -> bytes:
@@ -1723,6 +1825,17 @@ class _Fixture:
             ],
             compressed=True,
         )
+        self.heta = _tar(
+            [
+                ("dir", "heta-1.0/", b""),
+                ("file", "heta-1.0/LICENSE.md", _HETA_LICENSE),
+                ("file", "heta-1.0/protocols/one.xml", _HETA_ONE),
+                ("file", "heta-1.0/protocols/two.xml", _HETA_TWO),
+                ("file", "heta-1.0/src/heta.c", b"int Heta(void) { return 8; }\n"),
+                ("file", "heta-1.0/README.md", b"# Heta\n"),
+            ],
+            compressed=True,
+        )
         self.first = b"\x00first binary download\xff"
         self.second = b"second download\n"
         self.transport.redirect(_ALPHA_URL, "https://codeload.github.com/onyx-test/alpha/tar.gz/refs/tags/v1.0")
@@ -1731,6 +1844,7 @@ class _Fixture:
         self.transport.serve("https://codeload.github.com/onyx-test/alpha/tar.gz/refs/tags/v2.0", self.alpha2)
         self.transport.serve("https://downloads.example.com/beta/Beta-macos.tar", self.beta)
         self.transport.serve(_SIGMA_URL, self.sigma)
+        self.transport.serve(_HETA_URL, self.heta)
         self.transport.serve("https://downloads.example.com/data/first.bin", self.first)
         self.transport.serve("https://downloads.example.com/data/second%20file.bin", self.second)
         self.transport.serve(_FONT_URL.format(commit=_FONT_COMMIT_1), _OFL_1)
@@ -1833,6 +1947,19 @@ class _Fixture:
                 "Source",
                 {"Files": ["LICENSE", "include/bundled/fmt.license.rst"], "Spdx": "MIT"},
                 [_source(_SIGMA_URL, self.sigma, ["include/**", "LICENSE"])],
+            ),
+            _entry(
+                "Heta",
+                "Source",
+                {
+                    "Files": [
+                        "LICENSE.md",
+                        {"Begin": "<copyright>", "End": "</copyright>", "File": "protocols/one.xml"},
+                        {"Begin": "<copyright>", "End": "</copyright>", "File": "protocols/two.xml"},
+                    ],
+                    "Spdx": "Zlib AND MIT",
+                },
+                [_source(_HETA_URL, self.heta, ["LICENSE.md", "protocols/*.xml", "src/*.c"])],
             ),
         ]
 
@@ -2036,9 +2163,307 @@ def _case_sync_files_with_kept_license(fixture: _Fixture) -> None:
     _expect_equal(tree["include/bundled/fmt.license.rst"], _SIGMA_FMT_LICENSE, "the bundled license stays as kept")
 
 
+def _entry_index(document: dict[str, Any], name: str) -> int:
+    """The position of the entry name in a manifest document's Dependencies."""
+    return next(index for index, entry in enumerate(document["Dependencies"]) if entry["Name"] == name)
+
+
+def _expect_verify_problem(workspace: Workspace, name: str, count: int, problem: str) -> None:
+    """Expects verify of the entry name to fail with count problems, one of them the line 'problem: <problem>'."""
+    workspace.out = io.StringIO()
+    _expect_error(lambda: verify(workspace, [name]), VendorError, f"verify found {count} problem")
+    log = workspace.out.getvalue()
+    _expect(f"problem: {problem}" in log, f"verify reports {problem!r}; it printed {log!r}")
+
+
+def _case_sync_files_with_ranges(fixture: _Fixture) -> None:
+    workspace = fixture.good
+    sync(workspace, ["Heta"])
+    tree = _tree(workspace, "Heta")
+    expected_files = ["LICENSE", "LICENSE.md", "VERSION.txt", "protocols/one.xml", "protocols/two.xml", "src/heta.c"]
+    _expect_equal(sorted(tree), expected_files, "Vendor/Heta files (README.md is not kept)")
+    _expect_equal(tree["LICENSE"], _HETA_JOINED, "LICENSE.md, then each range under a line that names its file")
+    _expect_equal((tree["protocols/one.xml"], tree["protocols/two.xml"]), (_HETA_ONE, _HETA_TWO), "the kept files")
+    verify(workspace, ["Heta"])
+    differs = (
+        "Vendor/Heta/LICENSE does not match the License of Heta: it differs from the text that the License and the "
+        "kept files give"
+    )
+    # One byte of the second range's text changed: verify takes the range from the kept file again and compares.
+    path = workspace.vendor / "Heta" / LICENSE_NAME
+    position = _HETA_JOINED.index(b"Two Authors") + 1
+    path.write_bytes(_HETA_JOINED[:position] + bytes([_HETA_JOINED[position] ^ 1]) + _HETA_JOINED[position + 1 :])
+    try:
+        _expect_verify_problem(workspace, "Heta", 2, differs)
+        _expect("problem: Vendor/Heta/: TreeSHA256 is" in workspace.out.getvalue(), "the TreeSHA256 problem")
+    finally:
+        path.write_bytes(_HETA_JOINED)
+    verify(workspace, ["Heta"])
+    # The order of the items is part of the License: the same two ranges swapped give another text.
+    manifest_bytes = workspace.manifest_path.read_bytes()
+    document = OnyxJSON.read_file(workspace.manifest_path)
+    files = document["Dependencies"][_entry_index(document, "Heta")]["License"]["Files"]
+    files[1], files[2] = files[2], files[1]
+    OnyxJSON.write_file(workspace.manifest_path, document)
+    try:
+        _expect_verify_problem(workspace, "Heta", 1, differs)
+    finally:
+        workspace.manifest_path.write_bytes(manifest_bytes)
+    verify(workspace, ["Heta"])
+
+
+def _case_sync_files_with_kept_license_and_range(fixture: _Fixture) -> None:
+    workspace = fixture.good
+    manifest_bytes = workspace.manifest_path.read_bytes()
+    document = OnyxJSON.read_file(workspace.manifest_path)
+    sigma_range = {"Begin": "#pragma once", "End": "(void);", "File": "include/sigma.h"}
+    document["Dependencies"][_entry_index(document, "Sigma")]["License"]["Files"] = ["LICENSE", sigma_range]
+    OnyxJSON.write_file(workspace.manifest_path, document)
+    try:
+        sync(workspace, ["Sigma"])
+        path = workspace.vendor / "Sigma" / LICENSE_NAME
+        expected = (
+            b"----- LICENSE -----\n" + _SIGMA_LICENSE + b"\n"
+            b"----- include/sigma.h -----\n#pragma once\nint Sigma(void);\n\n"
+        )
+        _expect_equal(path.read_bytes(), expected, "the kept upstream LICENSE, then the range of include/sigma.h")
+        verify(workspace, ["Sigma"])
+        # The upstream LICENSE text is gone from the tree, so verify checks the frame around it and the range after it.
+        position = expected.index(b"int Sigma")
+        path.write_bytes(expected[:position] + bytes([expected[position] ^ 1]) + expected[position + 1 :])
+        _expect_verify_problem(
+            workspace,
+            "Sigma",
+            2,
+            "Vendor/Sigma/LICENSE does not match the License of Sigma: its parts do not match the License's Files "
+            "('LICENSE', a range of 'include/sigma.h') and the kept files",
+        )
+    finally:
+        workspace.manifest_path.write_bytes(manifest_bytes)
+        sync(workspace, ["Sigma"])
+    verify(workspace, ["Sigma"])
+
+
+def _expect_manifest_refused(
+    fixture: _Fixture, name: str, edit: Callable[[dict[str, Any]], object], fragment: str
+) -> None:
+    """Expects load_manifest to refuse a copy of the Good manifest whose entry name has its License changed by edit,
+    with a message that contains fragment ('Invalid.json: <JSON Pointer>: <message>')."""
+    document = _json_copy(OnyxJSON.read_file(fixture.good.manifest_path))
+    edit(document["Dependencies"][_entry_index(document, name)]["License"])
+    path = fixture.scratch / "Invalid.json"
+    OnyxJSON.write_file(path, document)
+    _expect_error(lambda: load_manifest(path, "Invalid.json"), VendorError, fragment)
+
+
+def _expect_sync_refused(fixture: _Fixture, name: str, edit: Callable[[dict[str, Any]], object], detail: str) -> None:
+    """Changes the License of the Good entry name with edit, which the manifest reader accepts, and expects sync to
+    refuse it with '<name>: <detail>', changing neither the tree nor the manifest, and verify to report detail for the
+    tree that sync wrote before; then restores the manifest."""
+    workspace = fixture.good
+    manifest_bytes = workspace.manifest_path.read_bytes()
+    tree = _tree(workspace, name)
+    document = OnyxJSON.read_file(workspace.manifest_path)
+    edit(document["Dependencies"][_entry_index(document, name)]["License"])
+    OnyxJSON.write_file(workspace.manifest_path, document)
+    edited = workspace.manifest_path.read_bytes()
+    try:
+        refusal = _expect_error(lambda: sync(workspace, [name]), VendorError, detail)
+        _expect_equal(refusal, f"{name}: {detail}", "the refusal of sync")
+        _expect_equal(_tree(workspace, name), tree, f"Vendor/{name}/ after the refused sync")
+        _expect_equal(workspace.manifest_path.read_bytes(), edited, "Vendor.json after the refused sync")
+        _expect_verify_problem(
+            workspace, name, 1, f"Vendor/{name}/LICENSE does not match the License of {name}: {detail}; run 'python3 "
+        )
+    finally:
+        workspace.manifest_path.write_bytes(manifest_bytes)
+    verify(workspace, [name])
+
+
+def _case_range_unknown_key(fixture: _Fixture) -> None:
+    _expect_manifest_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"Note": "MIT"}),
+        "Invalid.json: /Dependencies/4/License/Extract/Note: Epsilon.License.Extract has no field 'Note'",
+    )
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][1].update({"Bgin": "<copyright>"}),
+        "Invalid.json: /Dependencies/6/License/Files/1/Bgin: Heta.License.Files[1] has no field 'Bgin'; did you mean "
+        "'Begin'?",
+    )
+
+
+def _case_range_missing_key(fixture: _Fixture) -> None:
+    for key in ("File", "Begin", "End"):
+        _expect_manifest_refused(
+            fixture,
+            "Epsilon",
+            lambda license, key=key: license["Extract"].pop(key),
+            f"Invalid.json: /Dependencies/4/License/Extract: Epsilon.License.Extract needs '{key}'",
+        )
+        _expect_manifest_refused(
+            fixture,
+            "Heta",
+            lambda license, key=key: license["Files"][2].pop(key),
+            f"Invalid.json: /Dependencies/6/License/Files/2: Heta.License.Files[2] needs '{key}'",
+        )
+
+
+def _case_range_not_a_string(fixture: _Fixture) -> None:
+    ranges = {
+        "Epsilon": ("/Dependencies/4/License/Extract", "Epsilon.License.Extract", lambda license: license["Extract"]),
+        "Heta": ("/Dependencies/6/License/Files/1", "Heta.License.Files[1]", lambda license: license["Files"][1]),
+    }
+    for name, (pointer, owner, select) in ranges.items():
+        for key in ("File", "Begin", "End"):
+            empty = "'' is empty; it must be a relative path" if key == "File" else "must not be empty"
+            cases = (("", empty), (7, "must be a string, not an integer"), (None, "must be a string, not null"))
+            for value, problem in cases:
+                _expect_manifest_refused(
+                    fixture,
+                    name,
+                    lambda license, select=select, key=key, value=value: select(license).update({key: value}),
+                    f"Invalid.json: {pointer}/{key}: {owner}.{key} {problem}",
+                )
+
+
+def _case_range_file_not_kept(fixture: _Fixture) -> None:
+    # Both archives hold a README.md that neither entry keeps.
+    _expect_sync_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"File": "README.md"}),
+        "License.Extract.File 'README.md' is not one of the kept files",
+    )
+    _expect_sync_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][1].update({"File": "README.md"}),
+        "License.Files[1].File 'README.md' is not one of the kept files",
+    )
+
+
+def _case_range_begin_missing(fixture: _Fixture) -> None:
+    _expect_sync_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"Begin": "Copyright (c) 2027"}),
+        "License.Extract.Begin 'Copyright (c) 2027' is not in header.h",
+    )
+    _expect_sync_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][2].update({"Begin": "<copyrite>"}),
+        "License.Files[2].Begin '<copyrite>' is not in protocols/two.xml",
+    )
+
+
+def _case_range_end_before_begin(fixture: _Fixture) -> None:
+    # Each End occurs only before Begin, or nowhere: the search for End starts after Begin.
+    _expect_sync_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"End": "/*"}),
+        "License.Extract.End '/*' does not follow Begin in header.h",
+    )
+    _expect_sync_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"End": "OTHER DEALINGS IN THE SOFTWARE!"}),
+        "License.Extract.End 'OTHER DEALINGS IN THE SOFTWARE!' does not follow Begin in header.h",
+    )
+    _expect_sync_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][1].update({"End": '<protocol name="one">'}),
+        "License.Files[1].End '<protocol name=\"one\">' does not follow Begin in protocols/one.xml",
+    )
+    _expect_sync_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][2].update({"End": "</copyrite>"}),
+        "License.Files[2].End '</copyrite>' does not follow Begin in protocols/two.xml",
+    )
+
+
+def _case_range_license_file(fixture: _Fixture) -> None:
+    # Sync writes LICENSE over the kept one, so verify could never take a range from it again; Sigma's form, the kept
+    # LICENSE named whole, would otherwise let a range of it pass sync.
+    refusal = "File must not be LICENSE: sync writes LICENSE in place of the kept one, so no range can be taken from it"
+    _expect_manifest_refused(
+        fixture,
+        "Epsilon",
+        lambda license: license["Extract"].update({"File": "LICENSE"}),
+        f"Invalid.json: /Dependencies/4/License/Extract/File: Epsilon.License.Extract.{refusal}",
+    )
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"][1].update({"File": "LICENSE"}),
+        f"Invalid.json: /Dependencies/6/License/Files/1/File: Heta.License.Files[1].{refusal}",
+    )
+    _expect_manifest_refused(
+        fixture,
+        "Sigma",
+        lambda license: license["Files"].append({"Begin": "Sigma", "End": "below.", "File": "LICENSE"}),
+        f"Invalid.json: /Dependencies/5/License/Files/2/File: Sigma.License.Files[2].{refusal}",
+    )
+
+
+def _case_files_items(fixture: _Fixture) -> None:
+    for value, kind in ((7, "an integer"), (None, "null"), (["LICENSE.md"], "an array")):
+        _expect_manifest_refused(
+            fixture,
+            "Heta",
+            lambda license, value=value: license["Files"].append(value),
+            "Invalid.json: /Dependencies/6/License/Files/3: Heta.License.Files[3] must be the path of a kept file or "
+            f"a range object {{File, Begin, End}}, not {kind}",
+        )
+
+    def climb_out(license: dict[str, Any]) -> None:
+        license["Files"][0] = "../LICENSE.md"
+
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        climb_out,
+        "Invalid.json: /Dependencies/6/License/Files/0: Heta.License.Files[0] '../LICENSE.md' has an empty, '.' or "
+        "'..' segment; it must be a relative path",
+    )
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"].append("LICENSE.md"),
+        "Invalid.json: /Dependencies/6/License/Files/3: Heta.License.Files[3] repeats Heta.License.Files[0]; list "
+        "each file and each range once",
+    )
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        lambda license: license["Files"].append(dict(license["Files"][2])),
+        "Invalid.json: /Dependencies/6/License/Files/3: Heta.License.Files[3] repeats Heta.License.Files[2]",
+    )
+    # Two different ranges of one file are two items.
+    document = _json_copy(OnyxJSON.read_file(fixture.good.manifest_path))
+    files = document["Dependencies"][_entry_index(document, "Heta")]["License"]["Files"]
+    files.append({"Begin": "<interface", "End": "/>", "File": "protocols/one.xml"})
+    path = fixture.scratch / "Valid.json"
+    OnyxJSON.write_file(path, document)
+    expected = (
+        "LICENSE.md",
+        LicenseRange("protocols/one.xml", "<copyright>", "</copyright>"),
+        LicenseRange("protocols/two.xml", "<copyright>", "</copyright>"),
+        LicenseRange("protocols/one.xml", "<interface", "/>"),
+    )
+    _expect_equal(load_manifest(path, "Valid.json").find("Heta").license.files, expected, "Heta's License.Files")
+
+
 def _case_verify_passes(fixture: _Fixture) -> None:
     verify(fixture.good)
-    _expect("verify: all 6 entries match" in fixture.good.out.getvalue(), "verify summary")
+    _expect("verify: all 7 entries match" in fixture.good.out.getvalue(), "verify summary")
 
 
 def _case_verify_modified(fixture: _Fixture) -> None:
@@ -2345,6 +2770,15 @@ def _case_manifest_validation(fixture: _Fixture) -> None:
     _expect_error(lambda: load_manifest(path, "Invalid.json"), VendorError, "Gamma must have exactly one source")
     path.write_bytes(fixture.good.manifest_path.read_bytes().replace(b'"Alpha"', b'"Alpha", "Name": "Alpha"', 1))
     _expect_error(lambda: load_manifest(path, "Invalid.json"), VendorError, "repeated key 'Name'")
+    # A License holds exactly one form, the Files list with ranges included.
+    one_form = "Heta.License needs exactly one of File, Extract, Text and Files"
+    _expect_manifest_refused(
+        fixture,
+        "Heta",
+        lambda license: license.update({"Extract": license["Files"][1]}),
+        f"Invalid.json: /Dependencies/6/License: {one_form}, not Extract and Files",
+    )
+    _expect_manifest_refused(fixture, "Heta", lambda license: license.pop("Files"), f"/License: {one_form}")
 
 
 def _case_command_line(fixture: _Fixture) -> None:
@@ -2440,6 +2874,27 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("sync: an Archive member (own SHA256, As name) from the cache; License Files", _case_sync_archive_member),
     ("sync: License Extract range", _case_sync_extract),
     ("sync: License Files naming the kept upstream LICENSE (Spdlog's form)", _case_sync_files_with_kept_license),
+    (
+        "sync: License Files joining a whole file and Extract ranges of two files (GLFW's form); verify takes the "
+        "ranges again and rejects one changed byte and another item order",
+        _case_sync_files_with_ranges,
+    ),
+    (
+        "sync: License Files naming the kept LICENSE whole, then a range; verify checks the frame and the range",
+        _case_sync_files_with_kept_license_and_range,
+    ),
+    ("License ranges (Extract or a Files item, one rule): an unknown key is refused", _case_range_unknown_key),
+    ("License ranges: a missing File, Begin or End is refused", _case_range_missing_key),
+    ("License ranges: a File, Begin or End that is not a non-empty string is refused", _case_range_not_a_string),
+    ("License ranges: a File that the entry does not keep fails sync and verify", _case_range_file_not_kept),
+    ("License ranges: a Begin that does not occur fails sync and verify", _case_range_begin_missing),
+    ("License ranges: an End that does not follow Begin fails sync and verify", _case_range_end_before_begin),
+    ("License ranges: a File named LICENSE is refused", _case_range_license_file),
+    (
+        "License Files: an item that is neither a path nor a range object, a path that leaves the tree or an item that "
+        "repeats another is refused",
+        _case_files_items,
+    ),
     ("verify: passes on the synced trees", _case_verify_passes),
     ("verify: detects a modified vendored file; sync restores it offline", _case_verify_modified),
     ("verify: detects an unlisted extra file and directory", _case_verify_unlisted),

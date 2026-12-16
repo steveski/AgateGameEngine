@@ -1,0 +1,6 @@
+Name: Cereal
+Version: a56bad8
+Commit: a56bad8bbb770ee266e930c95d37fff2a5be7fea
+Source: https://raw.githubusercontent.com/USCiLab/cereal/a56bad8bbb770ee266e930c95d37fff2a5be7fea/LICENSE
+SHA256: 58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb
+TreeSHA256: 968fd0a171ac12c4da7c4a73ef896bf1b91a983ebbc7bf65407b6d3f6105fbbe

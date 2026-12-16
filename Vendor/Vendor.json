@@ -24,6 +24,25 @@
 			"Version": "1.39.0"
 		},
 		{
+			"Commit": "a56bad8bbb770ee266e930c95d37fff2a5be7fea",
+			"Distribution": "Player",
+			"Kind": "File",
+			"License": {
+				"Files": ["LICENSE"],
+				"Spdx": "BSD-3-Clause"
+			},
+			"Name": "Cereal",
+			"Platforms": ["macOS"],
+			"Sources": [
+				{
+					"SHA256": "58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb",
+					"URL": "https://raw.githubusercontent.com/USCiLab/cereal/a56bad8bbb770ee266e930c95d37fff2a5be7fea/LICENSE"
+				}
+			],
+			"TreeSHA256": "968fd0a171ac12c4da7c4a73ef896bf1b91a983ebbc7bf65407b6d3f6105fbbe",
+			"Version": "a56bad8"
+		},
+		{
 			"Commit": "360db1a95480fe102ae9c69b27c5d101167ff5ba",
 			"Distribution": "Editor",
 			"Kind": "Source",
@@ -119,8 +138,55 @@
 			"Distribution": "Player",
 			"Kind": "Source",
 			"License": {
-				"File": "LICENSE.md",
-				"Spdx": "Zlib"
+				"Files": [
+					"LICENSE.md",
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/fractional-scale-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/idle-inhibit-unstable-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/pointer-constraints-unstable-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/relative-pointer-unstable-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/viewporter.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/wayland.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/xdg-activation-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/xdg-decoration-unstable-v1.xml"
+					},
+					{
+						"Begin": "<copyright>",
+						"End": "</copyright>",
+						"File": "deps/wayland/xdg-shell.xml"
+					}
+				],
+				"Spdx": "Zlib AND MIT"
 			},
 			"Name": "GLFW",
 			"Platforms": ["Linux", "Windows", "macOS"],
@@ -133,7 +199,7 @@
 					"URL": "https://github.com/glfw/glfw/archive/refs/tags/3.5.1.tar.gz"
 				}
 			],
-			"TreeSHA256": "57923d4722bcfa688b1fbd08ba9ed1818a6b38ec13d549bea584ae21de8507d4",
+			"TreeSHA256": "6552f578f84a503acd36352917b3365c026adb19a7e68e7d95f7811f285a4eb9",
 			"Version": "3.5.1"
 		},
 		{

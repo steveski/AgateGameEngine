@@ -48,8 +48,8 @@ the exact behaviour of every command. Every pin, license and third-party data fi
 6. `python3 Scripts/RunTests.py --gate phase` passes; it builds and tests with GCC and Clang.
 7. Update `docs/Dependencies.md` (the pin, the commit prefix, the archive SHA-256, the kept paths and the license in
    §2–§5) and the rows of Arch §0's data additions that name the moved pin or its size (`MiniaudioTestData` and
-   `stb_vorbis.c` follow the Miniaudio and Stb pins; `GltfSampleAssets`, `FontLicenses`), and write the
-   `docs/Decisions.md` entry.
+   `stb_vorbis.c` follow the Miniaudio and Stb pins and `Cereal` the MoltenVK pin; `GltfSampleAssets`,
+   `FontLicenses`), and write the `docs/Decisions.md` entry.
 8. The change reaches `main` only through the commit gate (review and hooks). A work-package agent hands it to the
    orchestrator with its report (skill `onyx-work-package`).
 
@@ -61,13 +61,14 @@ the exact behaviour of every command. Every pin, license and third-party data fi
 3. `python3 Scripts/Vendor.py sync <Name>` and `python3 Scripts/Vendor.py verify`; then, for code, the integration in
    `Vendor/CMakeLists.txt` (SYSTEM includes, vendor warnings off, Dependencies §1) and smoke-target coverage in
    `Tests/Vendor/VendorSmoke.cpp` (a data file needs no target); `docs/Dependencies.md`, for a `Player` entry the
-   `LICENSES/` set of Design/Export.md §6.3, and the `docs/Decisions.md` entry.
+   `LICENSES/` set of Design/Export.md §6.3, for a data addition its row in Arch §0's data additions, and the
+   `docs/Decisions.md` entry.
 
 ## Change a license record (Dependencies §7.1)
 
-A `License` change without a new pin, such as either form of `KI-2.1-3`, needs the same approval. A license text from
-another commit of its source is a bump, and one from a new source an addition (above), as `KI-2.1-4` and `KI-2.1-2`
-plan.
+A `License` change without a new pin, such as GLFW's `Files` with the Wayland ranges (`docs/Decisions.md`, 3.amend-8,
+W-b), needs the same approval. A license text from another commit of its source is a bump, and one from a new source
+an addition (above), as cereal's `LICENSE` was (the `Cereal` entry, W-a).
 1. Edit the entry's `License` (its `Spdx` and its one form) in `Vendor/Vendor.json`. A form that `Vendor.py` lacks is
    first an amendment of `Scripts/Vendor.py` with a self-test case (Dependencies §7.1–§7.2).
 2. `python3 Scripts/Vendor.py sync <Name>` (offline when the download is cached) rewrites `LICENSE`, `VERSION.txt` and
@@ -85,11 +86,14 @@ plan.
   the member's own `SHA256`), written under its last path segment or its `As` path. A `Kind` `File` entry holds only
   File sources; `Source` and `Binary` entries hold archive sources.
 - `License`: `Spdx` plus exactly one of `File`, `Extract` (`File`, `Begin`, `End`: `Begin` is found at its first
-  occurrence, so it must be unique in the file, as Lua's `* Copyright (C) 1994-` is), `Text` or `Files` (joined in
-  order under `----- <path> -----` lines). The `LICENSE` of every `Player` entry ships in exports (Design/Export.md
-  §6.3), so it must carry every text that the shipped files need. While `KI-2.1-2` and `KI-2.1-3` are open, those of
-  `MoltenVK` (cereal) and `GLFW` (the Wayland protocol files) do not, and `KI-2.1-4` records that the pinned Cousine
-  `OFL.txt` names other copyright holders than the shipped font; a bump of one of these entries rechecks its file.
+  occurrence, so it must be unique in the file, as Lua's `* Copyright (C) 1994-` is), `Text` or `Files` (items joined
+  in order, each under a `----- <path> -----` line: the path of a whole kept file, or a range object
+  `{"File", "Begin", "End"}` that means what `Extract` means, by the same rule and refusals, under a line that names
+  its file, as GLFW's nine `<copyright>` ranges of `deps/wayland/*.xml`). The `LICENSE` of every `Player` entry ships
+  in exports (Design/Export.md §6.3), so it must carry every text that the shipped files need: cereal's notice ships as
+  the macOS-only `Cereal` entry, GLFW's `LICENSE` carries the nine Wayland notices, and the Cousine `OFL.txt` was
+  accepted as it is (`docs/Decisions.md`, Phase 2 gate, O-c). A bump of `MoltenVK`, `GLFW` or `FontLicenses` rechecks
+  its entry's text; a GLFW bump gives every kept `deps/wayland/*.xml` its range.
 - A new source may start with `"SHA256": null`: `update <Name> --source <n>` prints its hash, and `sync` refuses the
   entry until every hash is recorded.
 
@@ -103,6 +107,9 @@ plan.
 - `MiniaudioTestData` pins the same archive as `Miniaudio` (its `URL`, `SHA256` and `Commit`), and `FontLicenses` reads
   a member of the `VulkanHeaders` archive: bumping either pin means editing and syncing the dependent entry too (`sync`
   without names syncs every entry).
+- `Cereal` follows `MoltenVK`: its `Commit` is the whole content of `ExternalRevisions/cereal_repo_revision` at
+  MoltenVK's pinned tag, so a MoltenVK bump also runs `update Cereal --ref <the new tag's cereal_repo_revision>` and
+  moves `Cereal`'s `URL`, `SHA256`, `Commit` and `Version` in the same commit.
 - `GltfSampleAssets`: one `raw.githubusercontent.com` source per kept file (`glTF/**`, `LICENSE.md`, `metadata.json` of
   each model) at one `Commit`, each with an `As` path `Models/<Model>/...`. A bump moves every URL, the `Commit` and the
   `Version` together, keeps the total at or below 30 MiB (larger needs the user's decision) and updates the CC-BY-4.0

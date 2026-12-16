@@ -11,8 +11,8 @@
 #   Onyx target links is built; the one non-SYSTEM include directory is OnyxLuaHeaders' (Arch D99);
 # - every vendor target is silenced with ox_vendor_silence (an upstream project's whole directory with
 #   ox_vendor_silence_directory) and never treats warnings as errors.
-# The data entries (MiniaudioTestData, GltfSampleAssets, PolyHaven, FontLicenses) need no target: tests, the cooker
-# and the packaging read their files by path.
+# The data entries (MiniaudioTestData, GltfSampleAssets, PolyHaven, FontLicenses, Cereal) need no target: tests, the
+# cooker and the packaging read their files by path.
 
 # Warnings off (-w, /w), SYSTEM includes for consumers and never warnings-as-errors, for vendor targets only.
 function(ox_vendor_silence)

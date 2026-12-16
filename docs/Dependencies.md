@@ -10,7 +10,9 @@ Archive hashes were measured during research.
 - **Pins are locked by the user.** Adding a dependency, data file with a new license, or changing a pin needs user
   approval at a phase gate and a `docs/Decisions.md` entry. At the Phase 1 gate (2026-12-02, Arch §0) the user
   approved asio (§4, U1), the release containers (§8, U3), the download hosts (U6, below) and the data additions
-  `MiniaudioTestData`, `stb_vorbis.c`, `GltfSampleAssets` and `FontLicenses` (§3).
+  `MiniaudioTestData`, `stb_vorbis.c`, `GltfSampleAssets` and `FontLicenses` (§3); at the Phase 2 gate (2026-12-16)
+  the data addition `Cereal` (§3) and the `License` of `GLFW` that carries the Wayland notices (§2; `docs/Decisions.md`,
+  O-a and O-b).
 - **Download sources** (Arch D105). The user allows official documentation and specifications, the GitHub sources of
   the pinned dependencies and the Hazel repository (style only). Two pins live elsewhere, and the user approved their
   hosts at the Phase 1 gate (U6): `www.lua.org` (the Lua 5.4.9 release archive; the pin has no GitHub release archive)
@@ -47,7 +49,7 @@ Archive hashes were measured during research.
 
 | Name (`Vendor/<Name>`) | Pin → commit | Upstream archive | Archive SHA-256 | License (SPDX) | Purpose | Distribution |
 |---|---|---|---|---|---|---|
-| `GLFW` | `3.5.1` → `d9d6f0f1f967` | `github.com/glfw/glfw/archive/refs/tags/3.5.1.tar.gz` | `5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20` | Zlib (the kept Wayland protocol files `deps/wayland/*.xml`, compiled in with `OX_GLFW_WAYLAND`, carry MIT notices that `LICENSE.md` lacks: `docs/KnownIssues/KI-2.1-3.md`) | Windows, input, Vulkan surfaces | Player |
+| `GLFW` | `3.5.1` → `d9d6f0f1f967` | `github.com/glfw/glfw/archive/refs/tags/3.5.1.tar.gz` | `5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20` | Zlib, with MIT for the Wayland protocol files `deps/wayland/*.xml` compiled in with `OX_GLFW_WAYLAND`, whose nine notices its `LICENSE` carries (`Spdx` `Zlib AND MIT`; `License.Files` joins `LICENSE.md` and the `<copyright>` range of each protocol file, §7.1) | Windows, input, Vulkan surfaces | Player |
 | `NVRHI` | `648f745142a929a1a61c91799a3be1f6969bbcf8` | `github.com/NVIDIA-RTX/NVRHI/archive/<sha>.tar.gz` | `acde87c5a72199eae1335df8c2e421c3ca59cebbf240dd86282274d0e758a9ce` | MIT | Rendering abstraction (Vulkan backend only) | Player |
 | `VulkanHeaders` | `vulkan-sdk-1.4.363.0` (= `v1.4.363`) → `6802bb4733b6` | `github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz` | `4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e` | Apache-2.0 OR MIT | Vulkan and vulkan.hpp headers | Player (headers) |
 | `GLM` | `1.0.3` → `8d1fd52e5ab5` | `github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz` | `6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001` | MIT | Math | Player (headers) |
@@ -74,7 +76,8 @@ Clang 23 and 55.7 s with GCC 16 (Release, 12 cores).
 
 | Name (`Vendor/<Name>`) | Kind | Source and pin | SHA-256 | License | Purpose | Distribution |
 |---|---|---|---|---|---|---|
-| `MoltenVK` | Binary (macOS only) | `github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar` | `f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e` | Apache-2.0 (the dylib also contains cereal, BSD-3-Clause, whose notice the tar lacks: `docs/KnownIssues/KI-2.1-2.md`) | Vulkan on Metal; universal `libMoltenVK.dylib` (10.4 MiB) loaded directly (Assets D12) | Player (macOS) |
+| `MoltenVK` | Binary (macOS only) | `github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar` | `f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e` | Apache-2.0 (the dylib also contains cereal, BSD-3-Clause, whose notice the tar lacks; the `Cereal` entry carries it) | Vulkan on Metal; universal `libMoltenVK.dylib` (10.4 MiB) loaded directly (Assets D12) | Player (macOS) |
+| `Cereal` | File (macOS only), one download | cereal's `LICENSE` from `github.com/USCiLab/cereal` at commit `a56bad8bbb770ee266e930c95d37fff2a5be7fea` (`raw.githubusercontent.com/USCiLab/cereal/<commit>/LICENSE`, 1,542 bytes), the revision that MoltenVK v1.4.2 builds with: the whole content of its `ExternalRevisions/cereal_repo_revision`, the file that MoltenVK's `ExternalRevisions/README.md` names for cereal's commit (§7.1); a data addition the user approved at the Phase 2 gate (Arch §0; `docs/Decisions.md`, O-a, W-a) | `58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb` (`Vendor.py update Cereal --source 1`, 3.amend-8) | BSD-3-Clause; `License.Files` names the downloaded `LICENSE`, so `Vendor/Cereal/LICENSE` (1,563 bytes) carries the text under a `----- LICENSE -----` line | The notice of the cereal code compiled into `libMoltenVK.dylib` (the serialization library of MoltenVK's pipeline cache), which clause 2 of BSD-3-Clause requires in a binary redistribution and the MoltenVK tar lacks | Player (macOS) |
 | `PolyHaven` | File, two `Sources` (§7.1) | `dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr` and `…/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr` | `36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f`, `5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198` | CC0-1.0 (the downloads carry no license file; the notice is inline `License.Text`, §7.1) | `Builtin/Environments/Studio` and `Outdoor` (11.8 MB), cooked at build time | Player |
 | (`ImGui`) fonts | File, inside the ImGui pin | `misc/fonts/Roboto-Medium.ttf`, `misc/fonts/Cousine-Regular.ttf` | Covered by the ImGui `TreeSHA256` | Apache-2.0; OFL-1.1 (per ImGui `docs/FONTS.md`) | `Builtin/Fonts/Default` and `Mono`, also the editor UI fonts (D26) | Player |
 | `FontLicenses` | File, two `Sources` (§7.1): a member of the Vulkan-Headers archive and one download; `License.Files` joins both texts into one `LICENSE` | The Apache-2.0 text is copied from the pinned Vulkan-Headers archive (`LICENSES/Apache-2.0.txt`, written as `Apache-2.0.txt`, byte-identical to `www.apache.org/licenses/LICENSE-2.0.txt`, SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`, no new download); Cousine `OFL.txt` (with the copyright line) from `github.com/google/fonts` at commit `a3ce071dcb9e6fee84b92523b8064a9eee8742ad`, pinned by WP 2.1 (`raw.githubusercontent.com/google/fonts/<commit>/ofl/cousine/OFL.txt`, 4,387 bytes; a data addition the user accepted at the Phase 1 gate, Arch §0); its copyright line names the 2026 Cousine Project Authors, not the 2010 Google notice of the shipped `Cousine-Regular.ttf` (`docs/KnownIssues/KI-2.1-4.md`) | Apache: the member's own hash, as stated; OFL: `b81c4d4dc0a9f72c9155e78187316e016e2012a8102468804173dc61468b906d` (`Vendor.py update FontLicenses --source 2`, WP 2.1) | `Apache-2.0 AND OFL-1.1` | The full license texts the ImGui tree lacks; required to ship the fonts | Player |
@@ -86,7 +89,8 @@ Excluded on purpose: DamagedHelmet (contains a CC-BY-NC-4.0 component) and BoxTe
 validation layer already runs `spirv-val`); an MP3 fixture (none with a redistributable license exists in the pins, so
 v1 does not import MP3, Arch D42). `MiniaudioTestData` and `stb_vorbis.c` add no pin and `GltfSampleAssets` and the
 Cousine `OFL.txt` add sources: the user accepted all four at the Phase 1 gate (Arch §0 lists each with its source,
-license, size and purpose).
+license, size and purpose). `Cereal` adds a source too, which the user approved at the Phase 2 gate (O-a; Arch §0
+lists it the same way).
 
 ## 4. Pin added at the Phase 1 gate (U1)
 
@@ -125,6 +129,7 @@ pthreads); on Windows `_WIN32_WINNT=0x0A00` and explicit `ws2_32 mswsock`. Inclu
 | MikkTSpace | `mikktspace.c mikktspace.h` | Onyx STATIC C `OnyxMikkTSpace`; `OnyxTools` and the unit tests (`BuiltinGeometry`'s tangents are checked against MikkTSpace, Design/Assets.md §13). License text extracted from the header |
 | Glslang | `CMakeLists.txt parse_version.cmake build_info.h.tmpl CHANGES.md LICENSE.txt LICENSES/** SPIRV/** glslang/**` minus `glslang/HLSL/** glslang/OSDependent/Web/** glslang/ExtensionHeaders/**`; plus `StandAlone/DirStackFileIncluder.h` (required) | Upstream CMake → `glslang`, `glslang-default-resource-limits`. `ENABLE_OPT=OFF`, `ALLOW_EXTERNAL_SPIRV_TOOLS=OFF`, `ENABLE_HLSL=OFF`, `ENABLE_GLSLANG_BINARIES=OFF`, `GLSLANG_TESTS=OFF`, `GLSLANG_ENABLE_INSTALL=OFF`, `BUILD_EXTERNAL=OFF`, `ENABLE_RTTI=ON`, `ENABLE_EXCEPTIONS=ON` (Assets G1/G2), `ENABLE_PCH=ON` unless ccache is active. Linked only by `OnyxShaderTools`. glslang writes `build_info.h` into `${CMAKE_BINARY_DIR}/include`; Onyx-generated headers go elsewhere |
 | MoltenVK | `MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib MoltenVK/MoltenVK/dynamic/dylib/macOS/MoltenVK_icd.json MoltenVK/LICENSE` | `SHARED IMPORTED GLOBAL` target `MoltenVK::MoltenVK` (macOS only; `IMPORTED_LOCATION` the dylib, `IMPORTED_SONAME` `@rpath/libMoltenVK.dylib`; loaded at run time and never linked, its `MoltenVK_icd.json` in `$<TARGET_FILE_DIR:MoltenVK::MoltenVK>`); `ox_copy_moltenvk(<target>)` (`cmake/OnyxMoltenVK.cmake`: a 5.0 stub, implemented by WP 5.2, called by `ox_configure_executable`) copies the dylib and `MoltenVK_icd.json` (`library_path` `./libMoltenVK.dylib`) next to every plain dev executable (`OnyxEditor`, `OnyxPlayer`, test executables; Arch D84, D100), and `ox_add_player_packaging` (10.2) reuses it. Exports copy the dylib unchanged into `<Name>.app/Contents/Frameworks/`: its install name is already `@rpath/libMoltenVK.dylib` in both slices (x86_64 and arm64, minos 12.0; verified by parsing the pinned archive's load commands), so no `install_name_tool` runs; the exporter signs it with `/usr/bin/codesign`, then the bundle, and `Package.py` checks `otool -D` (Design/Export.md §10) |
+| Cereal | the file itself: the downloaded `LICENSE` (§3), which the joined `LICENSE` replaces | No target; only `cmake/OnyxPackaging.cmake` reads it, copying its `LICENSE` into `Resources/Licenses/Cereal.txt` of macOS builds (`Platforms` `["macOS"]`, Export.md §6.3) |
 | PolyHaven, FontLicenses | the files themselves | `OnyxCooker` cooks the HDRIs into `<bin>/Resources/` at build time (Arch §9.2); `OnyxResources` copies the fonts; license texts, these included, are copied only by `cmake/OnyxPackaging.cmake` into `Resources/Licenses/<Name>.txt` from the `Player` entries (Export.md §6.3), so no two rules write one file |
 | GltfSampleAssets | per model: every file of `Models/<Name>/glTF/`, `Models/<Name>/LICENSE.md` and `Models/<Name>/metadata.json`, each one `File` source (§3, §7.1) | Test data only; referenced from `Tests/` by path; `Tests/Data/Notice.md` lists the CC-BY-4.0 attributions (PascalCase per lint rule F6) |
 
@@ -200,23 +205,33 @@ file, or one `Archive` member) has no `Keep` and is written under its last path 
 archive source takes `Keep`, `Exclude` and `StripComponents`; a `File` entry holds only `File` sources, and `Source` and
 `Binary` entries only archive sources (`Vendor.py` refuses a mix). `PolyHaven` has two downloaded `File` sources,
 `FontLicenses` has the Vulkan-Headers member `LICENSES/Apache-2.0.txt` (written as `Vendor/FontLicenses/Apache-2.0.txt`)
-plus Cousine's `OFL.txt` from `github.com/google/fonts` at its pinned commit, and `GltfSampleAssets` has 53
-`raw.githubusercontent.com` downloads at its pinned commit, each written under its `As` path `Models/<Model>/…`.
+plus Cousine's `OFL.txt` from `github.com/google/fonts` at its pinned commit, `GltfSampleAssets` has 53
+`raw.githubusercontent.com` downloads at its pinned commit, each written under its `As` path `Models/<Model>/…`, and
+`Cereal` has one, cereal's `LICENSE` from `raw.githubusercontent.com` at the commit that the `MoltenVK` pin builds with.
+`Cereal` follows `MoltenVK`: its `Commit` is the whole content of `ExternalRevisions/cereal_repo_revision` at MoltenVK's
+pinned tag, the file that MoltenVK's `ExternalRevisions/README.md` names for cereal's commit, so a MoltenVK bump
+re-pins `Cereal` to the new tag's revision in the same commit (§7.3).
 `ApprovedHosts` (Arch D115) lists the hosts `Vendor.py` may download from, redirect targets included: GitHub's archive,
 raw-file and release-asset hosts (WP 2.0 confirms the redirect hosts at its first download) plus `www.lua.org` and
 `dl.polyhaven.org`, which the user approved at the Phase 1 gate (U6). `Kind` is `Source` (default), `Binary` or `File`;
 `Distribution` is `Player`, `Editor`, `Build` or `Test`; `License` holds the `Spdx` expression and exactly one of `File`
-(a kept file), `Extract` (a range of a kept file, from the first occurrence of `Begin` through the next `End`, so
-`Begin` must be unique in the file), `Text` (inline text for downloads that carry no license file, which `Vendor.py`
-writes verbatim as `LICENSE`) or `Files` (an ordered list of kept files, for entries whose license texts are several
-files), which `Vendor.py` joins into one `LICENSE`, each file preceded by the header line `----- <path in
-Vendor/<Name>/> -----` and followed by one blank line. `Files` serves `FontLicenses` (`Apache-2.0.txt`, `OFL.txt`;
-`Apache-2.0 AND OFL-1.1`), `VulkanHeaders` (`LICENSE.md`, which only links to the texts, then `LICENSES/Apache-2.0.txt`
-and `LICENSES/MIT.txt`), `NVRHI` (`LICENSE.txt`, `ThirdPartyLicenses.txt`) and `Spdlog` (`LICENSE`, then the bundled
-fmt's `include/spdlog/fmt/bundled/fmt.license.rst`), so the `LICENSES/` of an export carries every text
-(Design/Export.md §6.3), and the test data `GltfSampleAssets` (the seven `Models/<Model>/LICENSE.md`; `CC0-1.0 AND
-CC-BY-4.0`), which no export ships. A `Files` list may name a kept upstream `LICENSE` (Spdlog's): `Vendor.py` reads
-its text before the joined `LICENSE` replaces it, so that text appears under the header line `----- LICENSE -----`.
+(a kept file), `Extract` (a range of a kept file, the object `{"File", "Begin", "End"}`: from the first occurrence of
+`Begin` through the next `End` after it, plus a line feed, so `Begin` must be unique in the file), `Text` (inline text
+for downloads that carry no license file, which `Vendor.py` writes verbatim as `LICENSE`) or `Files` (an ordered list,
+for entries whose license texts are several files or parts of files), which `Vendor.py` joins into one `LICENSE`, each
+item preceded by the header line `----- <path in Vendor/<Name>/> -----` and followed by one blank line. A `Files` item
+is the path of a whole kept file or a range object `{"File", "Begin", "End"}` that means what `Extract` means, by the
+same rule and refusals (§7.2), under a header line that names its `File`; no item may repeat another. `Files` serves
+`FontLicenses` (`Apache-2.0.txt`, `OFL.txt`; `Apache-2.0 AND OFL-1.1`), `VulkanHeaders` (`LICENSE.md`, which only links
+to the texts, then `LICENSES/Apache-2.0.txt` and `LICENSES/MIT.txt`), `NVRHI` (`LICENSE.txt`, `ThirdPartyLicenses.txt`),
+`Spdlog` (`LICENSE`, then the bundled fmt's `include/spdlog/fmt/bundled/fmt.license.rst`), `GLFW` (`LICENSE.md`, then
+for each of the nine Wayland protocol files, in path byte order, the range
+`{"Begin": "<copyright>", "End": "</copyright>", "File": "deps/wayland/<name>.xml"}` that holds its MIT notice;
+`Zlib AND MIT`) and `Cereal` (the downloaded `LICENSE`; `BSD-3-Clause`), so the `LICENSES/` of an export carries every
+text (Design/Export.md §6.3), and the test data `GltfSampleAssets` (the seven `Models/<Model>/LICENSE.md`; `CC0-1.0 AND
+CC-BY-4.0`), which no export ships. A `Files` list may name a kept upstream `LICENSE` whole (Spdlog's, Cereal's):
+`Vendor.py` reads its text before the joined `LICENSE` replaces it, so that text appears under the header line
+`----- LICENSE -----`; a range of `LICENSE` is refused, since `verify` could never take it from the replaced file again.
 PolyHaven's `Text` is: "The HDRIs studio_small_09 and kloofendal_48d_partly_cloudy_puresky are from Poly Haven
 (https://polyhaven.com/hdris), released under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/): no
 rights reserved." plus the two download URLs. Each
@@ -237,36 +252,52 @@ toolchain's own header (`docs/Decisions.md`, 2026-12-15, 2.amend-5).
   `TreeSHA256` over the directory, and swap into `Vendor/<Name>/` atomically. It also fails on a GitHub archive whose
   recorded commit (its pax header's `comment`) differs from the entry's `Commit`, a kept file named `VERSION.txt` in any
   letter case or `LICENSE` in another letter case (`License`; the script writes both, and macOS and Windows fold case),
-  a kept `LICENSE` unless the license is that very file (`"File": "LICENSE"`) or a `Files` list names it, two files
-  whose names differ only in letter case (they collide on Windows and macOS), a name that a Windows checkout cannot hold
-  (Microsoft's naming rules: `< > : " | ? *` or a control character, a segment ending with a period or a space, a device
-  name `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` or `LPT1`–`LPT9` in any case and with any extension, such as `aux.c`),
-  and a file or directory directly in `Vendor/<Name>/` whose case-folded name is a C or C++ standard library header's
-  (`version`, `string`, `math.h`; the list is `Scripts/StandardHeaders.json`, which `CheckFiles.py include-directories`
-  shares): a tree root is often an include directory, and macOS and Windows fold case. Only members selected by `Keep`
-  minus `Exclude` are validated and extracted: unselected members, symlinks included, are skipped unread (the pinned
-  `MoltenVK-macos.tar` holds four unselected symlinks, such as `MoltenVK/MoltenVK/dylib -> dynamic/dylib`); a selected
-  member that is a symlink, hardlink or device, or whose path is absolute or contains `..`, fails the sync. Extraction
-  uses `tarfile` `filter="data"` (present in every Python 3.12; `Vendor.py --self-test` covers an archive with an
-  unselected symlink and one with a selected symlink). The self-test (WP 2.0, which owns the script while 2.1 vendors)
-  also covers every manifest form that §2–§3 use: each `Kind`, a `.tar` `Binary` (MoltenVK), multi-source `File`
-  entries, an `Archive` member (its own hash and its `As` name), `License` as a file, an `Extract` range, an inline
-  `Text` and several `Files` (their order and header lines, and a list that names the kept `LICENSE`), `Platforms`,
-  `update --source` in a multi-source entry, and a refused host; and every refusal above: a case-only collision, a kept
-  `version.TXT`, a kept `License`, a kept `LICENSE` that the `License` neither is nor lists, a Windows device name and
-  the other Windows name rules, a root file and a root directory named like standard headers (`Version`, `String/`), a
-  failed download (an HTTP 404, a body shorter than its `Content-Length`) and a damaged cache file that is downloaded
-  again, plus `verify` on a non-canonical manifest, an edited `VERSION.txt`, a missing `LICENSE`, a root `Version` file
-  and `Math.H` directory, and a `License` edited without a new `sync`; one case checks the header list itself
-  (canonical, read strictly). Its scratch directory lies under `$TMPDIR` when that names a directory inside the
-  repository (CTest sets `<build>/TestOutput/Tmp`, Design/Testing.md §2.3), else under `build/Tmp/`.
+  a kept `LICENSE` unless the license is that very file (`"File": "LICENSE"`) or a `Files` list names it, a `License`
+  that names a file that no source keeps, a range whose `Begin` is not in its file or whose `End` does not follow
+  `Begin` (`License` ranges, below), two files whose names differ only in letter case (they collide on Windows and
+  macOS), a name that a Windows checkout cannot hold (Microsoft's naming rules: `< > : " | ? *` or a control character,
+  a segment ending with a period or a space, a device name `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` or `LPT1`–`LPT9` in
+  any case and with any extension, such as `aux.c`), and a file or directory directly in `Vendor/<Name>/` whose
+  case-folded name is a C or C++ standard library header's (`version`, `string`, `math.h`; the list is
+  `Scripts/StandardHeaders.json`, which `CheckFiles.py include-directories` shares): a tree root is often an include
+  directory, and macOS and Windows fold case. Only members selected by `Keep` minus `Exclude` are validated and
+  extracted: unselected members, symlinks included, are skipped unread (the pinned `MoltenVK-macos.tar` holds four
+  unselected symlinks, such as `MoltenVK/MoltenVK/dylib -> dynamic/dylib`); a selected member that is a symlink,
+  hardlink or device, or whose path is absolute or contains `..`, fails the sync. Extraction uses `tarfile`
+  `filter="data"` (present in every Python 3.12; `Vendor.py --self-test` covers an archive with an unselected symlink
+  and one with a selected symlink). The self-test (WP 2.0, which owns the script while 2.1 vendors) also covers every
+  manifest form that §2–§3 use: each `Kind`, a `.tar` `Binary` (MoltenVK), multi-source `File` entries, an `Archive`
+  member (its own hash and its `As` name), `License` as a file, an `Extract` range, an inline `Text` and several `Files`
+  (their order and header lines, a list that names the kept `LICENSE`, GLFW's form, which joins a whole file and ranges
+  of two files into expected bytes spelled out in the test, and a list that names the kept `LICENSE` whole, then a
+  range), `Platforms`, `update --source` in a multi-source entry, and a refused host; and every refusal above: a
+  case-only collision, a kept `version.TXT`, a kept `License`, a kept `LICENSE` that the `License` neither is nor lists,
+  a Windows device name and the other Windows name rules, a root file and a root directory named like standard headers
+  (`Version`, `String/`), a failed download (an HTTP 404, a body shorter than its `Content-Length`) and a damaged cache
+  file that is downloaded again, plus `verify` on a non-canonical manifest, an edited `VERSION.txt`, a missing
+  `LICENSE`, a root `Version` file and `Math.H` directory, and a `License` edited without a new `sync`; one case checks
+  the header list itself (canonical, read strictly). Its scratch directory lies under `$TMPDIR` when that names a
+  directory inside the repository (CTest sets `<build>/TestOutput/Tmp`, Design/Testing.md §2.3), else under
+  `build/Tmp/`.
+- **`License` ranges:** `License.Extract` and a range item of `License.Files` are read by one parser and taken by one
+  rule (§7.1), so the two refuse and require the same. Every command that loads `Vendor.json` refuses a range with an
+  unknown or a missing key, a `File`, `Begin` or `End` that is not a non-empty string, or a `File` that is not a
+  relative path inside the tree or that is `LICENSE` (`sync` writes `LICENSE` in place of the kept one, so no range of
+  it could be taken again), and a `Files` item that is neither a path inside the tree nor a range object or that repeats
+  another item (two different ranges of one file are two items); each message names the JSON Pointer, the entry, the
+  item's index and the field (`GLFW.License.Files[3] needs 'End'`). `sync` refuses a range whose `File` no source keeps,
+  whose `Begin` does not occur in that file or whose `End` does not follow `Begin`, naming the entry and the field
+  (`GLFW: License.Files[6].Begin '<copyright>' is not in deps/wayland/wayland.xml`), and `verify` reports the same for
+  a synced tree. The self-test checks each of these refusals, the range ones for `Extract` and for a `Files` item
+  alike; for GLFW's form it also checks that `verify` takes every range from its kept file again, rejecting a `LICENSE`
+  with one byte changed inside a range and a manifest whose two ranges were swapped.
 - **`verify [Name…]`** (offline; the CTest `vendor` test): fail unless `Vendor.json` is in the canonical layout;
   recompute the `TreeSHA256` of every entry, or of the named ones (SHA-256 over sorted `path\0sha256(bytes)\n` lines,
   excluding `VERSION.txt`), check that every `LICENSE` is what `sync` writes from the entry's `License` and the kept
-  files (for a `Files` list that names the kept `LICENSE`, every other part and the frame around the replaced text),
-  so a `License` edited without a new `sync` fails, that every `VERSION.txt` equals what `sync` would write, that no
-  unlisted file is present and that no file or directory directly in a tree takes a standard header's name, as
-  `sync` refuses.
+  files, every range taken from its kept file again (for a `Files` list that names the kept `LICENSE`, every other part
+  and the frame around the replaced text), so a `License` edited without a new `sync` fails, that every `VERSION.txt`
+  equals what `sync` would write, that no unlisted file is present and that no file or directory directly in a tree
+  takes a standard header's name, as `sync` refuses.
 - **`--root DIR`** (before `sync`, `verify` or `update`; not with `--self-test`): work on `DIR/Vendor/` instead of the
   repository's own, so the tamper test verifies a modified copy of one tree (Design/Testing.md §9.6); messages then
   name that copy's `Vendor/` (relative to the working directory, else absolute).
@@ -285,8 +316,8 @@ toolchain's own header (`docs/Decisions.md`, 2026-12-15, 2.amend-5).
 
 | Task | Steps |
 |---|---|
-| Bump a pin (skill `onyx-vendor-update`, manual invocation only) | 1. Get user approval for the bump. 2. `Vendor.py update <Name> --ref <new>` and review the upstream changelog. 3. Edit `Vendor.json`. 4. `Vendor.py sync <Name>`. 5. Rerun the relevant research probes as tests (NVRHI/Vulkan: RHI §9; Jolt, sol2, miniaudio: Sim §6). 6. `RunTests.py --gate phase` on GCC and Clang. 7. Update this file (the pin, commit prefix, archive SHA-256, kept paths and license of §2–§5), the rows of Arch §0's data additions that name the moved pin or its size (`MiniaudioTestData` and `stb_vorbis.c` follow the Miniaudio and Stb pins; `GltfSampleAssets`, `FontLicenses`) and `Decisions.md`. 8. Reviewed commit `Vendor: Bump <Name> to <Version>`, separate from other changes |
-| Add a dependency or data file | User approval at a gate; a manifest entry with `Distribution` and license; integration in `Vendor/CMakeLists.txt`; smoke-target coverage; this file and `Decisions.md` updated |
+| Bump a pin (skill `onyx-vendor-update`, manual invocation only) | 1. Get user approval for the bump. 2. `Vendor.py update <Name> --ref <new>` and review the upstream changelog. 3. Edit `Vendor.json`; a MoltenVK bump also re-pins `Cereal` to the new tag's `ExternalRevisions/cereal_repo_revision` (`Vendor.py update Cereal --ref <revision>`, then its `URL`, `SHA256`, `Commit` and `Version`; §7.1), and the entry's `License` is rechecked against the new files (a GLFW bump gives every kept `deps/wayland/*.xml` its `<copyright>` range). 4. `Vendor.py sync <Name>`. 5. Rerun the relevant research probes as tests (NVRHI/Vulkan: RHI §9; Jolt, sol2, miniaudio: Sim §6). 6. `RunTests.py --gate phase` on GCC and Clang. 7. Update this file (the pin, commit prefix, archive SHA-256, kept paths and license of §2–§5), the rows of Arch §0's data additions that name the moved pin or its size (`MiniaudioTestData` and `stb_vorbis.c` follow the Miniaudio and Stb pins and `Cereal` the MoltenVK pin; `GltfSampleAssets`, `FontLicenses`) and `Decisions.md`. 8. Reviewed commit `Vendor: Bump <Name> to <Version>`, separate from other changes |
+| Add a dependency or data file | User approval at a gate; a manifest entry with `Distribution` and license; for code, integration in `Vendor/CMakeLists.txt` and smoke-target coverage (a data file such as `Cereal` needs neither); this file, for a `Player` entry Design/Export.md §6.3's set, for a data addition Arch §0's table, and `Decisions.md` updated |
 | Change an entry's `License` record (skill `onyx-vendor-update`, manual invocation only) | 1. User approval at a gate, as for a bump (a text from another commit of the entry's source is a bump, one from a new source an addition). 2. Edit the entry's `License` (its `Spdx` and its one form) in `Vendor.json`; a form that `Vendor.py` lacks is first an amendment of `Vendor.py` with a self-test case (§7.1–§7.2). 3. `Vendor.py sync <Name>`, which rewrites `LICENSE`, `VERSION.txt` and the `TreeSHA256` (offline when the download is cached), then `Vendor.py verify`. 4. Update the license in §2–§3, the `Files` users or forms of §7.1, Design/Export.md §6.3 and `Decisions.md`; the known-issue file that the change resolves closes with it |
 | Verify the tree | `python3 Scripts/Vendor.py verify` (also run by CTest `vendor` in every gate) |
 | Restore after accidental edits | `python3 Scripts/Vendor.py sync <Name>` (uses the download cache; offline if cached) |
