@@ -7,11 +7,13 @@
 #include "Onyx/Asset/AssetRegistry.h"
 #include "Onyx/Asset/AssetType.h"
 #include "Onyx/Asset/BuiltinAssets.h"
+#include "Onyx/Asset/FontAsset.h"
 #include "Onyx/Asset/MaterialAsset.h"
 #include "Onyx/Asset/MeshData.h"
 #include "Onyx/Asset/ScriptAsset.h"
 #include "Onyx/Asset/TextureData.h"
 #include "Onyx/Core/Buffer.h"
+#include "Onyx/Core/Hash.h"
 #include "Onyx/Core/JSONWriter.h"
 #include "Onyx/Core/Log.h"
 #include "Onyx/Core/Random.h"
@@ -51,6 +53,7 @@ namespace Onyx {
 		constexpr AssetHandle PlayerHandle = AssetHandle(0x3f9a0c4e1b2d5e67);
 		constexpr AssetHandle EnemyHandle = AssetHandle(0x3f9a0c4e1b2d5e68);
 		constexpr AssetHandle WallHandle = AssetHandle(0x7eae51859a74ba89);
+		constexpr AssetHandle TitleFontHandle = AssetHandle(0x5c2e9b7d41a3f086);
 
 		std::span<const std::byte> AsBytes(std::string_view text)
 		{
@@ -754,6 +757,119 @@ namespace Onyx {
 			// Unknown handles and built-ins have no cooks
 			CHECK(manager.GetCookDiagnostics(AssetHandle(0x0123456789abcdef)).empty());
 			CHECK(manager.GetCookDiagnostics(BuiltinAssets::CubeMesh).empty());
+		}
+
+		TEST_CASE(
+			"AssetManager: a font is served only while its bytes equal a validated digest" * OX_TEST_PENDING("3.1"))
+		{
+			// The editor's font gate (§6, A13). The cook function stands in for AssetCooker::Cook validating a Font
+			// source, which publishes nothing: it accepts bytes that start with "ttf" and reports the SHA-256 of the
+			// bytes it read. When textAfterCheck is set it then saves that text as the font, once, as an editor that
+			// saves the file between the check and the read would.
+			constexpr std::string_view FontPath = "Assets/Fonts/Title.ttf";
+			TestProject project;
+			project.WriteText(FontPath, "ttf: the first version");
+			project.WriteMeta(FontPath, AssetType::Font, TitleFontHandle);
+			Scope<ProjectDirectorySource> source = CreateScope<ProjectDirectorySource>(
+				project.GetDirectory(), project.GetFileSystem(), ProjectAccess::ReadWrite);
+			uint32_t validationCount = 0;
+			std::string textAfterCheck;
+			bool isSavedAfterCheck = false;
+			source->SetCookFunction([&project, &validationCount, &textAfterCheck, &isSavedAfterCheck](
+										const AssetMetadata& metadata, const AssetRegistry&) {
+				++validationCount;
+				CookResult result;
+				const Result<Buffer> bytes = FileSystem::ReadFile(project.GetPath(metadata.Path));
+				if (bytes.IsOk())
+				{
+					SHA256 hash;
+					hash.Update(bytes.GetValue().GetBytes());
+					result.SourceDigest = hash.Finalize();
+					result.Succeeded = bytes.GetValue().GetText().starts_with("ttf");
+				}
+				if (!result.Succeeded)
+				{
+					result.Diagnostics.push_back(AssetDiagnostic{ .Severity = DiagnosticSeverity::Error,
+						.Path = metadata.Path,
+						.Message = "the file is no TrueType or OpenType font" });
+				}
+				if (!textAfterCheck.empty())
+				{
+					const std::string text = std::exchange(textAfterCheck, {});
+					isSavedAfterCheck =
+						FileSystem::WriteFileAtomic(project.GetPath(metadata.Path), AsBytes(text)).IsOk();
+				}
+				return result;
+			});
+
+			// The constructor's scan validates the new font, and reads serve the validated bytes without a second check
+			AssetManager manager(std::move(source));
+			CHECK(validationCount == 1);
+			const Result<Buffer> first = manager.ReadRuntimeData(TitleFontHandle);
+			REQUIRE(first.IsOk());
+			CHECK(first.GetValue().GetText() == "ttf: the first version");
+			const Result<Ref<const FontAsset>> font = manager.Get<FontAsset>(TitleFontHandle);
+			REQUIRE(font.IsOk());
+			CHECK(font.GetValue()->Data.GetText() == "ttf: the first version");
+			CHECK(validationCount == 1);
+
+			// Bytes saved after the scan: the read validates them once, reads the file again and serves them
+			project.WriteText(FontPath, "ttf: the second version");
+			const Result<Buffer> second = manager.ReadRuntimeData(TitleFontHandle);
+			REQUIRE(second.IsOk());
+			CHECK(second.GetValue().GetText() == "ttf: the second version");
+			CHECK(validationCount == 2);
+
+			// Bytes that fail the validation are never served, and its failure is remembered for them (A12)
+			project.WriteText(FontPath, "not a font");
+			const Result<Buffer> broken = manager.ReadRuntimeData(TitleFontHandle);
+			REQUIRE_FALSE(broken.IsOk());
+			CHECK(broken.GetError().Code == ErrorCode::NotFound);
+			CHECK(broken.GetError().Message.find("not imported") != std::string::npos);
+			CHECK(validationCount == 3);
+			const Result<Buffer> brokenAgain = manager.ReadRuntimeData(TitleFontHandle);
+			REQUIRE_FALSE(brokenAgain.IsOk());
+			CHECK(brokenAgain.GetError().Code == ErrorCode::NotFound);
+			CHECK(validationCount == 3);
+
+			// The file changes between the validation and the second read: the bytes read match no validated digest,
+			// so they are not served, although they would pass
+			project.WriteText(FontPath, "ttf: the third version");
+			textAfterCheck = "ttf: saved during the check";
+			const Result<Buffer> raced = manager.ReadRuntimeData(TitleFontHandle);
+			CHECK(isSavedAfterCheck);
+			REQUIRE_FALSE(raced.IsOk());
+			CHECK(raced.GetError().Code == ErrorCode::NotFound);
+			CHECK(validationCount == 4);
+
+			// Bytes that a validation accepted are served again once the file holds them
+			project.WriteText(FontPath, "ttf: the second version");
+			const Result<Buffer> restored = manager.ReadRuntimeData(TitleFontHandle);
+			REQUIRE(restored.IsOk());
+			CHECK(restored.GetValue().GetText() == "ttf: the second version");
+		}
+
+		TEST_CASE("AssetManager: a missing Default font gives an empty font and one error" * OX_TEST_PENDING("3.1"))
+		{
+			// The memory source holds no engine file, like an empty file system or a broken install, so the Default
+			// font cannot load. Every font then falls back to one shared empty FontAsset, which draws nothing, after
+			// one error naming the engine file, also for its NotFound: the install is broken, not the project (§6).
+			AssetManager manager(CreateScope<MemorySource>());
+			const std::string_view enginePath = BuiltinAssets::GetEngineResourcePath(BuiltinAssets::DefaultFont);
+			REQUIRE(enginePath == "Engine/Fonts/Roboto-Medium.ttf");
+			const AssetHandle missingFont(0x0123456789abcde5);
+			Testing::LogCapture capture;
+			capture.Expect(LogLevel::Warning, missingFont.ToString());
+			capture.Expect(LogLevel::Error, enginePath);
+
+			const Ref<const FontAsset> fallback = manager.GetOrFallback<FontAsset>(missingFont);
+			REQUIRE(fallback != nullptr);
+			CHECK(fallback->Data.GetSize() == 0);
+
+			// The same font for every later call, for the Default font itself and for a null handle, with no line more
+			CHECK(manager.GetOrFallback<FontAsset>(missingFont) == fallback);
+			CHECK(manager.GetOrFallback<FontAsset>(BuiltinAssets::DefaultFont) == fallback);
+			CHECK(manager.GetOrFallback<FontAsset>(AssetHandle()) == fallback);
 		}
 	}
 

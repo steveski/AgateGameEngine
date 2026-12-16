@@ -695,19 +695,29 @@ namespace Onyx {
 			return NativeFileSystem::WriteAll(temporary.Handle, data, temporary.Path);
 		}
 
-		// The Flush, Replace and SyncDirectory steps. A failure before the rename removes the temporary file, so target
-		// keeps its old bytes; once the rename succeeded, target holds the new ones whatever the last step returns.
-		// The test write guard checks target again before the rename, which function names.
-		Result<void> CommitTemporaryFile(std::string_view function, TemporaryFile& temporary, std::string_view target)
+		// The Flush step: the fault hook, then the data flushed to the device. The temporary file is closed either way,
+		// which the rename needs, since Windows cannot rename a file that is open without FILE_SHARE_DELETE; a failure
+		// also removes it, so target keeps its old bytes. AtomicFileWriter::Close runs this step on its own.
+		Result<void> FlushTemporaryFile(TemporaryFile& temporary, std::string_view target)
 		{
 			Result<void> result = CheckFaultHook(WriteStep::Flush, target);
 			if (result.IsOk())
 				result = NativeFileSystem::Flush(temporary.Handle, temporary.Path);
-			// Closed before the rename: Windows cannot rename a file that is open without FILE_SHARE_DELETE
 			NativeFileSystem::Close(temporary.Handle);
 			temporary.Handle = NativeFileSystem::InvalidHandle;
-			if (result.IsOk())
-				result = CheckFaultHook(WriteStep::Replace, target);
+			if (!result.IsOk())
+				DiscardTemporaryFile(temporary);
+			return result;
+		}
+
+		// The Replace and SyncDirectory steps of a temporary file that the Flush step has closed. A failure before the
+		// rename removes the temporary file, so target keeps its old bytes; once the rename succeeded, target holds the
+		// new ones whatever the last step returns. The test write guard checks target again before the rename, which
+		// function names.
+		Result<void> ReplaceWithTemporaryFile(
+			std::string_view function, TemporaryFile& temporary, std::string_view target)
+		{
+			Result<void> result = CheckFaultHook(WriteStep::Replace, target);
 			if (result.IsOk())
 			{
 				NativeFileSystem::CheckTreeChange(function, target, NativeFileSystem::TreeChange::Entry);
@@ -722,6 +732,13 @@ namespace Onyx {
 
 			OX_TRY(CheckFaultHook(WriteStep::SyncDirectory, target));
 			return NativeFileSystem::SyncDirectory(GetDirectoryToSync(target));
+		}
+
+		// The Flush, Replace and SyncDirectory steps, in order (FlushTemporaryFile, then ReplaceWithTemporaryFile)
+		Result<void> CommitTemporaryFile(std::string_view function, TemporaryFile& temporary, std::string_view target)
+		{
+			OX_TRY(FlushTemporaryFile(temporary, target));
+			return ReplaceWithTemporaryFile(function, temporary, target);
 		}
 
 		// Fills destination from offset of a file that OpenForReading opened; IOError when the file ends first, because
@@ -1213,8 +1230,9 @@ namespace Onyx {
 	struct AtomicFileWriter::Implementation
 	{
 		std::string Target = {};              // The target in its '/' form
-		TemporaryFile Temporary = {};         // Open until Commit's Flush step; removed unless renamed
-		std::optional<Error> FirstError = {}; // Write and Commit return it after any failure
+		TemporaryFile Temporary = {};         // Open until the Flush step of Close or Commit; removed unless renamed
+		std::optional<Error> FirstError = {}; // Write, Close and Commit return it after any failure
+		bool IsClosed = false;                // Close has run, so Commit runs only the Replace and SyncDirectory steps
 		bool HasCommitStarted = false;
 	};
 
@@ -1248,6 +1266,7 @@ namespace Onyx {
 	Result<void> AtomicFileWriter::Write(std::span<const std::byte> data)
 	{
 		OX_CORE_ASSERT(!m_Implementation->HasCommitStarted, "AtomicFileWriter::Write after Commit for {}", m_Path);
+		OX_CORE_ASSERT(!m_Implementation->IsClosed, "AtomicFileWriter::Write after Close for {}", m_Path);
 		if (m_Implementation->FirstError.has_value())
 			return *m_Implementation->FirstError;
 		const Result<void> written = WriteTemporaryFile(m_Implementation->Temporary, m_Implementation->Target, data);
@@ -1256,14 +1275,34 @@ namespace Onyx {
 		return written;
 	}
 
+	Result<void> AtomicFileWriter::Close()
+	{
+		OX_CORE_ASSERT(!m_Implementation->HasCommitStarted, "AtomicFileWriter::Close after Commit for {}", m_Path);
+		OX_CORE_ASSERT(!m_Implementation->IsClosed, "AtomicFileWriter::Close called twice for {}", m_Path);
+		m_Implementation->IsClosed = true;
+		if (m_Implementation->FirstError.has_value())
+		{
+			// An earlier Write failed, so Commit can only return that error: release the file now, not at destruction
+			DiscardTemporaryFile(m_Implementation->Temporary);
+			return *m_Implementation->FirstError;
+		}
+		const Result<void> flushed = FlushTemporaryFile(m_Implementation->Temporary, m_Implementation->Target);
+		if (!flushed.IsOk())
+			m_Implementation->FirstError = flushed.GetError();
+		return flushed;
+	}
+
 	Result<void> AtomicFileWriter::Commit()
 	{
 		OX_CORE_ASSERT(!m_Implementation->HasCommitStarted, "AtomicFileWriter::Commit called twice for {}", m_Path);
 		m_Implementation->HasCommitStarted = true;
 		if (m_Implementation->FirstError.has_value())
 			return *m_Implementation->FirstError;
-		const Result<void> committed =
-			CommitTemporaryFile("AtomicFileWriter::Commit", m_Implementation->Temporary, m_Implementation->Target);
+		// Close ran the Flush step already
+		const Result<void> committed = m_Implementation->IsClosed
+			? ReplaceWithTemporaryFile(
+				  "AtomicFileWriter::Commit", m_Implementation->Temporary, m_Implementation->Target)
+			: CommitTemporaryFile("AtomicFileWriter::Commit", m_Implementation->Temporary, m_Implementation->Target);
 		if (!committed.IsOk())
 			m_Implementation->FirstError = committed.GetError();
 		return committed;

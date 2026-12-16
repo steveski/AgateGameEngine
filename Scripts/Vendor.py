@@ -93,6 +93,8 @@ from typing import Any, Final, TextIO, TypeAlias
 if sys.version_info < (3, 12):
     sys.exit(f"Scripts/Vendor.py needs Python 3.12 or newer, not {sys.version.split()[0]}")
 
+# No bytecode beside the scripts (Arch §16.1): the sibling module imported below is never cached in __pycache__.
+sys.dont_write_bytecode = True
 _SCRIPTS_DIRECTORY: Final = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIRECTORY) not in sys.path:
     # The shared JSON module lives next to this script; this also holds under 'python3 -I'.

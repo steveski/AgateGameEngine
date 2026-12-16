@@ -3,12 +3,15 @@
 #include "Onyx/Asset/AssetDiagnostics.h"
 #include "Onyx/Asset/AssetMetadata.h"
 #include "Onyx/Asset/AssetType.h"
+#include "Onyx/Asset/CookedFormats.h"
 #include "Onyx/Asset/MaterialAsset.h"
 #include "Onyx/Asset/MeshData.h"
 #include "Onyx/Asset/ModelData.h"
+#include "Onyx/Asset/TextureData.h"
 #include "Onyx/Core/Buffer.h"
 #include "Onyx/Core/JSON.h"
 #include "Onyx/Core/RenderTypes.h"
+#include "Onyx/Core/Result.h"
 #include "Onyx/Platform/FileSystem.h"
 #include "OnyxTools/Cook/AssetCooker.h"
 #include "OnyxTools/Import/AssetImporter.h"
@@ -152,6 +155,41 @@ namespace Onyx {
 				.WrapV = MapWrap(ReadInteger(sampler, "wrapT", 10497)),
 				.Filter =
 					ReadInteger(sampler, "magFilter", 9729) == 9728 ? TextureFilter::Nearest : TextureFilter::Linear };
+		}
+
+		// True when product passes the checks of its type's reader (Onyx/Asset/CookedFormats.h, MaterialAsset.h);
+		// never throws, so a CHECK may call it
+		bool ReadsBack(const Testing::CapturedProduct& product)
+		{
+			if (product.Type == AssetType::Model)
+				return ReadCookedModel(product.Bytes).IsOk();
+			if (product.Type == AssetType::Mesh)
+				return ReadCookedMesh(product.Bytes).IsOk();
+			if (product.Type == AssetType::Texture)
+				return ReadCookedTexture(product.Bytes).IsOk();
+			if (product.Type == AssetType::Material)
+			{
+				const Result<JSON> document = ParseJSON(product.Bytes.GetText());
+				return document.IsOk()
+					&& DeserializeMaterial(document.GetValue(), "the cooked material", nullptr).IsOk();
+			}
+			return false;
+		}
+
+		// Imports the Khronos sample name with default settings: the import succeeds without an error diagnostic,
+		// writes the model, and every product reads back through its reader
+		void CheckSampleReadsBack(std::string_view name)
+		{
+			const Testing::ImportCapture capture = ImportSample(name);
+			REQUIRE(capture.Succeeded);
+			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Error) == nullptr);
+			CHECK(capture.FindProduct(AssetType::Model, 0) != nullptr);
+			for (const Testing::CapturedProduct& product : capture.Products)
+			{
+				CAPTURE(static_cast<uint32_t>(product.Type));
+				CAPTURE(product.Index);
+				CHECK(ReadsBack(product));
+			}
 		}
 
 	}
@@ -514,6 +552,49 @@ namespace Onyx {
 			CHECK_FALSE(withoutCameras.Nodes[0].Camera.has_value());
 			CHECK_FALSE(withoutCameras.Nodes[1].Camera.has_value());
 			CHECK_FALSE(withoutCameras.Nodes[2].Camera.has_value());
+		}
+
+		// One case per sample of the glTF suite (Assets.md section 13), so a failure names its sample
+		TEST_CASE("GltfSample: AlphaBlendModeTest imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("AlphaBlendModeTest");
+		}
+
+		TEST_CASE("GltfSample: EmissiveStrengthTest imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("EmissiveStrengthTest");
+		}
+
+		TEST_CASE("GltfSample: LightsPunctualLamp imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("LightsPunctualLamp");
+		}
+
+		TEST_CASE("GltfSample: MetalRoughSpheres imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("MetalRoughSpheres");
+		}
+
+		TEST_CASE("GltfSample: NormalTangentMirrorTest imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("NormalTangentMirrorTest");
+		}
+
+		TEST_CASE("GltfSample: NormalTangentTest imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("NormalTangentTest");
+		}
+
+		TEST_CASE("GltfSample: TextureTransformTest imports without an error and every product reads back"
+			* OX_TEST_PENDING("3.2"))
+		{
+			CheckSampleReadsBack("TextureTransformTest");
 		}
 	}
 

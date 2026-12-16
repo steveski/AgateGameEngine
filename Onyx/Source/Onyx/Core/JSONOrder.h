@@ -6,7 +6,8 @@
 #include <compare>
 
 // The order of JSON values behind Core's uniqueness checks (Unique struct lists, JSON Schema's uniqueItems).
-// Module-private (Arch D28). A pure function; thread-safe.
+// A public Core API since 3.amend-5, for every module and the test support (docs/Decisions.md, Q-u). A pure function;
+// thread-safe.
 namespace Onyx::Utils {
 
 	// Orders left against right. Two values are equivalent exactly when JSON Schema 2020-12 calls the instances equal

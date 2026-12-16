@@ -316,7 +316,14 @@ resource manager stores that 0 as the stream's total length (`:73478-73490`). On
 on what a complete clip is: a WAV whose data chunk declares more bytes than the file holds, or that decodes to fewer
 frames than declared; a FLAC whose non-zero STREAMINFO total exceeds the decoded frames, or, with a total of 0, that
 fails to decode before its end; an Ogg Vorbis stream whose last page lacks the end-of-stream flag, or that fails to
-decode before it; and a clip without frames. Clip edits during play do not affect the running world.
+decode before it; and a clip without frames. For a FLAC total of 0, miniaudio reports no early end: its FLAC decoder
+ends a stream at a cut or damaged frame without an error, and it skips a frame that fails its CRC and decodes on
+(`miniaudio.h:88650-88669`). So `ProbeAudioClip` checks such a file's last frame itself, found by its sync code and
+header CRC-8: its CRC-16 footer has to match at the end of the file, and the decoded frames have to reach that frame's
+last sample. A total-0 stream with a skipped frame thus falls short and is `ParseError`, as a stream with a total is (a
+damaged last frame fails its own footer), and so is a complete total-0 stream that trailing bytes follow, such as an
+appended ID3v1 tag; WP 3.2 tests both (docs/Decisions.md, 3.amend-5, Q-h and Q-t). Clip edits during play do not affect
+the running world.
 
 ## 7. `AudioSystem` bridge
 

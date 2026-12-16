@@ -117,6 +117,22 @@ namespace Onyx {
 			return Buffer::Copy(std::span<const std::byte>(png));
 		}
 
+		// Recomputes the CRC-32 of the PNG chunk whose length field starts at offset in png, after a change to its data
+		void UpdateChunkCRC(std::vector<std::byte>& png, size_t offset)
+		{
+			REQUIRE(offset + 12 <= png.size());
+			uint32_t length = 0;
+			for (size_t index = offset; index < offset + 4; ++index)
+				length = (length << 8u) | std::to_integer<uint32_t>(png[index]);
+			REQUIRE(offset + 12 + length <= png.size());
+			CRC32 crc;
+			crc.Update(std::span<const std::byte>(png).subspan(offset + 4, size_t{ length } + 4));
+			const uint32_t value = crc.GetValue();
+			const size_t crcOffset = offset + 8 + length;
+			for (size_t index = 0; index < 4; ++index)
+				png[crcOffset + index] = static_cast<std::byte>((value >> (24u - 8u * index)) & 0xFFu);
+		}
+
 		// Imports bytes as the texture Assets/Textures/Test.png
 		Testing::ImportCapture ImportImage(Buffer bytes, TextureColorSpace colorSpace, bool generateMips)
 		{
@@ -253,6 +269,56 @@ namespace Onyx {
 			const TextureData texture = Testing::ReadTextureProduct(widest, 0);
 			CHECK(texture.Width == 16384);
 			CHECK(texture.Height == 1);
+		}
+
+		TEST_CASE("ImageImporter: a PNG with a damaged chunk is an error, never a crash" * OX_TEST_PENDING("3.2"))
+		{
+			// MakePNG's 1 x 1 RGBA file: the 8-byte signature, IHDR (25 bytes with its length, type and CRC), then IDAT
+			// and IEND. stb_image skips chunk CRCs, so every damage below is one that decoding meets; a changed chunk
+			// gets a valid CRC again, so only the damage itself can fail the import.
+			constexpr std::array<uint8_t, 5> Scanline = { 0, 10, 20, 30, 255 }; // Filter type 0, then R, G, B and A
+			const Buffer valid = MakePNG(1, 1, 8, 6, std::span<const uint8_t>(Scanline));
+			std::vector<std::byte> png(valid.GetBytes().begin(), valid.GetBytes().end());
+			constexpr size_t HeaderOffset = 8;
+			constexpr size_t ImageDataOffset = 33;
+			REQUIRE(png.size() == ImageDataOffset + 28 + 12); // IDAT holds 16 bytes of zlib data; IEND none
+			const Testing::ImportCapture undamaged =
+				ImportImage(Buffer::Copy(valid.GetBytes()), TextureColorSpace::SRGB, false);
+			REQUIRE(undamaged.Succeeded);
+
+			SUBCASE("An IHDR with a bit depth of 3")
+			{
+				png[HeaderOffset + 16] = std::byte{ 3 }; // Width and height come first
+				UpdateChunkCRC(png, HeaderOffset);
+			}
+			SUBCASE("An IDAT whose zlib header names no DEFLATE")
+			{
+				png[ImageDataOffset + 8] = std::byte{ 0x79 }; // CMF method 9, which also fails the header check
+				UpdateChunkCRC(png, ImageDataOffset);
+			}
+			SUBCASE("An IDAT whose length runs past the end of the file")
+			{
+				png[ImageDataOffset + 2] = std::byte{ 0x03 }; // 1000 bytes, where 32 are left
+				png[ImageDataOffset + 3] = std::byte{ 0xE8 };
+			}
+			SUBCASE("A file that ends inside IDAT")
+			{
+				png.resize(ImageDataOffset + 8 + 6);
+			}
+			SUBCASE("An unknown critical chunk before IDAT")
+			{
+				// An upper-case first letter marks a chunk as critical: a decoder that does not know it must fail
+				constexpr std::array<std::byte, 4> UnknownData = {};
+				std::vector<std::byte> chunk;
+				AppendChunk(chunk, "ABCD", UnknownData);
+				png.insert(png.begin() + static_cast<std::ptrdiff_t>(ImageDataOffset), chunk.begin(), chunk.end());
+			}
+
+			const Testing::ImportCapture capture =
+				ImportImage(Buffer::Copy(std::span<const std::byte>(png)), TextureColorSpace::SRGB, false);
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Error) != nullptr);
+			CHECK(capture.Products.empty());
 		}
 
 		TEST_CASE("Mips: 3x3 odd-size weights equal the golden values" * OX_TEST_PENDING("3.2"))

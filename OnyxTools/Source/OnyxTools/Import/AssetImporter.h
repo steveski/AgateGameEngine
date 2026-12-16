@@ -78,10 +78,9 @@ namespace Onyx {
 		virtual AssetType GetSourceType() const = 0;
 		// The sub-assets the source defines, each (Kind, Index) once, in ascending (Kind, Index) order, Kind by
 		// AssetType value as for IProductSink::Write (glTF: read from the JSON only, without buffers or images). Empty
-		// for the single-product types. ParseError naming
-		// source.Path, with the JSON Pointer when there is one, when the source cannot be parsed far enough to list
-		// them or exceeds a §10 limit (MaxSubAssets, MaxGltfNodes, MaxSourceFileSize); the cook reports that error as
-		// an Error diagnostic.
+		// for the single-product types. ParseError naming source.Path, with the JSON Pointer when there is one, when
+		// the source cannot be parsed far enough to list them or exceeds a §10 limit (MaxSubAssets, MaxGltfNodes,
+		// MaxSourceFileSize); the cook reports that error as an Error diagnostic.
 		virtual Result<std::vector<SubAssetDescriptor>> ListSubAssets(const ImportSource& source) const = 0;
 		// Validates source and cooks every product with the final handle table subAssets (§2.3: ListSubAssets' entries
 		// with their matched handles, MatchSubAssets' Records, in .meta order), writing each product to sink.

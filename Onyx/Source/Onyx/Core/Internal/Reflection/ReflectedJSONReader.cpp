@@ -2,10 +2,10 @@
 
 #include "Onyx/Core/Internal/Reflection/ReflectedJSONReader.h"
 
-#include "Onyx/Core/Internal/JSONOrder.h"
 #include "Onyx/Core/Internal/JSONTypeName.h"
 #include "Onyx/Core/Internal/Reflection/FieldValues.h"
 #include "Onyx/Core/Internal/UTF8.h"
+#include "Onyx/Core/JSONOrder.h"
 #include "Onyx/Core/JSONReader.h"
 
 #include <glm/vec2.hpp>

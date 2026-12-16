@@ -33,8 +33,8 @@ namespace Onyx {
 	// §10.2); it depends on the hierarchy only, never on EnTT ids, and every deterministic walk uses it (Arch §14).
 	// Not copyable or movable (copies go through JSON, Arch D5); the main thread owns it (Arch §6), and separate scenes
 	// share no mutable state, so tools and tests may use them on separate threads. Asserts cover programmer errors
-	// (an invalid or foreign Entity, a null or reused UUID, an invalid name or tag from C++); data problems return
-	// Result or fill ReadDiagnostics (§11).
+	// (an invalid or foreign Entity, though SetParent returns InvalidArgument for an entity of another scene, a null
+	// or reused UUID, an invalid name or tag from C++); data problems return Result or fill ReadDiagnostics (§11).
 	class Scene
 	{
 	public:
@@ -65,29 +65,42 @@ namespace Onyx {
 			std::string_view tag, std::string_view pointer = {}, ErrorCode code = ErrorCode::InvalidArgument);
 
 		// An active root after the last root, with ID, Name, Relationship, Transform and WorldTransform; one
-		// OnEntitiesCreated. Asserts a valid name and a non-null UUID unused in this scene, so a caller that draws uuid
-		// from a generator draws again while the drawn UUID is in use (§7). Immediate even while deferring. At
-		// MaxEntities: an invalid Entity and one error log that names MaxEntities.
+		// OnEntitiesCreated, then the end-of-call flush. Asserts a valid name and a non-null UUID unused in this scene,
+		// so a caller that draws uuid from a generator draws again while the drawn UUID is in use (§7). Immediate even
+		// while deferring. At MaxEntities: an invalid Entity and one error log that names MaxEntities.
+		// The end-of-call flush (§5.3), which SetParent, Instantiate, DuplicateEntity and InstantiateModel end with
+		// too: the scene holds its own deferral level during every observer callback, so requests that callbacks make
+		// are queued, and a creating or reparenting call ends with one FlushStructuralChanges, which applies the whole
+		// FIFO in order, only when its own callbacks queued requests and no deferral level is held. A call that
+		// notified nobody never flushes, and neither do Entity::AddComponent and AddTag.
 		Entity CreateEntity(const std::string& name, UUID uuid);
 		// Destroys entity and its subtree, children first (§5.3); queued while deferring; repeats and an entity that
 		// is already gone at the flush are no-ops
 		void DestroyEntity(Entity entity);
 		// A copy of prefab's template under parent (invalid: a root), all-or-nothing (§7): fresh UUIDs from
 		// options.Generator in template scene order (options.RootID, when set, for the root), or the template's own
-		// with options.PreserveUUIDs; internal references remapped; root overrides applied; then one
-		// OnEntitiesCreated. A drawn UUID that is in use in this scene or equals options.RootID is drawn again, so no
-		// collision reaches CreateEntity's assert and a given scene and generator state give one result. Returns the
-		// root, or an invalid Entity and one error log that names MaxEntities when the copy would exceed it. Immediate
-		// even while deferring. Asserts a valid parent of this scene and the option rules of InstantiateOptions.
+		// with options.PreserveUUIDs; internal references remapped; root overrides applied; the entities built
+		// silently, with no callback and no flush; then one OnEntitiesCreated and the end-of-call flush (CreateEntity).
+		// A drawn UUID that is in use in this scene, equals options.RootID or was drawn earlier in the same call is
+		// drawn again, since every UUID is drawn before any entity exists, so no collision reaches CreateEntity's
+		// assert and a given scene and generator state give one result. Returns the root, or an invalid Entity and one
+		// error log when the copy would exceed MaxEntities (naming it) or parent is being destroyed (its destruction is
+		// being applied, inside OnEntitiesDestroying). Immediate even while deferring. Asserts a valid parent of this
+		// scene and the option rules of InstantiateOptions.
 		Entity Instantiate(const Prefab& prefab, Entity parent, const InstantiateOptions& options);
 		// The same copy of entity's own subtree, placed right after entity under its parent, names kept (§7): fresh
-		// UUIDs from options.Generator (options.RootID for the root when set), drawn again as for Instantiate;
-		// options.SiblingIndex is ignored and PreserveUUIDs must be false. Returns the new root, or an invalid Entity
-		// and one error log at MaxEntities.
+		// UUIDs from options.Generator (options.RootID for the root when set), drawn again as for Instantiate, within
+		// the call too; options.SiblingIndex is ignored and PreserveUUIDs must be false. Built silently, then one
+		// OnEntitiesCreated and the end-of-call flush, as for Instantiate. Returns the new root, or an invalid Entity
+		// and one error log at MaxEntities or when entity's parent is being destroyed, as for Instantiate.
 		Entity DuplicateEntity(Entity entity, const InstantiateOptions& options);
 		// A root named rootName (the caller's name, else the model file's stem; never ModelData::Name) with an
 		// identity transform under parent, and one entity per node beneath it in node order (§8); UUIDs (drawn again
-		// as for Instantiate), overrides, notification and capacity as for Instantiate. Asserts a valid rootName.
+		// as for Instantiate, within the call too), overrides, the silent build, notification, the end-of-call flush,
+		// capacity and the refusal of a parent that is being destroyed as for Instantiate. model is data, so each of
+		// its records is checked again and never asserted on (ModelInstantiation.h): a name that ValidateEntityName
+		// rejects becomes "Node <i>", i being the node's index in ModelData, and light and camera values outside the
+		// component rules are clamped, with one warning per clamped record naming the node. Asserts a valid rootName.
 		Entity InstantiateModel(
 			const ModelData& model, const std::string& rootName, Entity parent, const InstantiateOptions& options);
 
@@ -145,14 +158,20 @@ namespace Onyx {
 		// The number of live entities, queued destructions included
 		size_t GetEntityCount() const;
 
-		// Moves child under parent (invalid: makes it a root) at siblingIndex, clamped to the sibling count (within one
-		// parent: the index after removal). With keepWorldTransform, child's local transform becomes
-		// Decompose(inverse(newParentWorld) · oldWorld) (§5.1); a dropped shear logs one warning naming child and the
-		// nearest non-uniformly scaled ancestor, searched on the new parent's chain first, then on the old one, since
-		// keep-world shear can come from either, and the call still succeeds. Then active state is refreshed and the
-		// observer gets OnParentChanged. The only relationship mutator; immediate. Costs O(depth of child + depth of
-		// the new parent) and walks child's subtree only when its active state flips. InvalidArgument for a cycle
-		// (parent in child's subtree) or an entity of another scene; asserts a valid child.
+		// Moves child under parent (a default Entity makes it a root; a stale handle asserts) at siblingIndex, clamped
+		// to the sibling count (within one parent: the index after removal). With keepWorldTransform, child's local
+		// transform becomes Decompose(inverse(newParentWorld) · oldWorld) (§5.1); a dropped shear logs one warning
+		// naming child and the nearest non-uniformly scaled ancestor, searched on the new parent's chain first, then on
+		// the old one, since keep-world shear can come from either, and the call still succeeds. A move within one
+		// parent only reorders, without keep-world decomposition. Then active state is refreshed, its flips are
+		// reported, the observer gets OnParentChanged, and the end-of-call flush follows (CreateEntity). A call that
+		// changes nothing (the same parent and position) is a no-op without callbacks. The only relationship mutator;
+		// immediate. Costs: the cycle check O(min(depth of the new parent, size of child's subtree)); unlinking and
+		// inserting O(1) amortized at the back of a parent's children and at either end of the roots, else
+		// O(siblings); keepWorldTransform O(depth of child + depth of the new parent); child's subtree is walked only
+		// when its active state flips. InvalidArgument for a cycle (parent in child's subtree), an entity of another
+		// scene, or a child or parent whose destruction is being applied (inside OnEntitiesDestroying); asserts a
+		// valid child.
 		Result<void> SetParent(
 			Entity child, Entity parent, bool keepWorldTransform, uint32_t siblingIndex = AppendSibling);
 		// The children of entity in sibling order
@@ -183,7 +202,8 @@ namespace Onyx {
 		void BeginDeferral();
 		// Leaves one level; asserts a matching BeginDeferral. Applies nothing: the owner flushes.
 		void EndDeferral();
-		// Whether a deferral level is held
+		// Whether a deferral level is held, the one that the scene holds itself during every observer callback included
+		// (§5.3)
 		bool IsDeferring() const;
 		// Applies the queued requests in request order (§5.3), requests made by observer callbacks included, up to
 		// MaxRequestsPerFlush; the rest stay queued with one error log that names MaxRequestsPerFlush. Asserts
@@ -209,6 +229,10 @@ namespace Onyx {
 		// Ends the silent creation of root's subtree: refreshes its active state and world transforms, then one
 		// OnEntitiesCreated with the subtree in scene order
 		void AnnounceCreatedSubtree(Entity root);
+		// Whether entity's destruction is being applied: it belongs to the batch of the running OnEntitiesDestroying
+		// (§5.3). SetParent refuses such a child or parent, and Instantiate, DuplicateEntity and InstantiateModel such
+		// a parent, so nothing is attached to an entity about to go (Scene.md §5, §7).
+		bool IsDying(Entity entity) const;
 	private:
 		// The UUID map, roots, request FIFO, deferral depth, observer and traversal guard (Scene.cpp)
 		struct Implementation;

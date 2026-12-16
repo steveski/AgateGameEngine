@@ -130,9 +130,10 @@ namespace Onyx {
 	// (BaseColorTexture and EmissiveTexture expect SRGB, the others Linear; a common mistake is an sRGB normal map)
 	// warns at "/<Slot>/Texture", naming the texture and the fix, since the renderer binds the slot's fallback for such
 	// a texture (Renderer.md §7); a slot whose texture is not registered warns too. A texture's color space is its
-	// record's Settings ColorSpace (a file's .meta, a built-in's §8 format: see BuiltinAssets::Register), or for a glTF
-	// Texture sub-asset the low bit of its Index (§2.3). No texture is exempt: the built-in White and Black are Linear
-	// and warn in the SRGB slots, where the renderer binds the fallback too. Main thread (the registry's rule).
+	// record's Settings ColorSpace (a file's .meta; for a built-in that of its §8 format, which BuiltinAssets::Register
+	// stores: SRGB for Checker, Linear for White, Black and FlatNormal), or for a glTF Texture sub-asset the low bit of
+	// its Index (§2.3). No texture is exempt: the built-in White and Black warn in the SRGB slots, where the renderer
+	// binds the fallback too, and FlatNormal in NormalTexture does not warn. Main thread (the registry's rule).
 	std::vector<AssetDiagnostic> ValidateMaterialTextures(
 		const MaterialAsset& material, const AssetRegistry& registry, std::string_view path);
 

@@ -56,7 +56,7 @@ hooks, tool pins, performance and CI.
 | Phase (WPs) | Testing infrastructure that lands |
 |---|---|
 | 2 (2.0, 2.3, 2.4) | `cmake/OnyxTesting.cmake`, `ox_configure_executable` with the sanitizer defaults (T26), TestMain, `LogCapture`, `TempDirectory`, `FixtureFile`, `OX_TEST_PENDING` (2.0); all lints with self-tests (incl. `CheckAgentDocs.py`, Arch D48); NamingSamples; `RunTests.py` (gate steps and records, post-run checks, `--check-requirements`, `--ci-job`, `--fetch-ci`, `--check-origin` for the `pre-push` hook), `PreCommit.py` (the commit hooks, review records, generated trailers, the audit's validity), `NewWorkPackage.py`, `OnyxGit.py` (the git helpers these three share), `ToolVersions.json`, `TestLabels.json`; `ci.yml` with `Scripts/Ci/Jobs.json` (2.3); `vendor` (2.1); the TestMain, `LogCapture` and `TempDirectory` cases, the sanitizer self-tests and `OnyxSanitizerProbe` (2.4) |
-| 3–4 (3.5; 4.0, 4.1, 4.6) | Feature Test skeleton; `EditorFixture`, `ProcessRunner`, `CoverageDump`, `CoverageRecorder`; scenarios; `CheckCoverage.py` (Commands); undo laws; `AgentRun.py` (Arch D49) |
+| 3–4 (3.amend-4, 3.5; 4.0, 4.1, 4.6) | Generated fixtures: `CheckGeneratedFixture` and `Scripts/PromoteFixtures.py` (3.amend-4, §3); Feature Test skeleton; `EditorFixture`, `ProcessRunner`, `CoverageDump`, `CoverageRecorder`; scenarios; `CheckCoverage.py` (Commands); undo laws; `AgentRun.py` (Arch D49) |
 | 5–7 (5.2, 5.4; 6.5; 7.4) | `GPUTestFixture`, `ImageCompare`, `GoldenTest`, partition lint; scene and player goldens (a dedicated static project); `perf`, `docs/Performance.md` |
 | 8–11 (8.4; 9.5; 10.4; 11.5) | Parity, TSan; Feature Test scripts and runs, the three Lua kinds gated; export variants, `PlayerSymbols`, `FeatureMatrix.json` gated (T24) with the harness's `FeatureUniverse.json` and main-run records, the `AgentRun.py` pak rerun (10.4); GUI parity |
 | 12 (12.1, 12.2, 12.3) | The workflow-run mode of `AgentRun.py` (12.1); robustness corpora, fuzz targets, soak, sanitizer sweeps; final CI and golden container |
@@ -468,14 +468,13 @@ reverts a fix on purpose, so four rules keep both behind two layers; reviews che
   (`Summary.json`, logs, golden images, the candidates of generated fixtures, coverage dumps, warnings, settings,
   caches) stay below `build/<preset>/TestOutput/` in the directories of §2.4; only the cases of
   `CheckGeneratedFixture` itself remove candidates, by the exception that "Generated fixtures" below states. A refusal
-  test may name a path outside its `TempDirectory`
-  only while the process's write root is narrowed to that `TempDirectory` or a directory in it, which the case
-  `REQUIRE`s first, so a refusal that regressed aborts before any change; S3's root cases are of this kind. An agent's
-  own file commands in the shell (`rm`, `mv`, `cp`, `mkdir`, redirections) create, change or delete files only below the
-  checkout's `build/` and `.cache/` directories (scratch in `$TMP`), never through a variable that may be empty
-  (`rm -r "$OUT"/*` with `OUT` empty names every entry of `/`); the documented tools (`Format.py`, `cmake`,
-  `RunTests.py`) write where their contracts say. The test write guard (§2.3) confines Platform calls to `TestOutput/`,
-  which parallel cases share, so it backs this rule without replacing it.
+  test may name a path outside its `TempDirectory` only while the process's write root is narrowed to that
+  `TempDirectory` or a directory in it, which the case `REQUIRE`s first, so a refusal that regressed aborts before any
+  change; S3's root cases are of this kind. An agent's own file commands in the shell (`rm`, `mv`, `cp`, `mkdir`,
+  redirections) create, change or delete files only below the checkout's `build/` and `.cache/` directories (scratch in
+  `$TMP`), never through a variable that may be empty (`rm -r "$OUT"/*` with `OUT` empty names every entry of `/`); the
+  documented tools (`Format.py`, `cmake`, `RunTests.py`) write where their contracts say. The test write guard (§2.3)
+  confines Platform calls to `TestOutput/`, which parallel cases share, so it backs this rule without replacing it.
 - **S2, one layer at a time.** A regression proof, which shows that a test fails with the old code, never disables,
   reverts or weakens a safety check (the root refusal, the test write guard, the `O_NOFOLLOW` walk of `RemoveTree` and
   of recursive listings, `PrepareEntryPath`'s `.` and `..` refusal) unless it is confined: it runs only `TempDirectory`
@@ -647,10 +646,12 @@ on, a `UIText` and a `UIImage`.
 | Release runtime parity | packaging, every gate from Phase 10 (Arch D116) | Export with `PlayerRuntime` = the native `linux-gcc-dist` build and the container runtime that the gate's `Package.py` step rebuilds from the tested tree (Arch D45, §10.1, Export.md §17; only when that step exits 3, podman being unavailable or the pinned image or snapshot unobtainable, does the gate record the container case as `NotVerified` with `Package.py`'s reason, Arch D46); player flags without `--validation` (Dist rejects it), with `--tests` | Checkpoints and the final hash equal the Release editor's (Arch §14; no screenshot comparison, Export.md §11); a mismatch always fails the release gate (Arch D46) |
 
 Hot reload and `script.eval` are outside the determinism contract (Scripting.md §15), so they live in the error-path
-session and never in a hash-compared run. **Growth:** Phase 3 skeleton (presence and round trip, Scene.md §15); Phase 9
-scripts, runner and the four `FeatureTest:` cases; Phase 10 export variant, the `--gpu none` variant, the windowed
-interactive run, release-runtime parity (in the release gate, which every gate from Phase 10 runs, Arch D116) and all
-gates at 100 % (`AssertedBindings` and `FeatureMatrix.json` included); Phase 11 GUI parity.
+session and never in a hash-compared run. **Growth:** Phase 3 skeleton (presence, round trip and seeded mutations,
+Scene.md §15; `Assets/Tests/ScriptTests.lua` is an inert class whose `Properties` declare every declarable
+`ScriptFieldType`, all but `Unknown`, and the Script component sets each in `Script.Fields`; docs/Decisions.md,
+3.amend-5, Q-p); Phase 9 scripts, runner and the four `FeatureTest:` cases; Phase 10 export variant, the `--gpu none`
+variant, the windowed interactive run, release-runtime parity (in the release gate, which every gate from Phase 10 runs,
+Arch D116) and all gates at 100 % (`AssertedBindings` and `FeatureMatrix.json` included); Phase 11 GUI parity.
 **Assertions** (T21, Arch D78): every case records at least one passing check, and every binding call in a case is
 followed by a check of its observable effect (reviewed through `onyx-review` and `onyx-add-script-api`). (The Phase 6
 player golden renders the static project `Tests/Data/Projects/PlayerStatic`, never the Feature Test, so Phases 8–10 do
@@ -775,12 +776,13 @@ FNV-1a 64 over the sorted IDs joined by `\n`. File: `TestOutput/Coverage/<Kind>.
 ### 8.1 Corpora (`Tests/Robustness/<Area>/`, WP 12.2)
 Areas: `JSONRPC` (NDJSON lines), `Documents` (scene, prefab, material, project, `.meta`, `.oxinput`), `Gltf`, `Images`
 (PNG, HDR), `Pak`, `Lua`. Each file is a regression input whose only expectation is "no crash, hang, assert, sanitizer
-report or uncaught exception". `Tests/Data/<Kind>/Corrupt/` stays separate: hand-written negative fixtures with exact
-expected diagnostics, owned by module tests. The entry contract (`Tests/Fuzz/Entries/<Area>Entry.cpp`):
-`void Fuzz<Area>(std::span<const std::byte> input)`: memory VFS only, no GPU, no threads, bounded work (Lua:
-10⁶ instructions, 32 MiB), returns for every input. `Robustness: <Area> corpus never crashes or asserts` (unit, in
-every gate and under ASan at phase gates) feeds every file in path order; `Documents` maps the file extension to the
-selector byte its fuzz target reads first.
+report or uncaught exception". `Tests/Data/<Kind>/Corrupt/` stays separate: negative fixtures with exact expected
+diagnostics, owned by module tests, hand-written when they are text and generated fixtures when they are binary (§3,
+"Generated fixtures"; docs/Decisions.md, 3.amend-4, M-a). The entry contract (`Tests/Fuzz/Entries/<Area>Entry.cpp`):
+`void Fuzz<Area>(std::span<const std::byte> input)`: memory VFS only, no GPU, no threads, bounded work (Lua: 10⁶
+instructions, 32 MiB), returns for every input. `Robustness: <Area> corpus never crashes or asserts` (unit, in every
+gate and under ASan at phase gates) feeds every file in path order; `Documents` maps the file extension to the selector
+byte its fuzz target reads first.
 
 ### 8.2 Fuzzing (`OX_BUILD_FUZZERS`, Clang only, preset `linux-clang-fuzz`)
 ASan + UBSan + `-fsanitize=fuzzer-no-link` everywhere; one target per area (`Fuzz<Area>`, `-fsanitize=fuzzer`,

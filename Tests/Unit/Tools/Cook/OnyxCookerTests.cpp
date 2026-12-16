@@ -3,6 +3,9 @@
 #include "Onyx/Asset/AssetMetadata.h"
 #include "Onyx/Asset/AssetType.h"
 #include "Onyx/Asset/CookKey.h"
+#include "Onyx/Asset/CookedFormats.h"
+#include "Onyx/Asset/MeshData.h"
+#include "Onyx/Asset/SubAssets.h"
 #include "Onyx/Core/Buffer.h"
 #include "Onyx/Core/Hash.h"
 #include "Onyx/Core/JSON.h"
@@ -81,9 +84,14 @@ namespace Onyx {
 			// Writes the ship's .meta: default settings and handle, which may be null or reserved on purpose
 			void WriteMeta(AssetHandle handle) const
 			{
-				const AssetMeta meta = { .AssetType = AssetType::Model,
+				WriteMeta(AssetMeta{ .AssetType = AssetType::Model,
 					.Handle = handle,
-					.Importer = GetDefaultImportSettings(AssetType::Model) };
+					.Importer = GetDefaultImportSettings(AssetType::Model) });
+			}
+
+			// Writes meta as the ship's .meta
+			void WriteMeta(const AssetMeta& meta) const
+			{
 				const std::string text = Testing::RequireValue(WriteJSON(SerializeAssetMeta(meta)));
 				REQUIRE(FileSystem::WriteFileAtomic(GetMetaFile(), Buffer::Copy(text).GetBytes()).IsOk());
 			}
@@ -157,6 +165,19 @@ namespace Onyx {
 		bool HaveEqualBytes(const Buffer& first, const Buffer& second)
 		{
 			return std::ranges::equal(first.GetBytes(), second.GetBytes());
+		}
+
+		// The report's product (Type, Index), or null; never throws, so a CHECK may call it
+		const JSON* FindReportProduct(const JSON& products, AssetType type, uint32_t index)
+		{
+			if (!products.is_array())
+				return nullptr;
+			for (const JSON& product : products)
+			{
+				if (ParseAssetType(GetString(product, "Type")) == type && GetUnsigned(product, "Index") == index)
+					return &product;
+			}
+			return nullptr;
 		}
 
 		// Runs OnyxCooker on directory's ship, with its .meta when withMeta, and checks a failed cook: exit 1, an Error
@@ -305,6 +326,128 @@ namespace Onyx {
 				directory.WriteMeta(AssetHandle());
 				CheckFailedCook(directory, true);
 			}
+		}
+
+		TEST_CASE("OnyxCooker: --meta applies its settings and recorded sub-asset handles" * OX_TEST_PENDING("3.2"))
+		{
+			// A .meta with a handle, Scale 2 and a recorded table whose handles differ from any that the source digest
+			// would give: the products are those of an in-process cook with the same handle, settings and table
+			const CookerDirectory directory;
+			constexpr AssetHandle MetaHandle = AssetHandle(0x8f3a6c1e2b4d5f70);
+			const ModelImportSettings settings = { .Scale = 2.0f };
+			// In .meta order: by Kind name, then Index
+			const std::vector<SubAssetRecord> recorded = {
+				{ .Handle = AssetHandle(0x9a3c00000000a001), .Kind = AssetType::Material, .Index = 0, .Name = "Paint" },
+				{ .Handle = AssetHandle(0x9a3c00000000a002), .Kind = AssetType::Mesh, .Index = 0, .Name = "Hull" },
+				{ .Handle = AssetHandle(0x9a3c00000000a003), .Kind = AssetType::Mesh, .Index = 1, .Name = "Mast" },
+			};
+			directory.WriteMeta(AssetMeta{
+				.AssetType = AssetType::Model, .Handle = MetaHandle, .Importer = settings, .SubAssets = recorded });
+			const Buffer metaBefore = Testing::RequireValue(FileSystem::ReadFile(directory.GetMetaFile()));
+
+			const ProcessResult run = directory.Cook(true);
+			CAPTURE(run.Stderr);
+			REQUIRE(run.Exit.Kind == ProcessExitKind::Exited);
+			REQUIRE(run.Exit.Code == 0);
+			const JSON report = directory.ReadReport();
+
+			// The reference: the same source cooked in process with the .meta's handle, settings and table
+			const ImportSource source = Testing::RequireValue(ReadImportSource(
+				directory.GetGltfFile(), Testing::ShipGltfPath, AssetType::Model, MetaHandle, settings));
+			const std::string referenceDirectory = directory.GetPath("Reference");
+			REQUIRE(FileSystem::CreateDirectories(referenceDirectory).IsOk());
+			const CookOutput reference = CookSource(AssetType::Model, source, recorded, referenceDirectory, {});
+			REQUIRE(reference.Succeeded);
+			CHECK(reference.SubAssetChanges.empty());
+			REQUIRE(reference.Products.size() == 4);
+
+			const JSON products = RequireArray(report, "Products");
+			REQUIRE(products.size() == reference.Products.size());
+			for (size_t index = 0; index < products.size(); ++index)
+			{
+				CAPTURE(index);
+				const JSON& product = products[index];
+				const CookedProduct& expected = reference.Products[index];
+				CHECK(ParseAssetType(GetString(product, "Type")) == expected.Type);
+				CHECK(GetUnsigned(product, "Index") == expected.Index);
+				CHECK(GetString(product, "Handle") == expected.Handle.ToString());
+				CHECK(GetString(product, "Key") == ToHex(expected.Key));
+				const Buffer cooked = Testing::RequireValue(
+					FileSystem::ReadFile(JoinPath(directory.GetOutputDirectory(), GetString(product, "File"))));
+				const Buffer expectedBytes = Testing::RequireValue(FileSystem::ReadFile(expected.File));
+				CHECK(HaveEqualBytes(cooked, expectedBytes));
+			}
+
+			// The source's product has the .meta's handle, and each sub-asset product its recorded one
+			const JSON* model = FindReportProduct(products, AssetType::Model, 0);
+			REQUIRE(model != nullptr);
+			CHECK(GetString(*model, "Handle") == MetaHandle.ToString());
+			for (const SubAssetRecord& record : recorded)
+			{
+				CAPTURE(record.Name);
+				const JSON* product = FindReportProduct(products, record.Kind, record.Index);
+				REQUIRE(product != nullptr);
+				CHECK(GetString(*product, "Handle") == record.Handle.ToString());
+			}
+			const JSON subAssets = RequireArray(report, "SubAssets");
+			REQUIRE(subAssets.size() == recorded.size());
+			for (size_t index = 0; index < subAssets.size(); ++index)
+			{
+				CAPTURE(index);
+				CHECK(GetString(subAssets[index], "Handle") == recorded[index].Handle.ToString());
+				CHECK(GetString(subAssets[index], "Name") == recorded[index].Name);
+			}
+
+			// Scale 2 reached the meshes: the hull spans 2 m along x in the file
+			const JSON* hull = FindReportProduct(products, AssetType::Mesh, 0);
+			REQUIRE(hull != nullptr);
+			const Buffer hullBytes = Testing::RequireValue(
+				FileSystem::ReadFile(JoinPath(directory.GetOutputDirectory(), GetString(*hull, "File"))));
+			const MeshData hullMesh = Testing::RequireValue(ReadCookedMesh(hullBytes));
+			CHECK(hullMesh.BoundsMax.x - hullMesh.BoundsMin.x == doctest::Approx(4.0));
+
+			// The cooker reads the .meta and never writes it
+			const Buffer metaAfter = Testing::RequireValue(FileSystem::ReadFile(directory.GetMetaFile()));
+			CHECK(HaveEqualBytes(metaAfter, metaBefore));
+		}
+
+		TEST_CASE("OnyxCooker: a missing output directory is created and the report is printed on stdout"
+			* OX_TEST_PENDING("3.2"))
+		{
+			// Without --report the report goes to stdout only, an Onyx JSON document of Type CookReport (Arch section
+			// 8.2), and the cooker creates the output directory with its three missing parents
+			const CookerDirectory directory;
+			const std::string output = directory.GetPath("Out/Deeper/Still/Cooked");
+			REQUIRE_FALSE(FileSystem::Exists(directory.GetPath("Out")));
+			const ProcessResult run =
+				Testing::RunChildProcess(GetCookerPath(), { "--input", directory.GetGltfFile(), "--output", output });
+			CAPTURE(run.Stderr);
+			REQUIRE(run.Exit.Kind == ProcessExitKind::Exited);
+			REQUIRE(run.Exit.Code == 0);
+			CHECK_FALSE(run.OutputTruncated);
+			CHECK_FALSE(FileSystem::Exists(directory.GetReportFile()));
+
+			const JSON report = Testing::RequireValue(ParseJSON(run.Stdout, { .SourceName = "stdout" }));
+			CHECK(GetUnsigned(report, "FormatVersion") == 1);
+			CHECK(GetString(report, "Type") == "CookReport");
+
+			// The output directory holds the products and nothing else
+			const JSON products = RequireArray(report, "Products");
+			REQUIRE(products.size() == 4);
+			std::vector<std::string> files;
+			files.reserve(products.size());
+			for (const JSON& product : products)
+				files.push_back(GetString(product, "File"));
+			std::ranges::sort(files);
+			const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(output, false);
+			REQUIRE(entries.IsOk());
+			std::vector<std::string> names;
+			names.reserve(entries.GetValue().size());
+			for (const DirectoryEntry& entry : entries.GetValue())
+				names.push_back(entry.Path);
+			std::ranges::sort(names);
+			CHECK(names == files);
+			CHECK_FALSE(FileSystem::Exists(directory.GetMetaFile()));
 		}
 	}
 

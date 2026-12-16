@@ -19,7 +19,14 @@
 
 #include <doctest/doctest.h>
 
+#ifdef OX_PLATFORM_WINDOWS
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -135,6 +142,43 @@ namespace Onyx {
 				return diagnostic.Severity == severity && diagnostic.Path == path;
 			});
 			return found == report.Diagnostics.end() ? nullptr : &*found;
+		}
+
+		// The number of diagnostics of severity about path; never throws, so a CHECK may call it
+		size_t CountDiagnostics(const AssetRefreshReport& report, DiagnosticSeverity severity, std::string_view path)
+		{
+			return static_cast<size_t>(
+				std::ranges::count_if(report.Diagnostics, [&](const AssetDiagnostic& diagnostic) {
+					return diagnostic.Severity == severity && diagnostic.Path == path;
+				}));
+		}
+
+#ifdef OX_PLATFORM_WINDOWS
+		// path for a wide-character Win32 call, with '\\' separators (the temporary directories are short ASCII paths)
+		std::wstring ToWidePath(const std::string& path)
+		{
+			const int pathLength = static_cast<int>(path.size());
+			const int length =
+				::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), pathLength, nullptr, 0);
+			std::wstring widePath(static_cast<size_t>(std::max(length, 0)), L'\0');
+			::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), pathLength, widePath.data(), length);
+			std::replace(widePath.begin(), widePath.end(), L'/', L'\\');
+			return widePath;
+		}
+#endif
+
+		// Creates link, a symbolic link to the absolute path target (a directory when isDirectory), which only tests
+		// create; Windows needs developer mode for it, as the Platform tests do
+		bool CreateLink(const std::string& target, const std::string& link, [[maybe_unused]] bool isDirectory)
+		{
+#ifdef OX_PLATFORM_WINDOWS
+			DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+			if (isDirectory)
+				flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+			return ::CreateSymbolicLinkW(ToWidePath(link).c_str(), ToWidePath(target).c_str(), flags) != FALSE;
+#else
+			return ::symlink(target.c_str(), link.c_str()) == 0;
+#endif
 		}
 
 		AssetMetadata MakeScriptMetadata(AssetHandle handle, std::string path)
@@ -414,6 +458,46 @@ namespace Onyx {
 				FindDiagnostic(report, DiagnosticSeverity::Warning, "Assets/Audio/Theme.mp3");
 			REQUIRE(warning != nullptr);
 			CHECK(warning->Message.find(".ogg") != std::string::npos);
+		}
+
+		TEST_CASE(
+			"AssetRegistry: a link or an invalid name under Assets/ is skipped with a warning" * OX_TEST_PENDING("3.1"))
+		{
+			// §2.2: a link under Assets/, to a file or a directory, and a name that fails ValidateProjectPath (a name
+			// ending in '.', a device name with an extension) are neither followed nor registered and get no .meta.
+			// One warning names each, in the editor (ReadWrite, first, so that Player.lua gets its .meta) and in the
+			// player (ReadOnly).
+			TestProject project;
+			project.WriteText("Assets/Scripts/Player.lua", "return 1\n");
+			project.WriteText("Assets/Scripts/Notes.", "return 2\n");
+			project.WriteText("Assets/Scripts/Aux.lua", "return 3\n");
+			REQUIRE(
+				CreateLink(project.GetPath("Assets/Scripts/Player.lua"), project.GetPath("Assets/Linked.lua"), false));
+			REQUIRE(CreateLink(project.GetPath("Assets/Scripts"), project.GetPath("Assets/LinkedScripts"), true));
+			constexpr std::array<std::string_view, 4> SkippedPaths = { "Assets/Linked.lua", "Assets/LinkedScripts",
+				"Assets/Scripts/Aux.lua", "Assets/Scripts/Notes." };
+
+			for (const ProjectAccess access : { ProjectAccess::ReadWrite, ProjectAccess::ReadOnly })
+			{
+				CAPTURE(access == ProjectAccess::ReadWrite);
+				AssetRegistry registry;
+				const AssetRefreshReport report = project.Scan(registry, access);
+				CHECK(registry.FindByPath("Assets/Scripts/Player.lua") != AssetHandle());
+				for (const std::string_view path : SkippedPaths)
+				{
+					CAPTURE(path);
+					CHECK(registry.FindByPath(path) == AssetHandle());
+					CHECK(CountDiagnostics(report, DiagnosticSeverity::Warning, path) == 1);
+					CHECK_FALSE(project.Exists(std::string(path) + ".meta"));
+				}
+
+				// The directory link is not followed: nothing below it is registered or reported
+				CHECK(registry.FindByPath("Assets/LinkedScripts/Player.lua") == AssetHandle());
+				const bool isBelowLink = std::ranges::any_of(report.Diagnostics, [](const AssetDiagnostic& diagnostic) {
+					return diagnostic.Path.starts_with("Assets/LinkedScripts/");
+				});
+				CHECK_FALSE(isBelowLink);
+			}
 		}
 	}
 

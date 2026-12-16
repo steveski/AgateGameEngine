@@ -36,9 +36,11 @@ namespace Onyx {
 		Result<void> (*Remove)(Entity entity) = nullptr;
 		JSON (*ToJSON)(Entity entity) = nullptr; // Canonical object with every field; asserts presence
 		// Strict read of a whole object (missing fields take defaults); adds when absent; stores only a valid value;
-		// errors go to context.Diagnostics at pointer + "/<Field>". ApplyMergePatch: RFC 7396 patch of a present
-		// component (null resets a field, Script.Fields merges by key, arrays are replaced), validated in full first.
-		// Both return whether the value was stored.
+		// errors go to context.Diagnostics at pointer + "/<Field>" with context.Code. ApplyMergePatch: RFC 7396 patch
+		// of a present component (null resets a field, Script.Fields merges by key, arrays are replaced), validated in
+		// full first. Under InvalidArgument a well-formed asset handle that names no registered asset is a NotFound
+		// error only where the caller supplies it: every reference of FromJSON's value, and only the values that
+		// ApplyMergePatch's patch sets (SceneReadContext::Code). Both return whether the value was stored.
 		bool (*FromJSON)(
 			Entity entity, const JSON& value, const std::string& pointer, SceneReadContext& context) = nullptr;
 		bool (*ApplyMergePatch)(
@@ -67,12 +69,15 @@ namespace Onyx {
 
 		// {"<Component>": object | null}: removals, then additions and patches, each in name order, validated on a
 		// scratch entity first (all-or-nothing). Asserts !IsDeferring(); for commands and undo. Errors go to
-		// context.Diagnostics at pointer + "/<Component>/<Field>"; returns whether the patch was applied, in which case
-		// the observer saw every removal and addition.
+		// context.Diagnostics at pointer + "/<Component>/<Field>" with context.Code; under InvalidArgument an unknown
+		// asset handle is NotFound only where the patch supplies it (every reference of a component that it adds, the
+		// values that it sets in a present one), so a handle that a component already held never fails an unrelated
+		// patch. Returns whether the patch was applied, in which case the observer saw every removal and addition.
 		static bool ApplyComponentsPatch(
 			Entity entity, const JSON& patch, const std::string& pointer, SceneReadContext& context);
 		// Checks every component of entity against its type's rules and the context rules, adding the problems to
-		// context.Diagnostics with "/Components/<Component>/<Field>" pointers; changes nothing (tests,
+		// context.Diagnostics with "/Components/<Component>/<Field>" pointers and context.Code, a well-formed asset
+		// handle that names no registered asset as a NotFound error whatever the code; changes nothing (tests,
 		// project.validate)
 		static void Validate(Entity entity, SceneReadContext& context);
 	private:

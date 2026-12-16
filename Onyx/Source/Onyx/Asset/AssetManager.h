@@ -61,7 +61,7 @@ namespace Onyx {
 		// GetInitialScanReport() and queues no change for listeners. Logging (§6): the manager logs each diagnostic of
 		// each scan report (this one and Refresh's) once, at its severity, naming its path, and skips one equal in
 		// Severity, Path, Pointer and Message to a diagnostic of its previous report, so a recurring finding logs once.
-		// Apart from those and GetOrFallback's line, nothing in the manager, its source or its cooks logs.
+		// Apart from those and GetOrFallback's lines, nothing in the manager, its source or its cooks logs.
 		explicit AssetManager(Scope<IAssetDataSource> source);
 		~AssetManager();
 
@@ -81,7 +81,10 @@ namespace Onyx {
 		// Get, else the type's fallback: Checker texture, Default material, the empty mesh or Default font. Logs once
 		// per handle until the asset changes: a warning for NotFound (missing, not imported) and an error for any
 		// other failure (a corrupt or unreadable product, a too-new format, another type). A null handle gives the
-		// fallback without a log line. Never null.
+		// fallback without a log line. The Default font is an engine file: when it cannot be loaded itself
+		// (Engine/Fonts/Roboto-Medium.ttf missing or unreadable, as with an empty file system or a broken install), a
+		// font falls back to one shared empty FontAsset, which draws nothing, after one error naming that path, also
+		// for NotFound, since the install rather than the project is broken. Never null.
 		template<FallbackAsset T>
 		Ref<const T> GetOrFallback(AssetHandle handle);
 		// The uncached runtime bytes of handle (prefab and scene documents, the exporter): the source's

@@ -123,12 +123,17 @@ namespace Onyx {
 		// StartScene follows the document rule of Onyx/Asset/AssetReference.h: it resolves through assets (a path
 		// becomes a handle and must name a Scene; null assets reads handles only), a path that names no registered
 		// asset is NotFound at /StartScene, and a well-formed handle that names no registered asset is kept with a
-		// warning. Errors and warnings go to diagnostics with pointers such as /Physics/Layers/2/CollidesWith/0; on
-		// any error the result is the first one with "(and N more)" appended: ParseError, NotFound for that path, or
-		// VersionTooNew for a newer FormatVersion. Logs nothing apart from MigrateDocument's Info lines; the caller
-		// reports a returned error in one log line.
-		static Result<ProjectSettings> Deserialize(
-			const JSON& document, const AssetRegistry* assets, ReadDiagnostics& diagnostics);
+		// warning. code is the code of content errors (Arch D33): ParseError, the default, for Project.oxproj, and
+		// InvalidArgument for project.set_settings, which reads its patched copy (Automation.md §2.2). Under
+		// InvalidArgument a well-formed StartScene handle that names no registered asset is NotFound at /StartScene
+		// instead, since the caller's input supplied it; project.set_settings fails on one only when its patch sets
+		// StartScene, because otherwise it reads the copy with null assets, so a stored handle whose asset is gone
+		// never fails an unrelated patch (Scene.md §4, §9). Errors and warnings go to diagnostics with pointers such as
+		// /Physics/Layers/2/CollidesWith/0; on any error the result is the first one with "(and N more)" appended:
+		// code, NotFound for an unknown StartScene as above, or VersionTooNew for a newer FormatVersion. Logs nothing
+		// apart from MigrateDocument's Info lines; the caller reports a returned error in one log line.
+		static Result<ProjectSettings> Deserialize(const JSON& document, const AssetRegistry* assets,
+			ReadDiagnostics& diagnostics, ErrorCode code = ErrorCode::ParseError);
 	};
 
 	// Reflection (Core.md §2.6) of every section, with the rules above as ranges, lengths and constraints;

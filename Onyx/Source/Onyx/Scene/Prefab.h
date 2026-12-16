@@ -23,8 +23,9 @@ namespace Onyx {
 
 	// How Scene::Instantiate, DuplicateEntity and InstantiateModel create their entities. Exactly one UUID source:
 	// Generator, or PreserveUUIDs (Instantiate only). Scene's draws skip UUIDs in use (§7): a drawn UUID that is in use
-	// in the scene or equals RootID is drawn again, so no collision reaches CreateEntity's assert and a given scene and
-	// generator state still give one result. Plain value.
+	// in the scene, equals RootID or was drawn earlier in the same call (every UUID is drawn before any entity exists)
+	// is drawn again, so no collision reaches CreateEntity's assert and a given scene and generator state still give
+	// one result. Plain value.
 	struct InstantiateOptions
 	{
 		UUIDGenerator* Generator = nullptr; // Fresh UUIDs in template scene order; required unless PreserveUUIDs
@@ -62,9 +63,10 @@ namespace Onyx {
 		// is the root's name. Load is the validating path for documents.
 		Prefab(ConstructionKey key, Scope<Scene> templateScene);
 
-		// Strict read of a Prefab document: every §6.1 rule plus exactly one root (else an error at /Entities). Errors
-		// as for SceneSerializer::Deserialize: ParseError, NotFound for an asset path that names no registered asset
-		// (at its JSON Pointer) or VersionTooNew, details in context.Diagnostics. Logs nothing apart from
+		// Strict read of a Prefab document: every §6.1 rule plus exactly one root (else an error at /Entities), whose
+		// name the document's Name must equal (else a ParseError at /Name whose hint names the root's name). Errors as
+		// for SceneSerializer::Deserialize: ParseError, NotFound for an asset path that names no registered asset (at
+		// its JSON Pointer) or VersionTooNew, details in context.Diagnostics. Logs nothing apart from
 		// MigrateDocument's Info lines; the caller reports a returned error in one log line.
 		static Result<Ref<const Prefab>> Load(const JSON& document, SceneReadContext& context);
 

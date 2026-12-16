@@ -2,16 +2,19 @@
 
 #include "Onyx/Asset/AssetRegistry.h"
 #include "Onyx/Asset/BuiltinAssets.h"
+#include "Onyx/Asset/ModelData.h"
 #include "Onyx/Core/JSON.h"
 #include "Onyx/Core/JSONWriter.h"
 #include "Onyx/Core/Log.h"
 #include "Onyx/Core/Random.h"
 #include "Onyx/Core/Result.h"
 #include "Onyx/Core/UUID.h"
+#include "Onyx/Scene/ComponentRegistry.h"
 #include "Onyx/Scene/Components.h"
 #include "Onyx/Scene/Entity.h"
 #include "Onyx/Scene/Prefab.h"
 #include "Onyx/Scene/Scene.h"
+#include "Onyx/Scene/SceneObserver.h"
 #include "Onyx/Scene/SceneSerializer.h"
 #include "Support/LogCapture.h"
 #include "Support/Testing.h"
@@ -20,6 +23,7 @@
 #include <glm/vec3.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -121,6 +125,54 @@ namespace Onyx {
 			REQUIRE_FALSE(children.empty());
 			return children.front();
 		}
+
+		// A model of one node, Hull
+		ModelData MakeHullModel()
+		{
+			ModelData model;
+			model.Name = "Scene 0";
+			ModelNode hull;
+			hull.Name = "Hull";
+			model.Nodes.push_back(std::move(hull));
+			return model;
+		}
+
+		// Inside the first OnEntitiesDestroying, whose batch is one subtree with its root last, instantiates a prefab
+		// under the dying root, duplicates the batch's first entity, a dying child, and instantiates a model under the
+		// dying root, recording whether each call returned a valid Entity
+		class DyingParentObserver final : public SceneObserver
+		{
+		public:
+			DyingParentObserver(Scene& scene, const Prefab& prefab, const ModelData& model, UUIDGenerator& generator)
+				: m_Scene(scene), m_Prefab(prefab), m_Model(model), m_Generator(generator)
+			{}
+
+			void OnEntitiesCreated(std::span<const Entity>) override {}
+			void OnComponentAdded(Entity, const ComponentDescriptor&) override {}
+			void OnEntitiesDestroying(std::span<const Entity> entities) override
+			{
+				if (m_HasTried || entities.size() < 2)
+					return;
+				m_HasTried = true;
+				InstantiateOptions options;
+				options.Generator = &m_Generator;
+				m_Results.push_back(m_Scene.Instantiate(m_Prefab, entities.back(), options).IsValid());
+				m_Results.push_back(m_Scene.DuplicateEntity(entities.front(), options).IsValid());
+				m_Results.push_back(m_Scene.InstantiateModel(m_Model, "Ship", entities.back(), options).IsValid());
+			}
+			void OnComponentRemoving(Entity, const ComponentDescriptor&) override {}
+			void OnParentChanged(Entity) override {}
+			void OnActiveInHierarchyChanged(std::span<const Entity>) override {}
+
+			const std::vector<bool>& GetResults() const { return m_Results; }
+		private:
+			Scene& m_Scene;
+			const Prefab& m_Prefab;
+			const ModelData& m_Model;
+			UUIDGenerator& m_Generator;
+			std::vector<bool> m_Results;
+			bool m_HasTried = false;
+		};
 
 	}
 
@@ -322,6 +374,159 @@ namespace Onyx {
 
 			std::string failure;
 			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE(
+			"Scene: Instantiate, DuplicateEntity and InstantiateModel refuse a dying parent" * OX_TEST_PENDING("3.4"))
+		{
+			// Inside OnEntitiesDestroying each creating call whose parent is being destroyed returns an invalid Entity
+			// and logs one error, so nothing is attached to an entity about to go (Scene.md section 7)
+			const Ref<const Prefab> crate = LoadPrefab(CratePrefab);
+			const ModelData model = MakeHullModel();
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			const Entity doomed = scene.CreateEntity("Doomed", generator.Next());
+			const Entity child = scene.CreateEntity("Child", generator.Next());
+			const Entity survivor = scene.CreateEntity("Survivor", generator.Next());
+			REQUIRE(scene.SetParent(child, doomed, false).IsOk());
+			DyingParentObserver observer(scene, *crate, model, generator);
+			scene.SetObserver(&observer);
+			{
+				Testing::LogCapture capture;
+				capture.Expect(LogLevel::Error, "", 3);
+				scene.DestroyEntity(doomed);
+			}
+			scene.SetObserver(nullptr);
+
+			CHECK(observer.GetResults() == std::vector<bool>{ false, false, false });
+			CHECK_FALSE(doomed.IsValid());
+			CHECK_FALSE(child.IsValid());
+			CHECK(scene.GetEntityCount() == 1);
+			CHECK(scene.GetRootEntities() == std::vector<Entity>{ survivor });
+			CHECK(scene.GetChildren(survivor).empty());
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE("Prefab: a UUID drawn twice in one call is drawn again" * OX_TEST_PENDING("3.4"))
+		{
+			// xoshiro256** returns rotl(s1 x 5, 7) x 9 and keeps s1 through a step when s0 equals s2, so this state
+			// draws one UUID twice in a row. Every UUID of a call is drawn before any entity exists, so a UUID that
+			// repeats one drawn earlier in the same call is drawn again (Scene.md section 7), for each creating call.
+			const RandomState repeating = { .Words = { 0x0123456789abcdefull, 0x2545f4914f6cdd1dull,
+												0x0123456789abcdefull, 0x9e3779b97f4a7c15ull } };
+			UUIDGenerator reference(repeating);
+			const UUID first = reference.Next();
+			const UUID second = reference.Next();
+			const UUID third = reference.Next();
+			REQUIRE(first == second);
+			REQUIRE(third != first);
+			const RandomState afterThird = reference.GetState();
+			const Ref<const Prefab> turret = LoadPrefab(TurretPrefab);
+			Scene scene("Main");
+			UUIDGenerator generator(repeating);
+			InstantiateOptions options;
+			options.Generator = &generator;
+
+			SUBCASE("Instantiate")
+			{
+				const Entity root = scene.Instantiate(*turret, Entity(), options);
+				REQUIRE(root.IsValid());
+				CHECK(root.GetUUID() == first);
+				const Entity barrel = GetFirstChild(scene, root);
+				CHECK(barrel.GetUUID() == third);
+			}
+			SUBCASE("DuplicateEntity")
+			{
+				InstantiateOptions preserved;
+				preserved.PreserveUUIDs = true;
+				const Entity original = scene.Instantiate(*turret, Entity(), preserved);
+				REQUIRE(original.IsValid());
+				const Entity copy = scene.DuplicateEntity(original, options);
+				REQUIRE(copy.IsValid());
+				CHECK(copy.GetUUID() == first);
+				const Entity copyBarrel = GetFirstChild(scene, copy);
+				CHECK(copyBarrel.GetUUID() == third);
+			}
+			SUBCASE("InstantiateModel")
+			{
+				const Entity root = scene.InstantiateModel(MakeHullModel(), "Ship", Entity(), options);
+				REQUIRE(root.IsValid());
+				CHECK(root.GetUUID() == first);
+				const Entity hull = GetFirstChild(scene, root);
+				CHECK(hull.GetUUID() == third);
+			}
+
+			// The repeat was drawn again exactly once
+			CHECK(generator.GetState() == afterThird);
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE("Prefab: a Name that differs from the root name fails at /Name" * OX_TEST_PENDING("3.4"))
+		{
+			// A prefab's name is its root's name (Scene.md section 6.1), so a document whose Name differs is a
+			// ParseError at /Name whose hint names the root's name
+			constexpr std::string_view RenamedPrefab = R"({
+				"Entities": [{"ID": "3333333333333333", "Name": "Crate"}],
+				"FormatVersion": 1,
+				"Name": "Barrel",
+				"Type": "Prefab"
+			})";
+			SceneReadContext context;
+			context.SourceName = "Assets/Prefabs/Barrel.oxprefab";
+			const Result<Ref<const Prefab>> renamed = Prefab::Load(ParseDocument(RenamedPrefab), context);
+			REQUIRE_FALSE(renamed.IsOk());
+			CHECK(renamed.GetError().Code == ErrorCode::ParseError);
+			CHECK(renamed.GetError().Pointer == "/Name");
+			CHECK(renamed.GetError().Hint.find("Crate") != std::string::npos);
+
+			// The same document with the root's name loads
+			const Ref<const Prefab> crate = LoadPrefab(CratePrefab);
+			CHECK(crate != nullptr);
+		}
+
+		TEST_CASE("Prefab: an asset path that names no registered asset is NotFound" * OX_TEST_PENDING("3.4"))
+		{
+			// NotFound under either code of the context (Scene.md section 4), for a file path and a sub-asset path
+			// alike, while the other content errors of a reference carry the context's code
+			AssetRegistry registry;
+			BuiltinAssets::Register(registry);
+			for (const ErrorCode code : { ErrorCode::ParseError, ErrorCode::InvalidArgument })
+			{
+				INFO("code: ", GetErrorCodeName(code));
+				const auto load = [&registry, code](std::string_view mesh) {
+					SceneReadContext context;
+					context.Assets = &registry;
+					context.Code = code;
+					context.SourceName = "Assets/Prefabs/Crate.oxprefab";
+					return Prefab::Load(ParseDocument(MakeCratePrefab(mesh)), context);
+				};
+				for (const std::string_view path :
+					{ "Assets/Models/Missing.gltf", "Assets/Models/Ship.gltf/Mesh/Hull" })
+				{
+					CAPTURE(path);
+					const Result<Ref<const Prefab>> missing = load(path);
+					REQUIRE_FALSE(missing.IsOk());
+					CHECK(missing.GetError().Code == ErrorCode::NotFound);
+					CHECK(missing.GetError().Pointer == "/Entities/0/Components/MeshRenderer/Mesh");
+				}
+
+				// Malformed reference text and a registered asset of another type
+				for (const std::string_view mesh : { "Crate mesh", "Builtin/Materials/Default" })
+				{
+					CAPTURE(mesh);
+					const Result<Ref<const Prefab>> invalid = load(mesh);
+					REQUIRE_FALSE(invalid.IsOk());
+					CHECK(invalid.GetError().Code == code);
+					CHECK(invalid.GetError().Pointer == "/Entities/0/Components/MeshRenderer/Mesh");
+				}
+
+				// A registered path still reads as its handle
+				const Result<Ref<const Prefab>> cube = load("Builtin/Meshes/Cube");
+				CHECK(cube.IsOk());
+			}
 		}
 	}
 

@@ -40,9 +40,19 @@ namespace Onyx {
 		return {};
 	}
 
+	bool IsModelLightClamped(const ModelLight&)
+	{
+		return false;
+	}
+
 	CameraComponent MapModelCamera(const ModelCamera&)
 	{
 		return {};
+	}
+
+	bool IsModelCameraClamped(const ModelCamera&)
+	{
+		return false;
 	}
 
 	Entity Scene::InstantiateModel(const ModelData&, const std::string&, Entity, const InstantiateOptions&)

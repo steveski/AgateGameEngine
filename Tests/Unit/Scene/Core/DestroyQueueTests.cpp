@@ -118,6 +118,55 @@ namespace Onyx {
 			bool m_IsRespawning = false;
 		};
 
+		// Requests the destruction of every entity that a creating call announces while destroying created entities,
+		// and of every entity that gains a component while destroying on add; records the destroyed names and whether
+		// the scene held a deferral level in every callback
+		class DestroyRequestingObserver final : public SceneObserver
+		{
+		public:
+			explicit DestroyRequestingObserver(Scene& scene)
+				: m_Scene(scene)
+			{}
+
+			void OnEntitiesCreated(std::span<const Entity> entities) override
+			{
+				RecordCallback();
+				if (!m_DestroysCreated)
+					return;
+				for (const Entity entity : entities)
+					m_Scene.DestroyEntity(entity);
+			}
+			void OnComponentAdded(Entity entity, const ComponentDescriptor&) override
+			{
+				RecordCallback();
+				if (m_DestroysOnAdd)
+					m_Scene.DestroyEntity(entity);
+			}
+			void OnEntitiesDestroying(std::span<const Entity> entities) override
+			{
+				RecordCallback();
+				for (const Entity entity : entities)
+					m_Destroyed.push_back(entity.GetName());
+			}
+			void OnComponentRemoving(Entity, const ComponentDescriptor&) override { RecordCallback(); }
+			void OnParentChanged(Entity) override { RecordCallback(); }
+			void OnActiveInHierarchyChanged(std::span<const Entity>) override { RecordCallback(); }
+
+			void SetDestroysCreated(bool destroysCreated) { m_DestroysCreated = destroysCreated; }
+			void SetDestroysOnAdd(bool destroysOnAdd) { m_DestroysOnAdd = destroysOnAdd; }
+			std::vector<std::string> TakeDestroyed() { return std::exchange(m_Destroyed, {}); }
+			// Whether every callback so far ran while the scene held a deferral level
+			bool HasAlwaysDeferred() const { return m_HasAlwaysDeferred; }
+		private:
+			void RecordCallback() { m_HasAlwaysDeferred = m_HasAlwaysDeferred && m_Scene.IsDeferring(); }
+		private:
+			Scene& m_Scene;
+			std::vector<std::string> m_Destroyed;
+			bool m_DestroysCreated = false;
+			bool m_DestroysOnAdd = false;
+			bool m_HasAlwaysDeferred = true;
+		};
+
 	}
 
 	TEST_SUITE("Scene")
@@ -251,6 +300,83 @@ namespace Onyx {
 			std::string failure;
 			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
 			scene.SetObserver(nullptr);
+		}
+
+		TEST_CASE(
+			"DestroyQueue: a creating call flushes the requests of its callbacks only when no deferral level is held"
+			* OX_TEST_PENDING("3.3"))
+		{
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			Entity crate = scene.CreateEntity("Crate", generator.Next());
+			const Entity barrel = scene.CreateEntity("Barrel", generator.Next());
+			const Entity lamp = scene.CreateEntity("Lamp", generator.Next());
+			DestroyRequestingObserver observer(scene);
+			scene.SetObserver(&observer);
+
+			// Callbacks run inside the scene's own deferral level, so their requests queue; the creating call then ends
+			// with one flush of the whole FIFO in request order, the request made before the call first
+			{
+				const DeferralScope deferral(scene);
+				scene.DestroyEntity(barrel);
+			}
+			CHECK(barrel.IsValid());
+			observer.SetDestroysCreated(true);
+			const Entity doomed = scene.CreateEntity("Doomed", generator.Next());
+			CHECK_FALSE(doomed.IsValid());
+			CHECK_FALSE(barrel.IsValid());
+			CHECK(observer.TakeDestroyed() == std::vector<std::string>{ "Barrel", "Doomed" });
+
+			// Under the caller's deferral level the call does not flush: the request waits for the owner's flush
+			Entity held;
+			{
+				const DeferralScope deferral(scene);
+				held = scene.CreateEntity("Held", generator.Next());
+				CHECK(held.IsValid());
+			}
+			CHECK(held.IsValid());
+			CHECK(observer.TakeDestroyed().empty());
+			scene.FlushStructuralChanges();
+			CHECK_FALSE(held.IsValid());
+			CHECK(observer.TakeDestroyed() == std::vector<std::string>{ "Held" });
+
+			// A call whose callbacks queue nothing does not flush the requests made before it
+			observer.SetDestroysCreated(false);
+			{
+				const DeferralScope deferral(scene);
+				scene.DestroyEntity(lamp);
+			}
+			const Entity quiet = scene.CreateEntity("Quiet", generator.Next());
+			CHECK(quiet.IsValid());
+			CHECK(lamp.IsValid());
+
+			// AddComponent never flushes, because it reads the component after OnComponentAdded returns
+			observer.SetDestroysOnAdd(true);
+			crate.AddComponent<BoxColliderComponent>();
+			CHECK(crate.IsValid());
+			CHECK(crate.HasComponent<BoxColliderComponent>());
+			CHECK(observer.TakeDestroyed().empty());
+			scene.FlushStructuralChanges();
+			CHECK(observer.TakeDestroyed() == std::vector<std::string>{ "Lamp", "Crate" });
+			CHECK_FALSE(lamp.IsValid());
+			CHECK_FALSE(crate.IsValid());
+			CHECK(observer.HasAlwaysDeferred());
+
+			// A call that notifies nobody never flushes
+			scene.SetObserver(nullptr);
+			{
+				const DeferralScope deferral(scene);
+				scene.DestroyEntity(quiet);
+			}
+			const Entity unobserved = scene.CreateEntity("Unobserved", generator.Next());
+			CHECK(quiet.IsValid());
+			scene.FlushStructuralChanges();
+			CHECK_FALSE(quiet.IsValid());
+			CHECK(unobserved.IsValid());
+			CHECK(scene.GetEntityCount() == 1);
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
 		}
 	}
 

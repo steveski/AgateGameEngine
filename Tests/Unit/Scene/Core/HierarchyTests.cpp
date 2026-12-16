@@ -4,9 +4,11 @@
 #include "Onyx/Core/Random.h"
 #include "Onyx/Core/Result.h"
 #include "Onyx/Core/UUID.h"
+#include "Onyx/Scene/ComponentRegistry.h"
 #include "Onyx/Scene/Components.h"
 #include "Onyx/Scene/Entity.h"
 #include "Onyx/Scene/Scene.h"
+#include "Onyx/Scene/SceneObserver.h"
 #include "Support/LogCapture.h"
 #include "Support/Testing.h"
 
@@ -15,7 +17,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Onyx {
@@ -30,6 +34,51 @@ namespace Onyx {
 				names.push_back(entity.GetName());
 			return names;
 		}
+
+		// "OK", "InvalidArgument" or "Other error": the outcome of a SetParent call
+		std::string DescribeOutcome(const Result<void>& result)
+		{
+			if (result.IsOk())
+				return "OK";
+			return result.GetError().Code == ErrorCode::InvalidArgument ? "InvalidArgument" : "Other error";
+		}
+
+		// Records OnActiveInHierarchyChanged and OnParentChanged as lines in the order received, and inside
+		// OnEntitiesDestroying tries to move each dying entity under bystander and bystander under it, recording each
+		// outcome
+		class ReparentingObserver final : public SceneObserver
+		{
+		public:
+			ReparentingObserver(Scene& scene, Entity bystander)
+				: m_Scene(scene), m_Bystander(bystander)
+			{}
+
+			void OnEntitiesCreated(std::span<const Entity>) override {}
+			void OnComponentAdded(Entity, const ComponentDescriptor&) override {}
+			void OnEntitiesDestroying(std::span<const Entity> entities) override
+			{
+				for (const Entity entity : entities)
+				{
+					m_Outcomes.push_back(DescribeOutcome(m_Scene.SetParent(entity, m_Bystander, false)));
+					m_Outcomes.push_back(DescribeOutcome(m_Scene.SetParent(m_Bystander, entity, true)));
+				}
+			}
+			void OnComponentRemoving(Entity, const ComponentDescriptor&) override {}
+			void OnParentChanged(Entity entity) override { m_Events.push_back("Parent " + entity.GetName()); }
+			void OnActiveInHierarchyChanged(std::span<const Entity> entities) override
+			{
+				for (const Entity entity : entities)
+					m_Events.push_back("Active " + entity.GetName());
+			}
+
+			std::vector<std::string> TakeEvents() { return std::exchange(m_Events, {}); }
+			const std::vector<std::string>& GetOutcomes() const { return m_Outcomes; }
+		private:
+			Scene& m_Scene;
+			Entity m_Bystander;
+			std::vector<std::string> m_Events;
+			std::vector<std::string> m_Outcomes;
+		};
 
 		// Whether every element of actual lies within tolerance of expected, relative to the element's magnitude
 		bool IsNear(const glm::mat4& actual, const glm::mat4& expected, float tolerance = 1.0e-5f)
@@ -266,6 +315,59 @@ namespace Onyx {
 			scene.DestroyEntity(top);
 			CHECK(scene.GetEntityCount() == 0);
 			CHECK_FALSE(deepest.IsValid());
+		}
+
+		TEST_CASE("Hierarchy: SetParent refuses a dying child or parent and keeps an unchanged call silent"
+			* OX_TEST_PENDING("3.3"))
+		{
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			const Entity doomed = scene.CreateEntity("Doomed", generator.Next());
+			const Entity first = scene.CreateEntity("First", generator.Next());
+			const Entity second = scene.CreateEntity("Second", generator.Next());
+			const Entity bystander = scene.CreateEntity("Bystander", generator.Next());
+			Entity shelf = scene.CreateEntity("Shelf", generator.Next());
+			REQUIRE(scene.SetParent(first, doomed, false).IsOk());
+			REQUIRE(scene.SetParent(second, doomed, false).IsOk());
+			shelf.SetActive(false);
+			ReparentingObserver observer(scene, bystander);
+			scene.SetObserver(&observer);
+
+			// A call that changes nothing, the same parent and position, sends no callback: within one parent the
+			// index is the one after the removal, so appending the last child and moving the first to 0 keep both
+			REQUIRE(scene.SetParent(second, doomed, false).IsOk());
+			REQUIRE(scene.SetParent(first, doomed, true, 0).IsOk());
+			REQUIRE(scene.SetParent(bystander, Entity(), false, 1).IsOk());
+			CHECK(observer.TakeEvents().empty());
+			CHECK(scene.GetChildren(doomed) == std::vector<Entity>{ first, second });
+			CHECK(scene.GetRootEntities() == std::vector<Entity>{ doomed, bystander, shelf });
+
+			// A move within one parent only reorders, and is reported
+			REQUIRE(scene.SetParent(second, doomed, false, 0).IsOk());
+			CHECK(scene.GetChildren(doomed) == std::vector<Entity>{ second, first });
+			CHECK(observer.TakeEvents() == std::vector<std::string>{ "Parent Second" });
+
+			// Flips are reported before OnParentChanged
+			REQUIRE(scene.SetParent(first, shelf, false).IsOk());
+			CHECK(observer.TakeEvents() == std::vector<std::string>{ "Active First", "Parent First" });
+			REQUIRE(scene.SetParent(first, doomed, false).IsOk());
+			CHECK(observer.TakeEvents() == std::vector<std::string>{ "Active First", "Parent First" });
+
+			// Inside OnEntitiesDestroying each dying entity is refused as the child and as the parent, so nothing is
+			// attached to an entity about to go and nothing dying is moved out of its subtree
+			scene.DestroyEntity(doomed);
+			CHECK(observer.GetOutcomes() == std::vector<std::string>(6, "InvalidArgument"));
+			CHECK(observer.TakeEvents().empty());
+			scene.SetObserver(nullptr);
+			CHECK_FALSE(doomed.IsValid());
+			CHECK_FALSE(first.IsValid());
+			CHECK_FALSE(second.IsValid());
+			CHECK(scene.GetEntityCount() == 2);
+			CHECK(scene.GetRootEntities() == std::vector<Entity>{ bystander, shelf });
+			CHECK(scene.GetChildren(bystander).empty());
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
 		}
 	}
 

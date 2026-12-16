@@ -228,14 +228,14 @@ concept; Q5 every phase ends tested, reviewed and committed.
   `std::pair`, `std::vector` and `std::map` through `<=>` but lacks `__cpp_lib_three_way_comparison` (P1614R2 arrives
   with libc++ 19 and Xcode 16.3), so nlohmann keeps its pre-C++20 operators, under which the built-in `<=>` of the
   implicit `value_t` conversion orders the elements of arrays and objects by type alone, and in every build it compares
-  mixed number types through a lossy cast. `Utils::CompareJSON` (`Core/Internal/JSONOrder.h`) orders JSON values
-  exactly; it is module-private (D28), so code outside Core that needs an order of JSON values asks for an amendment
-  that makes it public. `==` and `!=` stay allowed: they compare values with every standard library, but mixed number
-  types through the same lossy cast, so exact equality is `CompareJSON(a, b) == 0` (docs/Decisions.md, 2.amend-6, N-b).
-  CI jobs build with the minimum compilers that hosted runners offer (GCC 13 in `linux-gcc13`, Clang 17 in
-  `linux-clang`, MSVC 14.38 in `windows-min`, Xcode 16.0's Apple Clang 16 in `macos`, D104) and CMake 3.28 (§16.7);
-  locally, lint rule F15 rejects CMake features newer than 3.28 (commands and their keywords, variables, properties,
-  policies, generator expressions and the presets schema, per `Scripts/CMakeCompat.json`).
+  mixed number types through a lossy cast. `Utils::CompareJSON` (`Core/JSONOrder.h`, a public Core API since 3.amend-5)
+  orders JSON values exactly, for every module and the test support. `==` and `!=` stay allowed: they compare values
+  with every standard library, but mixed number types through the same lossy cast, so exact equality is
+  `CompareJSON(a, b) == 0` (docs/Decisions.md, 2.amend-6, N-b; 3.amend-5, Q-u). CI jobs build with the minimum compilers
+  that hosted runners offer (GCC 13 in `linux-gcc13`, Clang 17 in `linux-clang`, MSVC 14.38 in `windows-min`, Xcode
+  16.0's Apple Clang 16 in `macos`, D104) and CMake 3.28 (§16.7); locally, lint rule F15 rejects CMake features newer
+  than 3.28 (commands and their keywords, variables, properties, policies, generator expressions and the presets schema,
+  per `Scripts/CMakeCompat.json`).
 - **GPU floor.** Vulkan 1.3 with `timelineSemaphore`, `synchronization2`, `dynamicRendering` (RHI D2) and
   `shaderStorageImageExtendedFormats` (Rendering §1 #12); `D32_SFLOAT` as a sampled depth attachment;
   `R16G16B16A16_UNORM` with `SAMPLED_IMAGE` and `SAMPLED_IMAGE_FILTER_LINEAR` (D41). Optional features
@@ -605,10 +605,10 @@ namespace Onyx {
   `AgentRunReport` (D49, §12.2), `Acronyms` (D87), `FeatureMatrix`, `FeatureUniverse`, `ComponentTypes` and
   `TestCaseRecord` (D93, §16.5), `GoldenResult` (§16.6), `TestLabels` (D106), `CiJobs` and `CiJobResult` (D108),
   `CiJobAnnotations` (`--fetch-ci`, §16.7), `StandardHeaders` (`Scripts/StandardHeaders.json`, Dependencies §7.2),
-  `PendingMarkers` (`CheckFiles.py pending --json`, Design/Testing.md §9.5) and `TestWarning` (a test process's
-  warning for the run summary, Design/Testing.md §3). Scenario files are JSON-RPC lines and have no root (their
-  directive lines are Design/Automation.md §13's); test-only types under `Tests/Data/` (such as `MigrationTest`) are not
-  listed.
+  `CookReport` (`OnyxCooker`'s report, Design/Assets.md §8), `PendingMarkers` (`CheckFiles.py pending --json`,
+  Design/Testing.md §9.5) and `TestWarning` (a test process's warning for the run summary, Design/Testing.md §3).
+  Scenario files are JSON-RPC lines and have no root (their directive lines are Design/Automation.md §13's); test-only
+  types under `Tests/Data/` (such as `MigrationTest`) are not listed.
 - **Keys** are PascalCase and equal the C++ field names (§10.1). **Values:** UUIDs and asset handles are 16 lowercase
   hex characters (Auto D11), `null` = none; vectors are arrays; enums are names; colors are sRGB arrays in 0–1 (readers
   also accept `"#RRGGBB[AA]"`); angles in degrees, distances in metres, time in seconds, mass in kilograms; string
@@ -1276,7 +1276,8 @@ Wireframe (if `fillModeNonSolid`).
   state (sensor bodies are excluded: their state follows from transforms the scene JSON already covers); session and
   UUID RNG states; `Session` JSON; frame index and fixed-step count.
 - **Rules.** No wall clock in simulation (outside it, Platform's directory mounts read the wall clock only to decide
-  whether a cached listing may be reused, which never changes a result, Design/Core.md §3.2); one session `Random`
+  whether a cached listing may be reused, and the asset scan of a project directory only to decide which files to
+  re-hash, neither of which changes a result, Design/Core.md §3.2, Design/Assets.md §6); one session `Random`
   (xoshiro256**, Onyx-written distributions, never `std::*_distribution`) seeded per play, also behind Lua
   `math.random`; runtime UUIDs from a seeded generator; constant Lua string-hash seed and sort pivot (D63; `pairs()` is
   reproducible over string, number and boolean keys, unspecified over table keys); iteration in scene or creation order,
@@ -1799,9 +1800,11 @@ source detects changes with the racy-clean rule and latches them until the next 
 under `Assets/` ends with one, and `PrefabLibrary` caches failures; the test names that the documents cite for Phase 3
 and later made ASCII; orchestrator decisions L-a–L-y), the WP 3.0 entry (no new Arch decision: a cook publishes only
 after an import without an error, and its publishing stops at its first error and keeps the entries already committed;
-orchestrator decision R-a), and the entry of orchestrator amendment 3.amend-4 (no new Arch decision: §3.5's list of
-scripts names `PromoteFixtures.py`, the one reviewed route by which a binary test fixture, generated by a committed test
-case, enters the tree; orchestrator decisions M-a–M-d).
+orchestrator decision R-a), the entry of orchestrator amendment 3.amend-4 (no new Arch decision: §3.5's list of scripts
+names `PromoteFixtures.py`, the one reviewed route by which a binary test fixture, generated by a committed test case,
+enters the tree; orchestrator decisions M-a–M-d), and the entry of orchestrator amendment 3.amend-5 (no new Arch
+decision: the Phase 3 plan decisions; §14 lets the asset scan read the wall clock only to choose what to re-hash, §8.2
+names the `CookReport` document and §1 the public `Core/JSONOrder.h`; orchestrator decisions Q-a–Q-u).
 
 ## 18. Risks and open items
 

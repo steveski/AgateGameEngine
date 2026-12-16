@@ -21,10 +21,11 @@ namespace Onyx {
 	class VirtualFileSystem;
 
 	// Cooks every product of one source file (Texture, Environment, Model or AudioClip) into the project's cook cache
-	// and rewrites its .meta when its sub-asset table changes: AssetCooker::Cook, installed by OnyxEditorLib. registry
-	// is the manager's, for the first-import handle rule ("already registered", §2.3); the source updates it from the
-	// result. Never throws and logs nothing: its diagnostics reach the log through the next scan report (§6). Main
-	// thread.
+	// and rewrites its .meta when its sub-asset table changes, or validates a Font or Script source (§3.3, A13) and
+	// publishes nothing for it: AssetCooker::Cook, installed by OnyxEditorLib. Either way the result's SourceDigest is
+	// the SHA-256 of the source bytes that it read. registry is the manager's, for the first-import handle rule
+	// ("already registered", §2.3); the source updates it from the result. Never throws and logs nothing: its
+	// diagnostics reach the log through the next scan report (§6). Main thread.
 	using CookFunction = std::function<CookResult(const AssetMetadata& source, const AssetRegistry& registry)>;
 
 	// Registry entries and runtime bytes of one game's assets. AssetManager owns its source and is its only caller.
@@ -35,10 +36,12 @@ namespace Onyx {
 		virtual ~IAssetDataSource() = default;
 
 		// Brings registry up to date with the data (§2.2 scan rules, §6 Refresh): registers, replaces and removes file
-		// and sub-asset records (built-ins are the manager's and stay untouched), cooks what is missing where a cook
-		// function exists, and reports every change, diagnostic and sub-asset change sorted by path, the diagnostics
-		// and sub-asset changes of the cooks that reads started since the previous Scan included, once each. Logs
-		// nothing: AssetManager logs the report.
+		// and sub-asset records (built-ins are the manager's and stay untouched), and where a cook function exists
+		// cooks what is missing and validates every new or changed Font and Script file through it. Without a cook
+		// function (the player) it computes no cook keys and checks no glTF bytes, so a broken model surfaces only when
+		// it is read. Reports every change, diagnostic and sub-asset change sorted by path, the diagnostics and
+		// sub-asset changes of the cooks and validations that reads started since the previous Scan included, once
+		// each. Logs nothing: AssetManager logs the report.
 		virtual AssetRefreshReport Scan(AssetRegistry& registry) = 0;
 		// The runtime bytes of a registered asset: the cooked product of a cooked type and of a glTF Material sub-asset
 		// (its .oxmat cache entry), the file itself for an authored Material (.oxmat file), Prefab, Scene, Script and
@@ -50,7 +53,13 @@ namespace Onyx {
 		// read; that cook logs nothing, and its diagnostics and sub-asset changes go into the next Scan's report.
 		// NotFound "<path>: not imported: run asset.refresh" when a product is missing and cannot be cooked or its
 		// cook failed, InvalidArgument for a type without runtime bytes (Other, built-ins made by code), ParseError
-		// for a corrupt entry without a cook function (the player), IOError when reading fails. Logs nothing.
+		// for a corrupt entry without a cook function (the player), IOError when reading fails. A project font passes
+		// a gate where a cook function exists: its bytes are served only when their SHA-256 equals the SourceDigest of
+		// a successful validation in this process; otherwise one validation runs (A12) and the file is read again, and
+		// bytes that still match no validated digest give that NotFound, so stb_truetype never sees bytes that skipped
+		// or failed the checks, even when the file changes between the check and the read. Without a cook function
+		// (the player running a project directory) a font is served as read, unvalidated (the accepted risk of §14).
+		// Logs nothing.
 		virtual Result<Buffer> ReadRuntimeData(const AssetMetadata& metadata, const AssetRegistry& registry) = 0;
 		// GUI editor hot reload (§6, Arch §9.3): stats the registered files, .meta files and directories under Assets/
 		// round-robin for about budgetMilliseconds (a monotonic clock; never simulation state) and returns true when
@@ -60,9 +69,10 @@ namespace Onyx {
 		// taken at least 2 s after its modification time matches. Detects only and never changes the registry:
 		// AssetManager latches the result and the GUI submits asset.refresh. False for data that never changes.
 		virtual bool PollForChanges(float budgetMilliseconds) = 0;
-		// The diagnostics of the last cook of the registered source file source in this process (§6, A12): a failed
-		// cook's until one of its key inputs changes, a successful cook's until the next cook. Empty after a cache
-		// hit, in a pak, and for sub-assets, built-ins and unknown handles. Logs nothing.
+		// The diagnostics of the last cook of the registered source file source in this process, a Font or Script
+		// validation included (§6, A12): a failed cook's until one of its key inputs changes, a successful cook's until
+		// the next cook. Empty after a cache hit, in a pak, and for sub-assets, built-ins and unknown handles. Logs
+		// nothing.
 		virtual std::vector<AssetDiagnostic> GetCookDiagnostics(AssetHandle source) const = 0;
 		// True when the source never writes (player); a writable source writes .meta files and the cook cache
 		virtual bool IsReadOnly() const = 0;

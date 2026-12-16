@@ -73,6 +73,10 @@ paths). `<Name>` is `ProjectSettings.Name` (Scene.md §9 already excludes separa
   with `Cancelled`. Units that cannot be split (Refresh with cache misses, one cook, the pak write) run long; transport
   heartbeats keep progress alive meanwhile (Automation.md A12). The command carries `WritesProjectFiles` (it refreshes
   and may save), so a second export gets `Busy` (Automation.md S5).
+- **Reads.** Step 5 reads every packed project file through `AssetManager::ReadRuntimeData`, which serves a Font's bytes
+  only while their SHA-256 equals the `SourceDigest` of a successful A13 validation in the editor's process (Assets.md
+  §6), so an export packs no font that skipped or failed FontImporter's checks, not even one placed under `Assets/`
+  outside `asset.import` (docs/Decisions.md, 3.amend-5, Q-c).
 - **Writes.** Besides `OutputDirectory` and its two siblings below, an export writes only `.onyx/Export/`, cook-cache
   entries, what `asset.refresh` writes (new `.meta` files) and, with `SaveFirst`, the dirty scene.
 

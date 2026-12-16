@@ -74,21 +74,23 @@ namespace Onyx {
 	// and isTaken reports the handles that anything but those recorded entries holds (an empty function takes none);
 	// then Import, whose sink stages each product as an AtomicFileWriter temporary file beside its entry
 	// <outputDirectory>/<ToHex(key)><GetCookedExtension(product type)>, the key coming from MakeCookKeyInputs over the
-	// matched table and the SHA-256 digests of source.Bytes and of every Files entry (nullopt for a missing one); then
-	// publishing, only when the import raised no Error: an import that raised one, a staging failure included,
-	// publishes nothing and discards every staged product (all-or-nothing). Publishing commits the staged products
-	// through AtomicFileWriter::Commit in (Type, Index) order. An existing entry that passes its reader's check (§5:
-	// ReadCookedPayload's magic, type, version, size and CRC-32, or the strict DeserializeMaterial for .oxmat) is kept
-	// and the staged product discarded, never compared byte by byte (equal keys give equal bytes only within one
-	// environment, Arch D94, and on Windows a reader may hold the file); an entry that fails its check is corrupt and
-	// is replaced, with one Warning; an entry that cannot be read is an Error and stays. Publishing several files
-	// cannot be atomic, so it stops at its first Error (an unreadable entry, a failed commit): the products not yet
-	// published are discarded, while the entries already committed stay, each complete and named by its key (a commit
-	// that failed only to make its rename durable has published its entry too). Font and Script sources are validated
-	// and publish nothing. ListSubAssets' error becomes an Error diagnostic, and so does std::bad_alloc ("out of
-	// memory"). Writes no .meta: callers write SubAssets. Never throws and logs nothing (its diagnostics are the
-	// report). One thread per call; cooks of other sources may run at the same time, even in other processes on one
-	// directory, because publishing only commits complete files and keeps valid entries.
+	// matched table and the SHA-256 digests of source.Bytes and of every Files entry (nullopt for a missing one), and
+	// closes it with AtomicFileWriter::Close once the product is written, so a cook holds one product file open at a
+	// time however many products it stages (Core.md §3.1); then publishing, only when the import raised no Error: an
+	// import that raised one, a staging failure (a failed Close included) too, publishes nothing and discards every
+	// staged product (all-or-nothing). Publishing commits the closed staged products through AtomicFileWriter::Commit
+	// in (Type, Index) order. An existing entry that passes its reader's check (§5: ReadCookedPayload's magic, type,
+	// version, size and CRC-32, or the strict DeserializeMaterial for .oxmat) is kept and the staged product discarded,
+	// never compared byte by byte (equal keys give equal bytes only within one environment, Arch D94, and on Windows a
+	// reader may hold the file); an entry that fails its check is corrupt and is replaced, with one Warning; an entry
+	// that cannot be read is an Error and stays. Publishing several files cannot be atomic, so it stops at its first
+	// Error (an unreadable entry, a failed commit): the products not yet published are discarded, while the entries
+	// already committed stay, each complete and named by its key (a commit that failed only to make its rename durable
+	// has published its entry too). Font and Script sources are validated (§3.3, A13) and publish nothing.
+	// ListSubAssets' error becomes an Error diagnostic, and so does std::bad_alloc ("out of memory"). Writes no .meta:
+	// callers write SubAssets. Never throws and logs nothing (its diagnostics are the report). One thread per call;
+	// cooks of other sources may run at the same time, even in other processes on one directory, because publishing
+	// only commits complete files and keeps valid entries.
 	CookOutput CookSource(AssetType type, const ImportSource& source, std::span<const SubAssetRecord> recorded,
 		std::string_view outputDirectory, const std::function<bool(AssetHandle handle)>& isTaken);
 
@@ -114,9 +116,13 @@ namespace Onyx {
 		// stopped at an Error included. A failed write is an Error diagnostic naming the .meta, which then holds its
 		// old bytes, or the new ones when only making the rename durable failed. A read error becomes one Error
 		// diagnostic naming the file. Returns Succeeded, false exactly when Diagnostics holds an Error; CookSource's
-		// Diagnostics followed by a failed write's; and CookSource's SubAssetChanges when Succeeded, else none. Leaves
-		// registry unchanged (ProjectDirectorySource updates it from the result). Never throws; std::bad_alloc becomes
-		// an Error diagnostic. Logs nothing: AssetManager logs the refresh report that carries the diagnostics.
+		// Diagnostics followed by a failed write's; CookSource's SubAssetChanges when Succeeded, else none; and
+		// SourceDigest, the SHA-256 of the source bytes that ReadImportSource read, whatever the outcome (all zero
+		// when that read failed). For a Font or Script source the cook is the validation that the CookFunction runs
+		// for the scan and for ReadRuntimeData's font gate (AssetDataSource.h, §6): CookSource publishes nothing, and
+		// the table stays empty, so the .meta is not rewritten. Leaves registry unchanged (ProjectDirectorySource
+		// updates it from the result). Never throws; std::bad_alloc becomes an Error diagnostic. Logs nothing:
+		// AssetManager logs the refresh report that carries the diagnostics.
 		CookResult Cook(const AssetMetadata& source, const AssetRegistry& registry) const;
 
 		// The absolute project directory

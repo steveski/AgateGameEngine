@@ -1,5 +1,7 @@
 #include "oxpch.h"
 
+#include "Onyx/Asset/AssetRegistry.h"
+#include "Onyx/Asset/BuiltinAssets.h"
 #include "Onyx/Core/JSON.h"
 #include "Onyx/Core/Random.h"
 #include "Onyx/Core/Result.h"
@@ -14,6 +16,7 @@
 
 #include <doctest/doctest.h>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <span>
 #include <string>
@@ -52,6 +55,17 @@ namespace Onyx {
 			Result<JSON> document = ParseJSON(text);
 			REQUIRE(document.IsOk());
 			return std::move(document).GetValue();
+		}
+
+		// Whether diagnostics hold an entry at pointer; never throws, so a CHECK may call it
+		bool HasDiagnosticAt(const std::vector<Error>& diagnostics, std::string_view pointer)
+		{
+			for (const Error& diagnostic : diagnostics)
+			{
+				if (diagnostic.Pointer == pointer)
+					return true;
+			}
+			return false;
 		}
 
 	}
@@ -177,6 +191,86 @@ namespace Onyx {
 			CHECK(entity.HasComponent<TransformComponent>());
 
 			scene.SetObserver(nullptr);
+		}
+
+		TEST_CASE("ComponentRegistry: with InvalidArgument a patch reports NotFound only for the handles it sets"
+			* OX_TEST_PENDING("3.4"))
+		{
+			// Commands read with InvalidArgument (Scene.md section 4): a well-formed handle that names no registered
+			// asset is NotFound only where the patch supplies it, so a handle that the component already held keeps its
+			// warning and never fails an unrelated patch
+			AssetRegistry registry;
+			BuiltinAssets::Register(registry);
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			Entity entity = scene.CreateEntity("Crate", generator.Next());
+			constexpr AssetHandle HeldMesh = AssetHandle(0x6d6d6d6d6d6d6d6d);
+			entity.AddComponent<MeshRendererComponent>().Mesh = HeldMesh;
+			const auto makeContext = [&registry](ErrorCode code) {
+				SceneReadContext context;
+				context.Assets = &registry;
+				context.Code = code;
+				return context;
+			};
+			constexpr std::string_view MeshPointer = "/Components/MeshRenderer/Mesh";
+
+			// A patch that sets another field applies, and the held handle only warns
+			const JSON tintPatch = ParseDocument(R"({"MeshRenderer": {"Tint": [1, 0, 0, 1]}})");
+			SceneReadContext tint = makeContext(ErrorCode::InvalidArgument);
+			const bool isTinted = ComponentRegistry::ApplyComponentsPatch(entity, tintPatch, "/Components", tint);
+			REQUIRE(isTinted);
+			CHECK(tint.Diagnostics.Errors.empty());
+			CHECK(HasDiagnosticAt(tint.Diagnostics.Warnings, MeshPointer));
+			CHECK(entity.GetComponent<MeshRendererComponent>().Tint == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+			CHECK(entity.GetComponent<MeshRendererComponent>().Mesh == HeldMesh);
+
+			// A patch that sets an unknown handle fails with NotFound at its pointer and changes nothing
+			const JSON meshPatch = ParseDocument(R"({"MeshRenderer": {"Mesh": "0123456789abcdef"}})");
+			SceneReadContext mesh = makeContext(ErrorCode::InvalidArgument);
+			const bool isMeshSet = ComponentRegistry::ApplyComponentsPatch(entity, meshPatch, "/Components", mesh);
+			CHECK_FALSE(isMeshSet);
+			REQUIRE(mesh.Diagnostics.Errors.size() == 1);
+			CHECK(mesh.Diagnostics.Errors[0].Code == ErrorCode::NotFound);
+			CHECK(mesh.Diagnostics.Errors[0].Pointer == MeshPointer);
+			CHECK(entity.GetComponent<MeshRendererComponent>().Mesh == HeldMesh);
+
+			// A component that the patch adds supplies every reference it holds
+			const JSON clipPatch = ParseDocument(R"({"AudioSource": {"Clip": "0123456789abcdef"}})");
+			SceneReadContext clip = makeContext(ErrorCode::InvalidArgument);
+			const bool isClipAdded = ComponentRegistry::ApplyComponentsPatch(entity, clipPatch, "/Components", clip);
+			CHECK_FALSE(isClipAdded);
+			REQUIRE(clip.Diagnostics.Errors.size() == 1);
+			CHECK(clip.Diagnostics.Errors[0].Code == ErrorCode::NotFound);
+			CHECK(clip.Diagnostics.Errors[0].Pointer == "/Components/AudioSource/Clip");
+			CHECK_FALSE(entity.HasComponent<AudioSourceComponent>());
+
+			// A path that names no registered asset is NotFound under either code
+			const JSON pathPatch =
+				ParseDocument(R"({"MeshRenderer": {"Mesh": "Assets/Models/Missing.gltf/Mesh/Hull"}})");
+			for (const ErrorCode code : { ErrorCode::ParseError, ErrorCode::InvalidArgument })
+			{
+				INFO("code: ", GetErrorCodeName(code));
+				SceneReadContext path = makeContext(code);
+				const bool isPathSet = ComponentRegistry::ApplyComponentsPatch(entity, pathPatch, "/Components", path);
+				CHECK_FALSE(isPathSet);
+				REQUIRE(path.Diagnostics.Errors.size() == 1);
+				CHECK(path.Diagnostics.Errors[0].Code == ErrorCode::NotFound);
+			}
+
+			// With ParseError, the code of documents and undo restores, the unknown handle is kept with a warning
+			SceneReadContext restore = makeContext(ErrorCode::ParseError);
+			const bool isRestored = ComponentRegistry::ApplyComponentsPatch(entity, meshPatch, "/Components", restore);
+			REQUIRE(isRestored);
+			CHECK(restore.Diagnostics.Errors.empty());
+			CHECK(HasDiagnosticAt(restore.Diagnostics.Warnings, MeshPointer));
+			CHECK(entity.GetComponent<MeshRendererComponent>().Mesh == AssetHandle(0x0123456789abcdef));
+
+			// Validate reports an unknown handle as NotFound whatever the code
+			SceneReadContext validation = makeContext(ErrorCode::ParseError);
+			ComponentRegistry::Validate(entity, validation);
+			REQUIRE(validation.Diagnostics.Errors.size() == 1);
+			CHECK(validation.Diagnostics.Errors[0].Code == ErrorCode::NotFound);
+			CHECK(validation.Diagnostics.Errors[0].Pointer == MeshPointer);
 		}
 	}
 

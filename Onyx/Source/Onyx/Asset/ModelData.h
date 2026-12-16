@@ -16,8 +16,10 @@
 #include <vector>
 
 // The node tree of a glTF model, the CPU form of its .oxmodel product (Design/Assets.md §4, §7). Every value arrives
-// converted to Onyx units and conventions at import (Arch D35, A15), so Scene::InstantiateModel maps each record one to
-// one. Plain values; thread-compatible.
+// converted to Onyx units and conventions at import (Arch D35, A15), which also makes every name a valid entity name
+// and every light and camera value one that its component accepts (§3.2), so Scene::InstantiateModel maps each record
+// one to one. The cooked reader checks structure only, so instantiation checks those values again (Scene.md §8).
+// Plain values; thread-compatible.
 namespace Onyx {
 
 	// The light component that a node light becomes (KHR_lights_punctual type)
@@ -32,9 +34,12 @@ namespace Onyx {
 	struct ModelLight
 	{
 		ModelLightType Type = ModelLightType::Point;
-		glm::vec3 Color = { 1.0f, 1.0f, 1.0f }; // sRGB-encoded (exact OETF of the linear glTF color)
-		float Intensity = 1.0f;                 // lux for Directional, candela for Point and Spot; clamped to §10.3
-		float Range = 10.0f;          // m, Model Scale baked in; glTF range, else sqrt(Intensity / 0.01 lx), >= 0.1
+		// sRGB-encoded: the linear glTF color clamped to [0, 1] per channel, then the exact OETF
+		glm::vec3 Color = { 1.0f, 1.0f, 1.0f };
+		float Intensity = 1.0f; // lux for Directional, candela for Point and Spot; clamped to §10.3
+		// m, Model Scale baked in: range × Scale when that product is positive and finite (a finite range whose product
+		// overflows takes the default), else max(sqrt(Intensity / 0.01 lx), 0.1)
+		float Range = 10.0f;
 		float InnerConeAngle = 0.0f;  // deg, half-angle; Spot, in [0, OuterConeAngle - 1]
 		float OuterConeAngle = 45.0f; // deg, half-angle; Spot, in [1, 89]
 	};
@@ -45,14 +50,18 @@ namespace Onyx {
 		CameraProjection Projection = CameraProjection::Perspective;
 		float VerticalFieldOfView = 60.0f; // deg (glTF yfov)
 		float OrthographicSize = 10.0f;    // m, full height: 2 × ymag × Model Scale
-		float NearClip = 0.1f;             // m: max(znear × Model Scale, 0.001)
-		float FarClip = 1000.0f;           // m: zfar × Model Scale, 1000 when glTF's is infinite
+		float NearClip = 0.1f;             // m: znear × Model Scale clamped to [0.001, 1e30]
+		// m: zfar × Model Scale when above NearClip, else (glTF's infinite zfar included) max(1000, 1000 × NearClip)
+		float FarClip = 1000.0f;
 	};
 
 	// One glTF scene node: one entity under the instantiated root
 	struct ModelNode
 	{
-		std::string Name = {};               // The node's name, else its mesh's, else "Node <glTF index>"
+		// The first of the node's name, its mesh's name and "Node <i>" (i: the node's index in Nodes) that
+		// Scene::ValidateEntityName accepts; the importer skips a present name that it rejects with one warning
+		// (Assets.md §3.2)
+		std::string Name = {};
 		std::optional<uint32_t> Parent = {}; // Index of an earlier node in Nodes; nullopt for a root of the scene
 		glm::vec3 Translation = { 0.0f, 0.0f, 0.0f }; // m, Model Scale baked in
 		glm::vec3 Rotation = { 0.0f, 0.0f, 0.0f };    // Euler degrees, the canonical form of Arch §10.3

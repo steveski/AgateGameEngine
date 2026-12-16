@@ -1,7 +1,7 @@
 #include "oxpch.h"
 
-#include "Onyx/Core/Internal/JSONOrder.h"
 #include "Onyx/Core/JSON.h"
+#include "Onyx/Core/JSONOrder.h"
 #include "Onyx/Core/JSONWriter.h"
 #include "Onyx/Core/Result.h"
 #include "Support/Testing.h"

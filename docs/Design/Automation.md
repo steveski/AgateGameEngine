@@ -102,6 +102,8 @@ params, `State` to results and the job envelope (§6) around long-running result
 3. `params` must be an object (absent = `{}`); `ExpectedRevision` ≠ `SceneRevision` → `Conflict`.
 4. `FromJSON` into `TParams` (Core.md §2.6) and then the payload validators → `InvalidArgument` with `Pointer`
    (`/Components/Transform/Postion`) and `Hint`; handler checks (references, layers, cycles, files) also name a pointer.
+   Scene readers report content errors with `SceneReadContext::Code` set to `InvalidArgument`, and an asset reference
+   that the params supply and that names no registered asset is `NotFound` (Scene.md §4).
 
 ### 2.4 Results and `State`
 Results are objects (legacy MCP needs object `structuredContent`, Auto §1.3): `ToJSON` of `TResult` plus `State`,

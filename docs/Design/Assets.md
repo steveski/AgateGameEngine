@@ -115,11 +115,16 @@ and a suggestion), and migrated by Arch §8.2 rules with fixtures in `Tests/Data
 | Duplicate handle (a copied file + `.meta`) | The byte-smaller path keeps it, so every clone of a repository decides alike (file times never decide); every other path gets a new handle and regenerated sub-asset handles; warning naming both paths | Error for the byte-larger path |
 | Handle `0` or `< 0x10000` | Re-keyed; warning | Error |
 | Paths that collide under Platform's `ProjectPathSet` folding (ASCII, Latin-1 Supplement, Greek, Cyrillic), also through a directory (`textures/B.png` beside `Textures/A.png`; Core.md §3.1, C11, Arch §9.1) | The second one in byte order is rejected (error) | Same |
+| A symbolic link, or a name that fails `ValidateProjectPath`, under `Assets/` | Neither followed nor registered, and no `.meta` written; warning naming the path | Same (the player's VFS refuses links) |
 
 `DeserializeAssetMeta` reads a null or reserved handle as written and leaves it to the scan, which applies the "Handle
 `0` or `< 0x10000`" row: the editor re-keys a file with `AssetHandle::Generate` and a sub-asset with its first-import
 handle (§2.3), warns and rewrites the `.meta`; the player reports an Error, and the asset is unavailable. `OnyxCooker
 --meta` with such a handle reports an Error and exits 1 (§8).
+
+Every finding of this table, the `.mp3` warning (A16) and the player's files without `.meta` repeat in each report while
+they persist, so `asset.refresh` lists the current problems, and `AssetManager` logs each once (§6); cook and `.oxmat`
+diagnostics come only with the scan that produced them (docs/Decisions.md, 3.amend-5, Q-b).
 
 Commands that create files under `Assets/` (`asset.import`, `material.create`, `prefab.create`) write the `.meta` in the
 same operation, so their results carry the handle.
@@ -217,20 +222,25 @@ Pointer into the glTF JSON, `.meta` or `.oxmat` when there is one. `AssetDiagnos
 (layering rule L3). `ImportSource {Path, Bytes, Handle, Settings, Files}` reads siblings only through `Files`, which
 serves only the §5 dependency list; `Path` names the source in diagnostics and is the base of a glTF's relative URIs
 (cgltf's `gltf_path`), and products never depend on it; `ImportResult` is `{Succeeded, Diagnostics}`.
-`AssetCooker::Cook(source, registry) → CookResult {Succeeded, Diagnostics, SubAssetChanges}` runs `ListSubAssets` →
-`MatchSubAssets` → `Import`, stages each product as an `AtomicFileWriter` temporary file, publishes all of them through
-`AtomicFileWriter::Commit` (§5) only if the import raised no error (all-or-nothing), then rewrites the `.meta` if the
-table changed. Publishing several files cannot be atomic, so it stops at its first error, discards the products not
-yet published and keeps the entries already committed, each complete and named by its key (decision R-a of
-`docs/Decisions.md`): `Succeeded` is false exactly when `Diagnostics` holds an error, `SubAssetChanges` is then empty,
-and the `.meta` keeps its table unless only making its rewrite durable failed. `Cook` has the signature of
-`CookFunction` (§6), so OnyxEditorLib installs it directly as `ProjectDirectorySource`'s. The cook API is public for
-OnyxCooker and the tests: `ReadImportSource` builds an `ImportSource` through Platform's file functions (cooks never
-read through `Get`, §10), `CookSource` cooks one source into a `CookOutput` of `CookedProduct`s, and
-`AssetCooker::GetProjectDirectory` and `GetCacheDirectory` give the directories that OnyxCooker's report needs (§8).
-The writers of `OT/Cook/CookedWriters.h` return `Result<Buffer>` and fail with `InvalidArgument` on data that their
-reader would refuse (§4); importers never pass them such data (§3.2), so a writer error marks an importer defect and
-fails the cook with an Error. Importers and `AssetCooker` log nothing (§6).
+`AssetCooker::Cook(source, registry) → CookResult {Succeeded, Diagnostics, SubAssetChanges, SourceDigest}` runs
+`ListSubAssets` → `MatchSubAssets` → `Import`, stages each product as an `AtomicFileWriter` temporary file, closed with
+`AtomicFileWriter::Close` once written so that a cook holds at most one open product file however many it stages
+(Core.md §3.1; docs/Decisions.md, 3.amend-5, Q-f), publishes all of them through `AtomicFileWriter::Commit` (§5) only if
+the import raised no error, a staging failure such as a failed `Close` included (all-or-nothing), then rewrites the
+`.meta` if the table changed. Publishing several files cannot be atomic, so it stops at its first error, discards the
+products not yet published and keeps the entries already committed, each complete and named by its key (decision R-a of
+`docs/Decisions.md`): `Succeeded` is false exactly when `Diagnostics` holds an Error, `SubAssetChanges` is then empty,
+and the `.meta` keeps its table unless only making its rewrite durable failed. `SourceDigest` is the SHA-256 of the
+source bytes that the cook read, whatever the outcome (all zero when it read none), so the font gate of §6 knows which
+bytes a validation judged; for a Font or Script source the cook is that validation (§3.3, A13) and publishes nothing,
+and its empty table leaves the `.meta` as it is. `Cook` has the signature of `CookFunction` (§6), so OnyxEditorLib
+installs it directly as `ProjectDirectorySource`'s. The cook API is public for OnyxCooker and the tests:
+`ReadImportSource` builds an `ImportSource` through Platform's file functions (cooks never read through `Get`, §10),
+`CookSource` cooks one source into a `CookOutput` of `CookedProduct`s, and `AssetCooker::GetProjectDirectory` and
+`GetCacheDirectory` give the directories that OnyxCooker's report needs (§8). The writers of `OT/Cook/CookedWriters.h`
+return `Result<Buffer>` and fail with `InvalidArgument` on data that their reader would refuse (§4); importers never
+pass them such data (§3.2), so a writer error marks an importer defect and fails the cook with an Error. Importers and
+`AssetCooker` log nothing (§6).
 
 ```cpp
 namespace Onyx {
@@ -278,7 +288,7 @@ namespace Onyx {
 | glTF | Onyx |
 |---|---|
 | Scene | `data->scene`, else `scenes[0]`, else every root node; nodes in depth-first pre-order (a parent's index precedes its children's); nodes outside the scene are dropped |
-| Node | `Name` = node name, else mesh name, else `Node <index>`; `matrix` decomposed (warning if recomposition differs by > 1e-4); quaternion → Euler degrees by the inverse of `glm::quat(glm::radians(Rotation))` (Arch §10.3); translation × `Scale` |
+| Node | `Name` = node name, else mesh name, else `Node <i>`, `i` being the node's index in `ModelData` (the Scene row's pre-order); a candidate that `Scene::ValidateEntityName` rejects (empty, over 256 code points, a control character) is skipped with one Warning at its pointer, so every `ModelData` name is a valid entity name; `matrix` decomposed (warning if recomposition differs by > 1e-4); quaternion → Euler degrees by the inverse of `glm::quat(glm::radians(Rotation))` (Arch §10.3); translation × `Scale` |
 | Primitive | One submesh per triangle primitive; strips `{v_i, v_(i+1+i%2), v_(i+2−i%2)}` and fans `{v_(i+1), v_(i+2), v_0}` become lists (spec formulas); missing indices are generated; index-degenerate triangles are removed; points and lines are dropped (warning); no POSITION → skipped (warning) |
 | Attributes | `cgltf_accessor_unpack_floats` (sparse, normalized and KHR_mesh_quantization data); `TEXCOORD_0/1` and `COLOR_0` (VEC3 → alpha 1, clamped, linear) are kept, others dropped; sparse indices are an error (`cgltf_accessor_unpack_indices` returns 0); non-finite positions are an error |
 | Normals | Absent, non-finite or zero-length → the primitive is unwelded, gets flat (counter-clockwise face) normals and its TANGENTs are ignored (spec) |
@@ -287,8 +297,8 @@ namespace Onyx {
 | Material | `baseColorFactor` RGB and `emissiveFactor` (linear) → sRGB-encoded floats (exact OETF in double, rounded once; the round trip is within 2e-6, not bit-exact); alpha, metallic, roughness, normal scale, occlusion strength, alpha mode and cutoff, double-sided copied (glTF defaults written explicitly); KHR_materials_unlit → `Unlit`; KHR_materials_emissive_strength → `EmissiveStrength` |
 | Texture slot | `Texture` = the (image, color space) sub-asset: BaseColor and Emissive SRGB, the other three Linear; `TexCoord` = the transform's `texCoord`, else the slot's (≥ 2 → 0 + warning); KHR_texture_transform `offset`, `rotation` (rad → deg), `scale`; `wrapS`/`wrapT` 10497, 33071, 33648 → Repeat, ClampToEdge, MirroredRepeat; `magFilter` 9728 → Nearest, else Linear; no sampler → Repeat, Repeat, Linear (spec) |
 | Image | `bufferView` (`cgltf_buffer_view_data`), `data:` (`cgltf_load_buffer_base64`) or a dependency file, decoded as §3.3; missing or undecodable, or only KHR_texture_basisu/EXT_texture_webp without a core `source` → the slot stays null + warning |
-| KHR_lights_punctual (`ImportLights`) | Directional, Point, Spot; color linear → sRGB (exact OETF, Core `ColorSpace.h`); intensity as-is (lux, cd), clamped to Arch §10.3 with a warning; `range × Scale`, absent → `max(√(intensity / 0.01 lx), 0.1)` m (where illuminance falls below 0.01 lx); cones rad → deg, outer clamped to [1, 89] and inner to [0, outer − 1], each clamp with a warning |
-| Camera (`ImportCameras`) | `yfov` → `VerticalFieldOfView` (deg); `OrthographicSize = 2 × ymag × Scale`; `NearClip = max(znear × Scale, 0.001)`; `FarClip = zfar × Scale`, absent (infinite) → 1000; `aspectRatio` and `xmag` ignored (aspect comes from the viewport, Arch §10.3); out-of-range values clamped with a warning |
+| KHR_lights_punctual (`ImportLights`) | Directional, Point, Spot; color clamped to [0, 1] per channel (one Warning when it clamps), then linear → sRGB (exact OETF, Core `ColorSpace.h`); intensity as-is (lux, cd), clamped to Arch §10.3 with a warning; `range × Scale` when positive and finite, else `max(√(intensity / 0.01 lx), 0.1)` m (where illuminance falls below 0.01 lx), with one Warning when a range was present; cones rad → deg, outer clamped to [1, 89] and inner to [0, outer − 1], each clamp with a warning |
+| Camera (`ImportCameras`) | `yfov` → `VerticalFieldOfView` (deg); `OrthographicSize = 2 × ymag × Scale`; `NearClip = max(znear × Scale, 0.001)`; `FarClip = zfar × Scale` when above `NearClip`, else (absent, that is infinite, or not above `NearClip`, the latter with one Warning) `max(1000, 1000 × NearClip)`, `NearClip` being first clamped to at most 1e30 m (Warning) so that the product stays finite; `aspectRatio` and `xmag` ignored (aspect comes from the viewport, Arch §10.3); out-of-range values clamped with a warning |
 | Other extensions | One warning each; required → error (step 2); EXT_mesh_gpu_instancing → one instance + warning |
 
 **Non-finite numbers.** Importers never pass the writers a value that they refuse (§3.1). Where the table gives no rule,
@@ -302,7 +312,7 @@ error, and normals and tangents keep their rows.
 | Texture | `stbi_info_from_memory` first (≤ 16384 per side, also `STBI_MAX_DIMENSIONS`); always 4 channels (RGB8 is not a mandatory sampled format, Assets §2.4); a 16-bit PNG (`stbi_is_16_bit_from_memory`) → RGBA16_UNORM only when Linear, else 8-bit (info); ICC and gamma chunks ignored; never the global flip setters or `stbi_loadf` on LDR data |
 | Mips | Full chain to 1×1, `size(i+1) = max(1, ⌊size(i)/2⌋)`; separable box: an even axis averages pairs; an odd axis n = 2m+1 gives texel j the sources 2j, 2j+1, 2j+2 with weights ((m−j)/n, m/n, (j+1)/n), the exact area weights; SRGB data decoded and re-encoded by table (round to nearest), filtered in float; alpha and Linear data filtered as-is; fixed loop order |
 | Environment | `stbi_is_hdr_from_memory` required; `stbi_loadf_from_memory(…, 4)`; per channel NaN → 0, negative → 0, > 65,504 or +Inf → 65,504 (Assets H1: the kloofendal sun peaks at 73,472), clamp count reported (info); float → half, round to nearest even; width ≠ 2 × height → warning |
-| AudioClip | `ProbeAudioClip(bytes)` (Audio.md; WP 3.0 freezes it, 3.2 implements it) decodes every frame from memory (pull mode, so Vorbis lengths are exact), so corrupt data is an error, and returns `CookedClipInfo` (`O/Asset/CookedFormats.h`), the `.oxclip` payload, which the importer writes unchanged as the product: the length in 48 kHz frames (§4, Arch D59), which Audio uses for every clip because push-mode Vorbis streams report none; channels, rate and length reported (info). Truncation is `ParseError`: a WAV whose data chunk declares more bytes than the file holds or that decodes to fewer frames than declared; a FLAC whose non-zero STREAMINFO total exceeds the decoded frames, or, with total 0, that fails to decode before its end; an Ogg Vorbis stream whose last page lacks the end-of-stream flag or that fails before it. A clip without frames (a length of 0) is `ParseError` too, and a non-stream clip over 300 s a warning (Audio refuses both, Audio.md); the file stays as-is |
+| AudioClip | `ProbeAudioClip(bytes)` (Audio.md; WP 3.0 freezes it, 3.2 implements it) decodes every frame from memory (pull mode, so Vorbis lengths are exact), so corrupt data is an error, and returns `CookedClipInfo` (`O/Asset/CookedFormats.h`), the `.oxclip` payload, which the importer writes unchanged as the product: the length in 48 kHz frames (§4, Arch D59), which Audio uses for every clip because push-mode Vorbis streams report none; channels, rate and length reported (info). Truncation is `ParseError`: a WAV whose data chunk declares more bytes than the file holds or that decodes to fewer frames than declared; a FLAC whose non-zero STREAMINFO total exceeds the decoded frames, or, with total 0, that fails to decode before its end, which the probe checks on the file's last frame, since miniaudio's FLAC decoder ends a stream at a cut or damaged frame without an error and skips a frame that fails its CRC (Audio.md §6.4): that frame's CRC-16 footer has to end the file and the decoded frames have to reach its last sample, so a total-0 stream with a skipped frame is `ParseError` too, and so is a complete one that trailing bytes follow (an appended ID3v1 tag); an Ogg Vorbis stream whose last page lacks the end-of-stream flag or that fails before it. A clip without frames (a length of 0) is `ParseError` too, and a non-stream clip over 300 s a warning (Audio refuses both, Audio.md); the file stays as-is |
 | Font | ≤ 64 MiB; sfnt table directory in bounds, with `cmap head hhea hmtx` and `glyf`+`loca` or `CFF `; `stbtt_InitFont` on face 0 (collections warn); SDF render of ASCII 32–126 (A13); the file stays as-is |
 | Script | ≤ 16 MiB, valid UTF-8; a leading `0x1B` (binary chunk) is an error; stored as-is (syntax: `script.check`) |
 | `.oxmat`, Prefab, Scene | Not imported; `asset.refresh` parses `.oxmat` files and reports diagnostics; `project.validate` checks scenes and prefabs |
@@ -508,13 +518,25 @@ namespace Onyx {
   (A12), then a second read. In the player it writes nothing, has no cook function and returns `ParseError` for a
   corrupt entry.
 - **Refresh:** rescan (§2.2); re-hash files whose size or mtime changed, plus files whose mtime lies within 2 s of the
-  previous scan (git's "racy clean" rule, for coarse timestamps); cook every source with a missing product; reload
-  changed loaded assets; clear the latch; return `AssetRefreshReport {Changes, Diagnostics, SubAssetChanges}`. A report
-  lists each handle at most once: a move or type change under one handle is one `Modified` with the new `Path` and
-  `Type` (a type change also drops the cached copy), and `Removed` covers only handles that are no longer registered;
-  changes are sorted by `Path` bytes, then by handle, and diagnostics and sub-asset changes by path. Every command that
-  writes, moves or deletes files under `Assets/` ends with `Refresh` and returns the report entries of its own paths
-  (Automation.md §8).
+  previous scan (git's "racy clean" rule, for coarse timestamps: the reference is the scan's start on the wall clock,
+  `std::chrono::system_clock` in nanoseconds since 1970 like `FileInfo`, read only to choose what to re-hash, and a
+  modification time at or after start − 2 s, a future one included, is racily clean); cook every source with a missing
+  product (without a cook function, as in the player, a scan computes no cook keys and checks no glTF bytes, so a broken
+  model surfaces when it is read); reload changed loaded assets; clear the latch; return
+  `AssetRefreshReport {Changes, Diagnostics, SubAssetChanges}`. A report lists each handle at most once: a move or type
+  change under one handle is one `Modified` with the new `Path` and `Type` (a type change also drops the cached copy),
+  and `Removed` covers only handles that are no longer registered; changes are sorted by `Path` bytes, then by handle,
+  and diagnostics and sub-asset changes by path. Every command that writes, moves or deletes files under `Assets/` ends
+  with `Refresh` and returns the report entries of its own paths (Automation.md §8).
+- **Font and Script validation:** where a cook function exists, a scan runs it for every new or changed Font and Script
+  file; it validates (§3.3, A13) and publishes nothing, and the key inputs of that validation (A12) are the file's
+  SHA-256 digest and the canonical `Importer` text of its `.meta`. `CookResult::SourceDigest` is the SHA-256 of the
+  source bytes that a cook read. `ReadRuntimeData` serves a Font's bytes only when their digest equals the
+  `SourceDigest` of a successful validation in this process; otherwise it runs one validation (A12) and reads again, and
+  bytes that still match no validated digest give `NotFound` "`<path>`: not imported: run asset.refresh", so
+  stb_truetype never sees bytes that skipped or failed the checks, even when the file changes between the check and the
+  read. Scripts need no gate: Lua loads text only (Scripting.md, `luaL_loadbufferx` mode `t`). Without a cook function
+  (the player running a project directory), fonts are served as read, bounded by `MaxFontFileSize` (§14).
 - **Hot reload (GUI editor only):** `AssetManager::PollForChanges` asks the source, which stats every registered file,
   `.meta` and directory under `Assets/` round-robin within the budget on a monotonic clock and applies the racy-clean
   rule as `Refresh` does: a file modified no earlier than 2 s before the scan that recorded it is re-hashed, resumably
@@ -529,13 +551,16 @@ namespace Onyx {
   `Refresh`) once, at its severity, naming its path, and skips one equal in Severity, Path, Pointer and Message to one
   in its previous report, so a recurring finding logs once. `GetOrFallback` logs once per handle until the asset
   changes: a warning for `NotFound` (missing, not imported), an error for any other failure (a corrupt or unreadable
-  product, a too-new format, another type). A cook that a read starts (an editor cache miss or a corrupt entry) is
-  remembered with its diagnostics (A12); the read logs nothing and, when the cook failed, returns `NotFound` "`<path>`:
-  not imported: run asset.refresh", which `GetOrFallback` logs as its one line, and the next scan's report carries that
-  cook's diagnostics and sub-asset changes once. Reports are events; for state, `GetCookDiagnostics(source)` returns the
-  diagnostics of the last cook of a registered source file in this process: a failed cook's until a key input changes, a
-  successful cook's until the next cook, and none after a cache hit, in a pak, or for sub-assets and built-ins
-  (`asset.get`, Export V9).
+  product, a too-new format, another type). The Default font is itself an engine file: when it cannot be loaded
+  (`Engine/Fonts/Roboto-Medium.ttf` missing or unreadable, as with an empty file system or a broken install),
+  `GetOrFallback<FontAsset>` returns one shared empty `FontAsset` after one error naming that path, also for `NotFound`,
+  since the install rather than the project is broken. A cook that a read starts (an editor cache miss or a corrupt
+  entry) is remembered with its diagnostics (A12); the read logs nothing and, when the cook failed, returns `NotFound`
+  "`<path>`: not imported: run asset.refresh", which `GetOrFallback` logs as its one line, and the next scan's report
+  carries that cook's diagnostics and sub-asset changes once. Reports are events; for state,
+  `GetCookDiagnostics(source)` returns the diagnostics of the last cook of a registered source file in this process: a
+  failed cook's until a key input changes, a successful cook's until the next cook, and none after a cache hit, in a
+  pak, or for sub-assets and built-ins (`asset.get`, Export V9).
 - **Notifications:** `IAssetListener::OnAssetsChanged(std::span<const AssetChange>)` with `AssetChange {Handle, Type,
   Kind: Added, Modified or Removed, Path}` (`Path` because a removed asset is no longer registered when listeners and
   `asset.refresh` need it), at frame end only (Application after `OnRender`; the headless editor after each command),
@@ -591,9 +616,11 @@ bytes per texel and the mip count of a full chain (§3.3); the concepts `Loadabl
 
 ### 7.1 `MaterialAsset` (`.oxmat`, `MaterialFormatVersion` 1; also the cooked form of glTF materials; Arch §9.4)
 Reflected (D4); colors are sRGB-encoded (D15), alpha is linear. glTF materials and built-ins are read-only; copy one
-into an `.oxmat` to edit it. Validation (load, `material.*`, `project.validate`) warns when a slot's texture has the
-other color space (an sRGB normal map is a common mistake). `TextureSlot` declares its fields in Arch §9.4's order, the
-order of the second table.
+into an `.oxmat` to edit it. Validation (`ValidateMaterialTextures`: load, `material.*`, `project.validate`) warns when
+a slot's texture has the other color space (an sRGB normal map is a common mistake), where the renderer binds the slot's
+fallback (Renderer.md §7). A texture's color space is its `.meta` `ColorSpace`, a glTF Texture sub-asset's `Index` bit
+(§2.3) or a built-in's §8 format; no texture is exempt, so the built-in `White` and `Black`, which are Linear, warn in
+the SRGB slots. `TextureSlot` declares its fields in Arch §9.4's order, the order of the second table.
 
 | Field | Type = default | Range | Meaning (glTF source) |
 |---|---|---|---|
@@ -631,7 +658,8 @@ order of the second table.
 built-ins made by code (`CreateMesh(AssetHandle)`, `CreateMaterial` and `CreateTexture`) and `GetEngineResourcePath`,
 which maps the engine-file built-ins (environments, fonts) to their `Engine/` paths for the data source (§6). Built-ins
 are read-only and a released handle never changes meaning. Material colors are `#RRGGBB / 255` (sRGB), Metallic 0,
-Roughness 0.5, Lit, Opaque.
+Roughness 0.5, Lit, Opaque. `Register` gives each built-in its type's default settings, except that a texture's
+`ColorSpace` is its format's: SRGB for `Checker`, Linear for `White`, `Black` and `FlatNormal` (§7.1).
 
 | Handle | `Builtin/` path | Content |
 |---|---|---|
@@ -655,18 +683,18 @@ radius 0.5 with half-height 0.5 (Arch §10.3). Tangents are analytic because `On
 
 **OnyxCooker** (host tool, `Tools/OnyxCooker/`): `--input <source> --output <dir> [--meta <file.meta>] [--report
 <file.json>]` cooks every product of one source into `<dir>/<key>.<ext>`, creating missing output directories, and
-prints a canonical JSON report (`Products [{Type, Index, Name, Handle, Key, File}]`, `SubAssets`, `Diagnostics`) to
-stdout, which `--report` also writes atomically: `Type`, `Kind` and `Severity` are enumerator names, handles have 16 and
-keys 64 hex digits, each `File` is relative to `--output`, numbers in diagnostics are plain digits without grouping, and
-a clamped light's warning points at the clamped field (for example
-`/extensions/KHR_lights_punctual/lights/<i>/intensity`). Without `--meta` it uses default settings and a parent handle
-made of the source digest's first 8 bytes read big-endian (its first 16 hex digits) with bit 63 set; a null or reserved
-handle in `--meta` is an Error (exit 1, §2.2). It never writes a `.meta`. `--engine-environment --input <file.hdr>
---output <file.oxenv>` cooks one engine environment. Exit codes: 0 success (warnings allowed), 1 an error diagnostic, 2
-usage (any unknown flag). **Build time:** `cmake/OnyxResources.cmake` defines `ox_cook_environment(NAME SOURCE)`, a
-custom command depending on `OnyxCooker` and the source that writes `<bin>/Resources/Environments/<Name>.oxenv`;
-`OnyxResources` also copies the fonts. License texts are copied only by `cmake/OnyxPackaging.cmake` (Export.md §6.3), so
-no two rules generate one file.
+prints a canonical JSON report (root `FormatVersion` 1 and `Type` `CookReport`, Arch §8.2;
+`Products [{Type, Index, Name, Handle, Key, File}]`, `SubAssets`, `Diagnostics`) to stdout, which `--report` also writes
+atomically: `Type`, `Kind` and `Severity` are enumerator names, handles have 16 and keys 64 hex digits, each `File` is
+relative to `--output`, numbers in diagnostics are plain digits without grouping, and a clamped light's warning points
+at the clamped field (for example `/extensions/KHR_lights_punctual/lights/<i>/intensity`). Without `--meta` it uses
+default settings and a parent handle made of the source digest's first 8 bytes read big-endian (its first 16 hex digits)
+with bit 63 set; a null or reserved handle in `--meta` is an Error (exit 1, §2.2). It never writes a `.meta`.
+`--engine-environment --input <file.hdr> --output <file.oxenv>` cooks one engine environment. Exit codes: 0 success
+(warnings allowed), 1 an error diagnostic, 2 usage (any unknown flag). **Build time:** `cmake/OnyxResources.cmake`
+defines `ox_cook_environment(NAME SOURCE)`, a custom command depending on `OnyxCooker` and the source that writes
+`<bin>/Resources/Environments/<Name>.oxenv`; `OnyxResources` also copies the fonts. License texts are copied only by
+`cmake/OnyxPackaging.cmake` (Export.md §6.3), so no two rules generate one file.
 
 ## 9. `AssetRegistry.json` (inside a pak)
 
@@ -725,7 +753,7 @@ ASan robustness corpora run in Phase 3; libFuzzer targets (glTF importer, cooked
 |---|---|
 | Paths | Project paths only; OS calls on paths only in Platform, which never builds a `std::filesystem::path` (Arch §8.1); collisions under `ProjectPathSet` folding (ASCII, Latin-1, Greek, Cyrillic), of directories too, rejected, the same rule as Platform (NTFS and APFS default to case-insensitive) |
 | Unicode | macOS may return decomposed (NFD) names; the registry compares bytes, so `project.validate` warns on non-ASCII asset paths |
-| Timestamps | FAT has 2 s, NTFS 100 ns, ext4 and APFS ns granularity; the racy-clean rule (§6) keeps refresh exact |
+| Timestamps | FAT has 2 s, NTFS 100 ns, ext4 and APFS ns granularity; the racy-clean rule (§6) keeps refresh exact while the wall clock does not lead the file system's clock: a lead of d > 0 (a network share's server clock) opens a window of width d in which an edit within one timestamp tick goes unseen until the file changes again |
 | Windows | A read can fail while another program writes the file (`IOError`, retried); an entry that passes its check is never replaced (§5), so a reader holding it, such as a running player, never blocks publishing |
 | Line endings | Readers accept CRLF; keys use canonical re-serialization; a `.gltf` rewritten by `autocrlf` only re-cooks, and the project template's `.gitattributes` marks glTF, images, audio and fonts `binary` (Arch §12.2) |
 | MoltenVK | Vertex stride and offsets are multiples of 4 (§4); RGBA16_UNORM sampling and filtering are supported (`MVKPixelFormats.mm:1152`) and part of the device floor (Arch D41) |
@@ -745,32 +773,35 @@ ASan robustness corpora run in Phase 3; libFuzzer targets (glTF importer, cooked
 Unit tests follow Arch §16.1 (`TEST_SUITE("Asset")`/`("Tools")`, cases `"<Type>: <behaviour>"`, data copied to
 `build/<preset>/TestOutput/`), label `unit`; the Phase 3 gate also runs them under ASan + UBSan. Synthetic glTF files
 come from the test-local `GltfDocument` builder (`T/Unit/Tools/Import/GltfDocument.h`), not from `cgltf_write`, which
-writes `extensionsRequired` only for extensions that it writes itself and so cannot build the required-extension,
-malformed and out-of-bounds documents; Khronos samples come from `Vendor/GltfSampleAssets`. "…" repeats the type prefix.
+writes `extensionsRequired` only for the extensions that it writes itself (`KHR_draco_mesh_compression`,
+`EXT_mesh_gpu_instancing`; `cgltf_write.h:505-511, 1040-1044, 1526-1529`) and URIs and counts verbatim, but cannot write
+raw JSON damage or a damaged GLB container, so one builder serves every case (docs/Decisions.md, 3.amend-5, Q-i);
+Khronos samples come from `Vendor/GltfSampleAssets`. "…" repeats the type prefix.
 
 | File (WP) | Cases | Roadmap Phase 3 acceptance |
 |---|---|---|
 | `T/Unit/Asset/AssetReferenceTests.cpp` (3.1) | "AssetHandle: Parse accepts only ^[0-9a-f]{16}$"; "AssetHandle: Generate never returns a reserved value" (both test Core, which has merged, so they run from WP 3.0); "AssetReference: resolves handles, Assets/ paths, Builtin/ paths and sub-asset name and #index paths"; "…: malformed input is InvalidArgument with the caller's pointer"; "…: a wrong type names both types and suggests sub-asset paths"; "…: an unknown path suggests the case-insensitive match" | — |
 | `T/Unit/Asset/AssetMetaTests.cpp` | "AssetMeta: every type round-trips byte-identically"; "…: 'ColourSpace' fails at /Importer/ColourSpace with a suggestion"; "…: FormatVersion 2 is VersionTooNew" | Robustness (`.meta`) |
-| `T/Unit/Asset/AssetRegistryTests.cpp` | "AssetRegistry: a scan writes missing .meta files"; "…: an orphan .meta warns and survives"; "…: a duplicate handle stays with the byte-smaller path and re-keys the other and its sub-assets"; "…: a corrupt .meta is never overwritten"; "…: an extension change keeps the handle"; "…: collisions under ProjectPathSet folding (Assets/A.lua vs assets/a.LUA, accented names that differ only in case) are rejected" (with a scan-level subcase that checks what the file system allows, so it never skips: with both spellings present, the byte-larger path is rejected with an Error; on a folding file system, one file registers and nothing collides); "…: a read-only scan writes nothing"; "…: an .mp3 registers as Other with a warning" | Robustness (`.meta`) |
+| `T/Unit/Asset/AssetRegistryTests.cpp` | "AssetRegistry: a scan writes missing .meta files"; "…: an orphan .meta warns and survives"; "…: a duplicate handle stays with the byte-smaller path and re-keys the other and its sub-assets"; "…: a corrupt .meta is never overwritten"; "…: an extension change keeps the handle"; "…: collisions under ProjectPathSet folding (Assets/A.lua vs assets/a.LUA, accented names that differ only in case) are rejected" (with a scan-level subcase that checks what the file system allows, so it never skips: with both spellings present, the byte-larger path is rejected with an Error; on a folding file system, one file registers and nothing collides); "…: a read-only scan writes nothing"; "…: an .mp3 registers as Other with a warning"; "…: a link or an invalid name under Assets/ is skipped with a warning" (3.amend-5, Q-b) | Robustness (`.meta`) |
 | `T/Unit/Asset/SubAssetMatchTests.cpp` | "SubAssets: reordered nodes keep every handle"; "…: a renamed mesh keeps its handle by index"; "…: reordered, uniquely named meshes keep their handles"; "…: duplicate names fall back to index"; "…: added and vanished entries are reported"; "…: first-import handles equal the section 2.2 example values"; "…: the salt skips taken values and every handle is at least FirstGenerated" (the reserved-value branch needs an FNV output below `0x10000`, about 2^-48, so no test reaches it and review covers it); "…: null, reserved and repeated recorded handles get first-import handles" | Sub-asset handle stability |
 | `T/Unit/Asset/CookKeyTests.cpp` | "CookKey: a fixed input matches the committed digest"; "CookKey: changes with source bytes, dependency bytes, a missing dependency, settings, importer version, format version, product type, product index and sub-asset table" (one subcase each); "CookKey: unchanged by path, .meta whitespace or CRLF" | Key sensitivity |
 | `T/Unit/Asset/GltfDependenciesTests.cpp` | "GltfDependencies: buffers then images, de-duplicated"; "…: rejects '..', absolute and https URIs"; "…: ignores data: URIs"; "…: rejects bad .glb chunk bounds"; "…: percent-decoding equals cgltf_decode_uri on a corpus" | Robustness (glTF) |
 | `T/Unit/Asset/CookedReaderTests.cpp` | "CookedReader: rejects bad magic, type, version, size and CRC"; "…: rejects truncation, an index >= VertexCount, an out-of-range submesh, a NaN position and an excess MipCount" | Robustness |
-| `T/Unit/Asset/AssetManagerTests.cpp` | "AssetManager: Get caches and type-checks"; "…: GetOrFallback returns Checker, Default and the empty mesh and logs once" (a warning for a missing product, one error for a ParseError product); "…: a failed load is attempted once until its file changes"; "…: listeners run only in DispatchChanges"; "…: ReleaseUnused drops only unheld entries"; "…: a source without a cook function reports 'not imported: run asset.refresh'"; "…: PakSource loads from AssetRegistry.json, and a corrupt pak gives errors" (rule F18 forbids `;` in a name); "…: polling sees a modified, a new and a deleted file and a racy-clean edit" (and a new file in a racily clean directory); "…: a detected change latches HasDetectedChanges and pauses polling until Refresh"; "…: a file moved with its .meta keeps its handle and is one Modified with its new path"; "…: GetCookDiagnostics keeps a failed cook's diagnostics until its source changes" | Robustness (pak), fallbacks |
+| `T/Unit/Asset/AssetManagerTests.cpp` | "AssetManager: Get caches and type-checks"; "…: GetOrFallback returns Checker, Default and the empty mesh and logs once" (a warning for a missing product, one error for a ParseError product); "…: a failed load is attempted once until its file changes"; "…: listeners run only in DispatchChanges"; "…: ReleaseUnused drops only unheld entries"; "…: a source without a cook function reports 'not imported: run asset.refresh'"; "…: PakSource loads from AssetRegistry.json, and a corrupt pak gives errors" (rule F18 forbids `;` in a name); "…: polling sees a modified, a new and a deleted file and a racy-clean edit" (and a new file in a racily clean directory); "…: a detected change latches HasDetectedChanges and pauses polling until Refresh"; "…: a file moved with its .meta keeps its handle and is one Modified with its new path"; "…: GetCookDiagnostics keeps a failed cook's diagnostics until its source changes"; "…: a font is served only while its bytes equal a validated digest" (3.amend-5, Q-c); "…: a missing Default font gives an empty font and one error" (Q-d) | Robustness (pak), fallbacks |
 | `T/Unit/Asset/BuiltinTests.cpp` | "BuiltinAssets: handles are unique and paths resolve"; "…: material colors and texture pixels equal the section 8 table"; per primitive "BuiltinGeometry: counts, normals, UVs and bounds equal the analytic reference"; "…: every face normal agrees with its vertex normals (outward, counter-clockwise)"; "…: tangents are orthogonal, w = +1 and within 1e-4 of MikkTSpace" (MikkTSpace runs on the mesh's own triangles; vertices with a degenerate UV mapping, at poles and seams, get the orthogonality, unit-length and w = +1 checks instead); "…: collider defaults match the primitive sizes" | Built-ins |
 | `T/Unit/Asset/MaterialAssetTests.cpp` | "MaterialAsset: defaults equal section 7.1"; "…: Roughness 1.5 fails with /Roughness"; "…: a texture path resolves and is written back as a handle"; "…: an sRGB texture in NormalTexture warns" | — |
-| `T/Unit/Tools/Import/GltfImporterTests.cpp` (3.2) | "GltfImporter: an unsupported extensionsRequired entry is an error at /extensionsRequired/0"; "…: an accessor whose count times stride overflows is an error, not a crash" (counts of 2^63 and more included, which cgltf's saturating parse reads as `LLONG_MAX`, Dependencies §6, and a count beyond `u32` on an accessor without a buffer view, §3.2); "…: data: URIs and GLB BIN chunks load"; "…: '../x.bin', absolute and https URIs are rejected"; "…: a file shorter than byteLength is an error"; "…: strips and fans equal the spec formulas"; "…: points and lines are dropped with a warning"; "…: missing normals give flat normals and ignore TANGENT"; "…: sparse and quantized attributes unpack"; "…: sparse indices are an error"; "…: Scale is baked into positions, translations, ranges and clips"; "…: unlit and emissive strength map to ShadingModel and EmissiveStrength"; "…: a skinned mesh imports in bind pose with a warning" | glTF suite |
-| `T/Unit/Tools/Import/GltfSampleTests.cpp` | "GltfSample: every TextureTransform slot's Offset, Rotation, Scale and TexCoord equal the file"; "GltfSample: NormalTangentMirror tangents generated with Always match the supplied ones (w per vertex, xyz within 1e-3)"; "GltfSample: LightsPunctual lights import with candela, cone angles and sRGB colors" (the spot light and its cone angles come from a synthetic glTF, since `LightsPunctualLamp` has only point lights); "GltfSample: EmissiveStrength values match" (each case reads its Khronos sample from `Vendor/GltfSampleAssets`); "GltfImporter: cameras map yfov, ymag, znear and an absent zfar as section 3.2" (synthetic; `Primary = false` is tested by Scene's model instantiation, WP 3.4) | glTF suite |
+| `T/Unit/Tools/Import/GltfImporterTests.cpp` (3.2) | "GltfImporter: an unsupported extensionsRequired entry is an error at /extensionsRequired/0"; "…: an accessor whose count times stride overflows is an error, not a crash" (counts of 2^63 and more included, which cgltf's saturating parse reads as `LLONG_MAX`, Dependencies §6, and a count beyond `u32` on an accessor without a buffer view, §3.2); "…: data: URIs and GLB BIN chunks load"; "…: '../x.bin', absolute and https URIs are rejected"; "…: a file shorter than byteLength is an error"; "…: strips and fans equal the spec formulas"; "…: points and lines are dropped with a warning"; "…: missing normals give flat normals and ignore TANGENT"; "…: sparse and quantized attributes unpack"; "…: sparse indices are an error"; "…: Scale is baked into positions, translations, ranges and clips"; "…: unlit and emissive strength map to ShadingModel and EmissiveStrength"; "…: a skinned mesh imports in bind pose with a warning"; "…: a primitive without a material gets the default material at DefaultMaterialIndex"; "…: a slot's texCoord, the transform's texCoord override and texCoord 2 map as section 3.2"; "…: node names that fail ValidateEntityName fall back with a warning"; "…: light colors, ranges and camera clips outside the component rules are clamped with warnings" (the last two 3.amend-5, Q-g) | glTF suite |
+| `T/Unit/Tools/Import/GltfSampleTests.cpp` | "GltfSample: every TextureTransform slot's Offset, Rotation, Scale and TexCoord equal the file"; "GltfSample: NormalTangentMirror tangents generated with Always match the supplied ones (w per vertex, xyz within 1e-3)"; "GltfSample: LightsPunctual lights import with candela, cone angles and sRGB colors" (the spot light and its cone angles come from a synthetic glTF, since `LightsPunctualLamp` has only point lights); "GltfSample: EmissiveStrength values match" (each case reads its Khronos sample from `Vendor/GltfSampleAssets`); "GltfImporter: cameras map yfov, ymag, znear and an absent zfar as section 3.2" (synthetic; `Primary = false` is tested by Scene's model instantiation, WP 3.4); "GltfSample: every material's factors, alpha mode, cutoff, sides and samplers equal the file"; "GltfSample: <Model> imports without an error and every product reads back" for each `<Model>` of AlphaBlendModeTest, EmissiveStrengthTest, LightsPunctualLamp, MetalRoughSpheres, NormalTangentMirrorTest, NormalTangentTest and TextureTransformTest (one case each, 3.amend-5) | glTF suite |
 | `T/Unit/Tools/Import/TangentTests.cpp` | "MikkTSpace: a unit quad gives tangent (1, 0, 0, +1)"; "…: re-welding restores the vertex count of a smooth sphere" | MikkTSpace quad |
-| `T/Unit/Tools/Import/ImageImporterTests.cpp` | "ImageImporter: gray and RGB expand to 4 channels"; "…: a 16-bit PNG stays 16-bit only when Linear"; "…: 16385 px fails before decoding"; "Mips: 3x3 odd-size weights equal the golden values"; "Mips: sRGB data is filtered in linear space"; "SRGBTables: equal double-precision pow" | Robustness (PNG) |
-| `T/Unit/Tools/Import/EnvironmentImporterTests.cpp` | "EnvironmentImporter: kloofendal cooks without Inf or NaN and clamps to 65,504"; "…: a zero exponent cooks to 0 and the largest RGBE value to 65,504" (the pinned stb_image decodes an RGBE component as (m + 0.5) × 2^(e − 136), and as 0 for e = 0, so no `.hdr` yields NaN, a negative value or Inf); "HalfFloat: every half round-trips and floats round to nearest even" (WP 3.2 tests its half-float conversion through its `Internal/` header, the NaN, negative and +Inf rules included; until then the skeleton runs through the public importer) | Kloofendal clamp, HDR robustness |
-| `T/Unit/Tools/Import/{AudioClip,Font,Script}ImporterTests.cpp` | Truncated WAV, OGG and FLAC are errors (fixtures from `Vendor/MiniaudioTestData/` and generated WAVs); the `.oxclip` length of `48000-stereo.ogg` equals a full decode in 48 kHz frames (Arch D59) and a zero-length clip is an error; Roboto and Cousine pass; a truncated table directory is an error; BOM, binary chunk and invalid UTF-8 | — |
-| `T/Unit/Tools/Cook/CookDeterminismTests.cpp` | "Cook: two cooks of every T/Data input are byte-identical"; "CookedWriters: each format round-trips through its reader"; "CookedWriters: a one-triangle mesh equals its golden bytes" | Cook determinism |
-| `T/Unit/Tools/Cook/AssetCookerTests.cpp` | "AssetCooker: products are published once and existing entries kept"; "…: a failed import publishes nothing and leaves the .meta untouched"; "…: the sub-asset table is rewritten only when it changes"; "…: a corrupt entry is re-cooked" (subcases: an entry that passes its check is kept without a byte comparison, one that fails it is replaced with one Warning, and an unreadable one is an Error and stays); "…: a failed commit or .meta write fails the cook and keeps the entries already committed"; "…: a source with 300 products cooks all-or-nothing below an open-file limit of 128" (both under decision R-a) | — |
-| `T/Unit/Tools/Cook/OnyxCookerTests.cpp` | "OnyxCooker: cooks a glTF and lists its sub-assets and handles"; "…: an unknown flag exits 2"; "…: an import error exits 1" | Verification command |
+| `T/Unit/Tools/Import/ImageImporterTests.cpp` | "ImageImporter: gray and RGB expand to 4 channels"; "…: a 16-bit PNG stays 16-bit only when Linear"; "…: 16385 px fails before decoding"; "Mips: 3x3 odd-size weights equal the golden values"; "Mips: sRGB data is filtered in linear space"; "SRGBTables: equal double-precision pow"; "ImageImporter: a PNG with a damaged chunk is an error, never a crash" | Robustness (PNG) |
+| `T/Unit/Tools/Import/EnvironmentImporterTests.cpp` | "EnvironmentImporter: kloofendal cooks without Inf or NaN and clamps to 65,504"; "…: a zero exponent cooks to 0 and the largest RGBE value to 65,504" (the pinned stb_image decodes an RGBE component as (m + 0.5) × 2^(e − 136), and as 0 for e = 0, so no `.hdr` yields NaN, a negative value or Inf); "HalfFloat: every half round-trips and floats round to nearest even" (WP 3.2 tests its half-float conversion through its `Internal/` header, the NaN, negative and +Inf rules included; until then the skeleton runs through the public importer); "HalfFloat: NaN and negative values become 0 and values above 65,504 or +Inf become 65,504" (through the `Internal/` header) | Kloofendal clamp, HDR robustness |
+| `T/Unit/Tools/Import/{AudioClip,Font,Script}ImporterTests.cpp` | "AudioClipImporter: truncated WAV, Ogg Vorbis and FLAC files are errors" (fixtures from `Vendor/MiniaudioTestData/` and generated WAVs); "…: a total-0 FLAC with a frame that fails its CRC is an error" (a damaged first frame and a damaged last frame, §3.3; 3.amend-5, Q-h, Q-t); "…: the length of 48000-stereo.ogg equals a full decode in 48 kHz frames" (Arch D59); "…: a clip without frames is an error"; "…: the product is the probe's clip info and an info diagnostic reports it"; "…: a clip longer than 300 s warns unless it streams"; "FontImporter: Roboto and Cousine pass without a product"; "…: a truncated or inconsistent table directory is an error"; "…: a collection passes with a warning that only face 0 is used"; "ScriptImporter: UTF-8 text passes with or without a byte order mark and cooks nothing"; "…: a binary chunk is an error"; "…: invalid UTF-8 is an error"; "…: a file above MaxScriptFileSize is an error" | — |
+| `T/Unit/Audio/AudioClipProbeTests.cpp` (3.2, `TEST_SUITE("Audio")`; `ProbeAudioClip` lives in Audio) | "AudioClipProbe: WAV, FLAC and Ogg Vorbis report channels, rate and every frame" (a FLAC without a STREAMINFO total counts the same frames); "…: truncated and unrecognized data are ParseError"; "…: LengthFrames is ceil(SourceFrames times 48000 / SourceRate)"; "…: a clip without frames is ParseError" | — |
+| `T/Unit/Tools/Cook/CookDeterminismTests.cpp` | "Cook: two cooks of every T/Data input are byte-identical"; "CookedWriters: each format round-trips through its reader"; "CookedWriters: a one-triangle mesh equals its golden bytes"; "CookedWriters: data that its reader would refuse is InvalidArgument" | Cook determinism |
+| `T/Unit/Tools/Cook/AssetCookerTests.cpp` | "AssetCooker: products are published once and existing entries kept"; "…: a failed import publishes nothing and leaves the .meta untouched"; "…: the sub-asset table is rewritten only when it changes"; "…: a corrupt entry is re-cooked" (subcases: an entry that passes its check is kept without a byte comparison, one that fails it is replaced with one Warning, and an unreadable one is an Error and stays); "…: a failed commit or .meta write fails the cook and keeps the entries already committed"; "…: a source with 300 products cooks all-or-nothing below an open-file limit of 128" (both under decision R-a); "…: re-importing a glTF with reordered nodes and meshes keeps the recorded sub-asset handles" | Sub-asset handle stability |
+| `T/Unit/Tools/Cook/OnyxCookerTests.cpp` | "OnyxCooker: cooks a glTF and lists its sub-assets and handles"; "…: an unknown flag exits 2"; "…: an import error exits 1"; "…: --meta applies its settings and recorded sub-asset handles"; "…: a missing output directory is created and the report is printed on stdout" (a `CookReport` document, 3.amend-5, Q-e) | Verification command |
 | `T/Unit/Tools/Import/CorpusTests.cpp` | "Corpus: every file in T/Data/{Gltf,Textures,HDR,Audio,Fonts}/Corrupt/ yields diagnostics, never a crash" | Robustness under ASan |
-| `T/Unit/Tools/Cook/EngineResourceTests.cpp` | "EngineResources: two cooks of each HDRI equal each other and <bin>/Resources" | Engine resources |
+| `T/Unit/Tools/Cook/EngineResourceTests.cpp` | "EngineResources: two cooks of each HDRI equal each other and <bin>/Resources"; "…: the engine fonts are the pinned Dear ImGui fonts" | Engine resources |
 
 Later: Phase 4 scenario `Tests/Scenarios/AssetImport.jsonl` (import, refresh, settings, sub-asset paths); Phase 6
 goldens TextureTransformTest, NormalTangentMirrorTest, AlphaBlendModeTest, EmissiveStrengthTest, MetalRoughSpheres.
@@ -783,7 +814,7 @@ goldens TextureTransformTest, NormalTangentMirrorTest, AlphaBlendModeTest, Emiss
 | The cache grows without bound | `asset.clear_cache` is always safe; a garbage collector is v1.x |
 | Hashing every source at the first refresh of a large project | Memoized per session by (path, size, mtime); measured in the Phase 4 scenarios |
 | Synchronous cooks freeze the GUI (Arch §18) | Progress overlay; pure importers make a worker a v1.x change behind `AssetCooker` |
-| Malformed fonts crash stb_truetype | Trusted fonts only plus the A13 checks; no fuzzing promise for stb_truetype itself |
+| Malformed fonts crash stb_truetype | Trusted fonts only plus the A13 checks; the editor serves a font only while its bytes equal a validated digest (§6); the player running a project directory serves fonts unvalidated, bounded by `MaxFontFileSize`, relying on the editor's validation, and exports carry fonts validated at import; no fuzzing promise for stb_truetype itself |
 | glTF edge cases: a KHR_texture_transform rotation on a normal map is not compensated in tangents; Euler conversion near ±90° pitch; skewed matrices | Warnings; the spec ("texture coordinates associated with the normal texture") and the Khronos sample renderer do the same for the first |
 | Box-filtered mips thin out cut-out edges | Alpha-to-coverage for Mask (Rendering §7); a coverage-preserving option is v1.x |
 | Cooked bytes differ across environments | Promised identical only within one environment (Arch §14, D94); caches and paks are never shared across platforms |

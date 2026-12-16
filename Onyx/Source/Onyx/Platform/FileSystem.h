@@ -156,28 +156,38 @@ namespace Onyx {
 	std::string_view GetStem(std::string_view path);
 
 	// Writes one file atomically in steps (Core.md §3.1): Create opens a temporary file beside path as WriteFileAtomic
-	// does, Write appends to it, and Commit flushes it, renames it over path and makes the rename durable. Destroyed
-	// before Commit has renamed the temporary file, it removes that file, so path keeps its old bytes. One owning
-	// thread.
+	// does, Write appends to it, the optional Close runs the Flush step early and closes the temporary file, which
+	// stays for Commit, and Commit runs the steps that remain: it flushes the file unless Close did, renames it over
+	// path and makes the rename durable. A caller that stages many files before it commits them (AssetCooker) closes
+	// each once it is written, so it holds one open at a time. Destroyed before Commit has renamed the temporary file,
+	// open or closed, it removes that file, so path keeps its old bytes. One owning thread.
 	class AtomicFileWriter
 	{
 	public:
 		// Creates the temporary file; the parent directory of path must exist
 		static Result<Scope<AtomicFileWriter>> Create(
 			std::string_view path, FilePermissions permissions = FilePermissions::Default);
-		// Removes the temporary file unless Commit has renamed it
+		// Removes the temporary file unless Commit has renamed it, after Close too
 		~AtomicFileWriter();
 
 		AtomicFileWriter(const AtomicFileWriter&) = delete;
 		AtomicFileWriter& operator=(const AtomicFileWriter&) = delete;
 
-		// Appends data to the temporary file. After any failure, Write and Commit return that first error, and
-		// destroying the writer removes the temporary file unless Commit has renamed it.
+		// Appends data to the temporary file; asserts that neither Close nor Commit has been called. After any failure,
+		// Write, Close and Commit return that first error, and destroying the writer removes the temporary file unless
+		// Commit has renamed it.
 		Result<void> Write(std::span<const std::byte> data);
-		// Flushes, replaces path as WriteFileAtomic does (a reader that holds path keeps the old file; the Windows
-		// retries) and makes the rename durable; called at most once (asserted). A failure before the rename leaves
-		// path untouched; when only making the rename durable fails, path already holds the new bytes and the error is
-		// returned.
+		// Runs the Flush step now (the fault hook's Flush step, then the data flushed to the device: fsync,
+		// FlushFileBuffers) and closes the temporary file, which stays beside path for Commit; Commit then runs only
+		// the Replace and SyncDirectory steps. Called at most once and before Commit (both asserted). After Close the
+		// writer holds no open file, whatever Close returns: a failure, the Flush step's IOError or the first error of
+		// an earlier Write, which Close returns, also removes the temporary file, so path keeps its old bytes, and
+		// Commit returns that error.
+		Result<void> Close();
+		// Flushes unless Close did, replaces path as WriteFileAtomic does (a reader that holds path keeps the old file;
+		// the Windows retries) and makes the rename durable; called at most once (asserted). A failure before the
+		// rename removes the temporary file and leaves path untouched; when only making the rename durable fails, path
+		// already holds the new bytes and the error is returned.
 		Result<void> Commit();
 
 		// The target path
@@ -265,8 +275,9 @@ namespace Onyx {
 #ifndef OX_DIST
 	namespace Detail {
 
-		// The steps of every atomic write (WriteFileAtomic, AtomicFileWriter, Copy), in order. SyncDirectory makes the
-		// rename durable; on Windows, whose Replace writes through, it does nothing.
+		// The steps of every atomic write (WriteFileAtomic, AtomicFileWriter, Copy), in order; AtomicFileWriter::Close
+		// runs the Flush step before Commit runs the others. SyncDirectory makes the rename durable; on Windows, whose
+		// Replace writes through, it does nothing.
 		enum class AtomicWriteStep : uint8_t
 		{
 			Create = 0,

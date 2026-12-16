@@ -255,6 +255,116 @@ namespace Onyx {
 			REQUIRE(modelLight.has_value());
 			CHECK(MapModelPointLight(modelLight.value_or(ModelLight())).Range == 12.0f);
 		}
+
+		TEST_CASE(
+			"ModelInstantiation: invalid names become Node <i> and out-of-range lights and cameras are clamped with "
+			"warnings"
+			* OX_TEST_PENDING("3.4"))
+		{
+			// An .oxmodel is data that its reader checks for structure only, so instantiation checks each record again
+			// and never asserts (Scene.md section 8): a name that ValidateEntityName rejects becomes "Node <i>", i
+			// being the node's index in ModelData, and each record outside the component rules is clamped as the
+			// importer clamps it (Assets.md section 3.2), with one warning naming its node
+			ModelData model;
+			model.Name = "Scene 0";
+			ModelNode lamp = MakeNode("Lamp", std::nullopt);
+			lamp.Light = ModelLight{
+				.Type = ModelLightType::Point, .Color = { 2.0f, -1.0f, 0.5f }, .Intensity = 400.0f, .Range = -1.0f
+			};
+			model.Nodes.push_back(std::move(lamp));
+			model.Nodes.push_back(MakeNode("", 0));
+			model.Nodes.push_back(MakeNode("Tab\tName", std::nullopt));
+			ModelNode eye = MakeNode("Eye", std::nullopt);
+			eye.Camera = ModelCamera{ .Projection = CameraProjection::Perspective,
+				.VerticalFieldOfView = 200.0f,
+				.NearClip = 1.0e35f,
+				.FarClip = 5.0f };
+			model.Nodes.push_back(std::move(eye));
+			ModelNode spot = MakeNode("Spot", std::nullopt);
+			spot.Light = ModelLight{ .Type = ModelLightType::Spot,
+				.Intensity = 2.0e7f,
+				.Range = 10.0f,
+				.InnerConeAngle = 100.0f,
+				.OuterConeAngle = 120.0f };
+			model.Nodes.push_back(std::move(spot));
+			model.Nodes.push_back(MakeNode(std::string(257, 'x'), std::nullopt));
+			ModelNode sun = MakeNode("Sun", std::nullopt);
+			sun.Light = ModelLight{ .Type = ModelLightType::Directional, .Intensity = -5.0f };
+			model.Nodes.push_back(std::move(sun));
+			ModelNode calm = MakeNode("Calm", std::nullopt);
+			calm.Light =
+				ModelLight{ .Type = ModelLightType::Point, .Color = { 0.5f, 0.5f, 0.5f }, .Intensity = 100.0f };
+			model.Nodes.push_back(std::move(calm));
+
+			Scene scene("Main");
+			CreationObserver observer;
+			scene.SetObserver(&observer);
+			UUIDGenerator generator(Random(1234).GetState());
+			InstantiateOptions options;
+			options.Generator = &generator;
+			Entity root;
+			{
+				Testing::LogCapture capture;
+				capture.Expect(LogLevel::Warning, "Lamp");
+				capture.Expect(LogLevel::Warning, "Eye");
+				capture.Expect(LogLevel::Warning, "Spot");
+				capture.Expect(LogLevel::Warning, "Sun");
+				root = scene.InstantiateModel(model, "Ship", Entity(), options);
+			}
+			scene.SetObserver(nullptr);
+			REQUIRE(root.IsValid());
+			CHECK(observer.GetCreations()
+				== std::vector<std::vector<std::string>>{
+					{ "Ship", "Lamp", "Node 1", "Node 2", "Eye", "Spot", "Node 5", "Sun", "Calm" } });
+
+			const std::vector<Entity> nodes = scene.GetChildren(root);
+			REQUIRE(GetNames(nodes)
+				== std::vector<std::string>{ "Lamp", "Node 2", "Eye", "Spot", "Node 5", "Sun", "Calm" });
+			// Color per channel to [0, 1], and a Range that is not positive replaced by sqrt(400 cd / 0.01 lx) = 200 m
+			const PointLightComponent& lampLight = nodes[0].GetComponent<PointLightComponent>();
+			CHECK(lampLight.Color == glm::vec3(1.0f, 0.0f, 0.5f));
+			CHECK(lampLight.Intensity == 400.0f);
+			CHECK(lampLight.Range == doctest::Approx(200.0));
+			// The vertical field of view to [1, 179] deg, NearClip to at most 1e30 m, and a FarClip that is not above
+			// NearClip replaced by max(1000, 1000 x NearClip)
+			const CameraComponent& eyeCamera = nodes[2].GetComponent<CameraComponent>();
+			CHECK(eyeCamera.VerticalFieldOfView == 179.0f);
+			CHECK(eyeCamera.NearClip == 1.0e30f);
+			CHECK(eyeCamera.FarClip == doctest::Approx(1.0e33).epsilon(1.0e-6));
+			CHECK_FALSE(eyeCamera.Primary);
+			// Intensity to [0, 1e7] cd, OuterConeAngle to [1, 89] deg and InnerConeAngle to [0, OuterConeAngle - 1]
+			const SpotLightComponent& spotLight = nodes[3].GetComponent<SpotLightComponent>();
+			CHECK(spotLight.Intensity == 1.0e7f);
+			CHECK(spotLight.Range == 10.0f);
+			CHECK(spotLight.OuterConeAngle == 89.0f);
+			CHECK(spotLight.InnerConeAngle == 88.0f);
+			// Intensity to [0, 1e6] lux
+			CHECK(nodes[5].GetComponent<DirectionalLightComponent>().Intensity == 0.0f);
+			// A valid record is copied as it is
+			const PointLightComponent& calmLight = nodes[6].GetComponent<PointLightComponent>();
+			CHECK(calmLight.Color == glm::vec3(0.5f));
+			CHECK(calmLight.Intensity == 100.0f);
+			CHECK(calmLight.Range == 10.0f);
+
+			// The per-record predicates behind the warnings
+			for (const size_t index : { size_t{ 0 }, size_t{ 4 }, size_t{ 6 } })
+			{
+				CAPTURE(index);
+				const std::optional<ModelLight>& light = model.Nodes[index].Light;
+				REQUIRE(light.has_value());
+				CHECK(IsModelLightClamped(light.value_or(ModelLight())));
+			}
+			const std::optional<ModelLight>& calmRecord = model.Nodes[7].Light;
+			REQUIRE(calmRecord.has_value());
+			CHECK_FALSE(IsModelLightClamped(calmRecord.value_or(ModelLight())));
+			const std::optional<ModelCamera>& eyeRecord = model.Nodes[3].Camera;
+			REQUIRE(eyeRecord.has_value());
+			CHECK(IsModelCameraClamped(eyeRecord.value_or(ModelCamera())));
+			CHECK_FALSE(IsModelCameraClamped(ModelCamera()));
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
 	}
 
 }

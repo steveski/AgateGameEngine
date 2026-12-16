@@ -434,7 +434,8 @@ namespace Onyx::Testing {
 			CAPTURE(run.Stderr);
 			CHECK(Contains(run.Stderr, "[critical] Assertion 'IsInsideDoctestCase()' failed at "));
 #if defined(_WIN32)
-			// abort() without its message and fault report raises SIGABRT, whose default action exits with code 3
+			// abort() without its message and fault report, and with no SIGABRT handler (doctest sets one only inside a
+			// case), ends the process with _exit(3)
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
 			CHECK(run.Exit.Code == 3);
 #else

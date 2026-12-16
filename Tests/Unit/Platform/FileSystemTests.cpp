@@ -23,6 +23,7 @@
 #include <aclapi.h>
 #else
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -268,6 +269,72 @@ namespace Onyx {
 		{
 			return step == Detail::AtomicWriteStep::SyncDirectory ? "new contents" : "old contents";
 		}
+
+		// The names of the steps that atomic writes ran while a ScopedStepRecorder lives, in order
+		std::vector<std::string> s_RecordedSteps;
+
+		bool RecordStep(Detail::AtomicWriteStep step)
+		{
+			s_RecordedSteps.emplace_back(GetStepName(step));
+			return false;
+		}
+
+		// Records the steps of every atomic write while it lives and fails none of them
+		class ScopedStepRecorder
+		{
+		public:
+			ScopedStepRecorder()
+			{
+				s_RecordedSteps.clear();
+				Detail::SetAtomicWriteFaultHook(&RecordStep);
+			}
+			~ScopedStepRecorder() { Detail::SetAtomicWriteFaultHook(nullptr); }
+
+			ScopedStepRecorder(const ScopedStepRecorder&) = delete;
+			ScopedStepRecorder& operator=(const ScopedStepRecorder&) = delete;
+
+			// The step names recorded so far, in order
+			const std::vector<std::string>& GetSteps() const { return s_RecordedSteps; }
+		};
+
+		// The paths of the temporary files that atomic writes of File.txt left in directory, empty when the directory
+		// cannot be listed; it never throws, so a CHECK may compare it
+		std::vector<std::string> FindTemporaryFiles(std::string_view directory)
+		{
+			std::vector<std::string> paths;
+			for (const std::string& name : ListPaths(directory))
+			{
+				if (name.starts_with(".File.txt.") && name.ends_with(".tmp"))
+					paths.push_back(JoinPath(directory, name));
+			}
+			return paths;
+		}
+
+#if !defined(_WIN32)
+		// Lowers this process's soft limit of open files to at most limit while it lives (POSIX RLIMIT_NOFILE; the hard
+		// limit stays), so a writer that keeps its file open after AtomicFileWriter::Close fails visibly
+		class ScopedOpenFileLimit
+		{
+		public:
+			explicit ScopedOpenFileLimit(rlim_t limit)
+			{
+				REQUIRE(::getrlimit(RLIMIT_NOFILE, &m_Previous) == 0);
+				rlimit lowered = m_Previous;
+				lowered.rlim_cur = std::min(limit, m_Previous.rlim_cur);
+				REQUIRE(::setrlimit(RLIMIT_NOFILE, &lowered) == 0);
+			}
+			~ScopedOpenFileLimit()
+			{
+				if (::setrlimit(RLIMIT_NOFILE, &m_Previous) != 0)
+					Testing::Detail::ReportFailure("ScopedOpenFileLimit could not restore the open-file limit");
+			}
+
+			ScopedOpenFileLimit(const ScopedOpenFileLimit&) = delete;
+			ScopedOpenFileLimit& operator=(const ScopedOpenFileLimit&) = delete;
+		private:
+			rlimit m_Previous = {};
+		};
+#endif
 
 		// Symbolic links, which only tests create (an absolute or relative target, as stored)
 		bool CreateSymlink(const std::string& target, const std::string& link, [[maybe_unused]] bool isDirectory)
@@ -834,6 +901,167 @@ namespace Onyx {
 				WriteText(path, "later contents");
 				CHECK(ReadText(path) == "later contents");
 			}
+		}
+
+		TEST_CASE("FileSystem: AtomicFileWriter::Close releases the file and Commit still publishes")
+		{
+			const Testing::TempDirectory directory;
+			const std::string path = JoinPath(directory.GetPath(), "File.txt");
+			WriteText(path, "old contents");
+			{
+				const ScopedStepRecorder recorder;
+				Result<Scope<AtomicFileWriter>> writer = AtomicFileWriter::Create(path);
+				REQUIRE_MESSAGE(writer.IsOk(), DescribeError(writer));
+				AtomicFileWriter& streamer = *writer.GetValue();
+				REQUIRE(streamer.Write(AsBytes("new ")).IsOk());
+				REQUIRE(streamer.Write(AsBytes("contents")).IsOk());
+				const Result<void> closed = streamer.Close();
+				REQUIRE_MESSAGE(closed.IsOk(), DescribeError(closed));
+				// Close runs the Flush step, and the closed temporary file waits beside the unchanged target
+				CHECK(recorder.GetSteps() == std::vector<std::string>{ "Create", "Write", "Write", "Flush" });
+				const std::vector<std::string> temporaryFiles = FindTemporaryFiles(directory.GetPath());
+				REQUIRE(temporaryFiles.size() == 1);
+				CHECK(ReadText(temporaryFiles[0]) == "new contents");
+				CHECK(ReadText(path) == "old contents");
+#if defined(_WIN32)
+				// No handle of the writer is left: an exclusive open would fail with a sharing violation otherwise
+				{
+					FileHolder exclusive(temporaryFiles[0]);
+				}
+#endif
+				// Writing after Close and closing twice are programmer errors, which leave the writer as it was
+				CHECK_THROWS_AS(static_cast<void>(streamer.Write(AsBytes("more"))), Testing::AssertionFailure);
+				CHECK_THROWS_AS(static_cast<void>(streamer.Close()), Testing::AssertionFailure);
+
+				// Commit after Close runs only the Replace and SyncDirectory steps
+				const Result<void> committed = streamer.Commit();
+				CHECK_MESSAGE(committed.IsOk(), DescribeError(committed));
+				CHECK(recorder.GetSteps()
+					== std::vector<std::string>{ "Create", "Write", "Write", "Flush", "Replace", "SyncDirectory" });
+				// Close after Commit is a programmer error too
+				CHECK_THROWS_AS(static_cast<void>(streamer.Close()), Testing::AssertionFailure);
+			}
+			CHECK(ReadText(path) == "new contents");
+			CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "File.txt" });
+
+			// A closed writer holds no open file, so a caller that stages many files before it commits them holds one
+			// open at a time: 200 staged files fit below a soft limit of 128 open files. Windows sets no such limit on
+			// Win32 handles, so only POSIX lowers it; on Windows the exclusive open above proves the release.
+			constexpr uint32_t StagedFileCount = 200;
+			constexpr size_t OpenFileLimit = 128;
+			static_assert(StagedFileCount > OpenFileLimit);
+			const std::string stagedDirectory = JoinPath(directory.GetPath(), "Staged");
+			RequireDirectories(stagedDirectory);
+			std::vector<Scope<AtomicFileWriter>> writers;
+			{
+#if !defined(_WIN32)
+				const ScopedOpenFileLimit limit(static_cast<rlim_t>(OpenFileLimit));
+#endif
+				for (uint32_t index = 0; index < StagedFileCount; ++index)
+				{
+					Result<Scope<AtomicFileWriter>> writer =
+						AtomicFileWriter::Create(JoinPath(stagedDirectory, fmt::format("File{}.txt", index)));
+					REQUIRE_MESSAGE(writer.IsOk(), DescribeError(writer));
+					REQUIRE(writer.GetValue()->Write(AsBytes(fmt::format("contents {}", index))).IsOk());
+					const Result<void> closed = writer.GetValue()->Close();
+					REQUIRE_MESSAGE(closed.IsOk(), DescribeError(closed));
+					writers.push_back(std::move(writer.GetValue()));
+				}
+				for (const Scope<AtomicFileWriter>& writer : writers)
+				{
+					const Result<void> committed = writer->Commit();
+					REQUIRE_MESSAGE(committed.IsOk(), DescribeError(committed));
+				}
+			}
+			writers.clear();
+			const std::vector<std::string> published = ListPaths(stagedDirectory);
+			CHECK(published.size() == StagedFileCount);
+			for (uint32_t index = 0; index < StagedFileCount; ++index)
+			{
+				const std::string name = fmt::format("File{}.txt", index);
+				CHECK(std::ranges::find(published, name) != published.end());
+				CHECK(ReadText(JoinPath(stagedDirectory, name)) == fmt::format("contents {}", index));
+			}
+		}
+
+		TEST_CASE("FileSystem: a failed step of a closed AtomicFileWriter leaves the old file and no temporary file")
+		{
+			// Close runs the Flush step and Commit the Replace and SyncDirectory steps: the old bytes stay until the
+			// rename, and every failure leaves no temporary file behind, a failure of Close at once
+			for (const Detail::AtomicWriteStep step : AtomicWriteSteps)
+			{
+				INFO(GetStepName(step));
+				const Testing::TempDirectory directory;
+				const std::string path = JoinPath(directory.GetPath(), "File.txt");
+				WriteText(path, "old contents");
+				{
+					const ScopedStepFailure failure(step);
+					Result<Scope<AtomicFileWriter>> writer = AtomicFileWriter::Create(path);
+					if (step == Detail::AtomicWriteStep::Create)
+					{
+						CHECK(GetErrorCode(writer) == ErrorCode::IOError);
+					}
+					else
+					{
+						REQUIRE(writer.IsOk());
+						AtomicFileWriter& streamer = *writer.GetValue();
+						const Result<void> written = streamer.Write(AsBytes("new contents"));
+						CHECK(written.IsOk() == (step != Detail::AtomicWriteStep::Write));
+						const Result<void> closed = streamer.Close();
+						const bool failsBeforeCommit =
+							step == Detail::AtomicWriteStep::Write || step == Detail::AtomicWriteStep::Flush;
+						CHECK(closed.IsOk() == !failsBeforeCommit);
+						CHECK(CountTemporaryFiles(directory.GetPath()) == (failsBeforeCommit ? 0u : 1u));
+						const Result<void> committed = streamer.Commit();
+						REQUIRE_FALSE(committed.IsOk());
+						CHECK(committed.GetError().Code == ErrorCode::IOError);
+						CHECK(committed.GetError().Message.find(fmt::format("the {} step", GetStepName(step)))
+							!= std::string::npos);
+						// After a failure every later call returns that first error
+						if (failsBeforeCommit)
+						{
+							REQUIRE_FALSE(closed.IsOk());
+							CHECK(closed.GetError().Message == committed.GetError().Message);
+						}
+					}
+				}
+				CHECK(ReadText(path) == GetContentsAfterFailure(step));
+				CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "File.txt" });
+			}
+		}
+
+		TEST_CASE("FileSystem: a closed AtomicFileWriter destroyed before Commit removes its temporary file")
+		{
+			// As an open one does (Design/Core.md §3.1): a failed cook discards its closed, staged products this way
+			// (OnyxTools/Cook/AssetCooker.h)
+			const Testing::TempDirectory directory;
+			const std::string path = JoinPath(directory.GetPath(), "File.txt");
+			WriteText(path, "old contents");
+			{
+				Result<Scope<AtomicFileWriter>> writer = AtomicFileWriter::Create(path);
+				REQUIRE_MESSAGE(writer.IsOk(), DescribeError(writer));
+				REQUIRE(writer.GetValue()->Write(AsBytes("new contents")).IsOk());
+				const Result<void> closed = writer.GetValue()->Close();
+				REQUIRE_MESSAGE(closed.IsOk(), DescribeError(closed));
+				CHECK(CountTemporaryFiles(directory.GetPath()) == 1u);
+			}
+			CHECK(ReadText(path) == "old contents");
+			CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "File.txt" });
+
+			// A new target is not created either, and a writer closed without a byte written leaves nothing
+			const std::string newPath = JoinPath(directory.GetPath(), "New.txt");
+			{
+				Result<Scope<AtomicFileWriter>> written = AtomicFileWriter::Create(newPath);
+				REQUIRE_MESSAGE(written.IsOk(), DescribeError(written));
+				REQUIRE(written.GetValue()->Write(AsBytes("new contents")).IsOk());
+				REQUIRE(written.GetValue()->Close().IsOk());
+				Result<Scope<AtomicFileWriter>> empty = AtomicFileWriter::Create(newPath);
+				REQUIRE_MESSAGE(empty.IsOk(), DescribeError(empty));
+				REQUIRE(empty.GetValue()->Close().IsOk());
+				CHECK(ListPaths(directory.GetPath()).size() == 3u);
+			}
+			CHECK_FALSE(FileSystem::Exists(newPath));
+			CHECK(ListPaths(directory.GetPath()) == std::vector<std::string>{ "File.txt" });
 		}
 
 		TEST_CASE("FileSystem: listings are sorted and symlinks never followed")

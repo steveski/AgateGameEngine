@@ -692,6 +692,125 @@ namespace Onyx {
 			CHECK(model.Nodes[1].Name == "Bone");
 			CHECK(model.Nodes[1].Parent == std::optional<uint32_t>(0));
 		}
+
+		TEST_CASE(
+			"GltfImporter: node names that fail ValidateEntityName fall back with a warning" * OX_TEST_PENDING("3.2"))
+		{
+			// Assets.md section 3.2: a node's name is the first of its own name, its mesh's name and "Node <i>" that
+			// Scene::ValidateEntityName accepts (1 to 256 code points of UTF-8 without a control character), i being
+			// the node's index in ModelData::Nodes, which lists the nodes in pre-order; each candidate that it rejects
+			// is skipped with one warning at its pointer. glTF node 4 is a child of node 0, so the ModelData and glTF
+			// indices differ.
+			Testing::GltfDocument document = MakeTriangleDocument();
+			const uint32_t controlMesh = document.AddMesh(AddTrianglePrimitive(document), "Mesh\x7F"); // U+007F, Cc
+			const std::string longName(257, 'x');
+			std::string longestName;
+			for (uint32_t count = 0; count < 256; ++count)
+				longestName += "\xC3\xA9"; // U+00E9: 256 code points in 512 bytes
+			document.AddNode(JSON{ { "name", longName } });
+			document.AddNode(JSON{ { "name", longestName } });
+			document.AddNode(JSON::object());
+			const uint32_t child = document.AddNode(JSON{ { "mesh", controlMesh } }, false);
+			JSON& json = document.GetJSON();
+			json["nodes"][0]["name"] = "Tab\tName";
+			json["nodes"][0]["children"] = JSON::array({ child });
+
+			const Testing::ImportCapture capture = ImportModel(document.ToGltf());
+			REQUIRE(capture.Succeeded);
+			const ModelData model = Testing::ReadModelProduct(capture);
+			REQUIRE(model.Nodes.size() == 5);
+			// Pre-order: glTF node 0, its child glTF node 4, then the roots glTF 1, 2 and 3
+			CHECK(model.Nodes[1].Parent == std::optional<uint32_t>(0));
+			CHECK(model.Nodes[0].Name == "Triangle");  // A tab in its own name: its mesh's name
+			CHECK(model.Nodes[1].Name == "Node 1");    // No name, and its mesh's name holds U+007F
+			CHECK(model.Nodes[2].Name == "Node 2");    // 257 code points and no mesh
+			CHECK(model.Nodes[3].Name == longestName); // 256 code points pass
+			CHECK(model.Nodes[4].Name == "Node 4");    // No name and no mesh: nothing to warn about
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/nodes/0/name") != nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/meshes/1/name") != nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/nodes/1/name") != nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/nodes/2") == nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/nodes/3") == nullptr);
+			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Error) == nullptr);
+		}
+
+		TEST_CASE("GltfImporter: light colors, ranges and camera clips outside the component rules are clamped with "
+				  "warnings"
+			* OX_TEST_PENDING("3.2"))
+		{
+			// Section 3.2 makes every value one that its component accepts, with one warning at each replaced field: a
+			// light color clamped to [0, 1] per channel before the OETF, a range that is not positive and finite
+			// replaced by the default max(sqrt(intensity / 0.01 lx), 0.1), a NearClip clamped to at most 1e30 m and a
+			// FarClip that is not above NearClip replaced by max(1000, 1000 x NearClip)
+			JSON lights = JSON::array();
+			lights.push_back(JSON{ { "color", JSON::array({ 2.0, -0.5, 0.5 }) }, { "intensity", 100.0 },
+				{ "range", 8.0 }, { "type", "point" } });
+			lights.push_back(JSON{ { "intensity", 100.0 }, { "range", 0.0 }, { "type", "point" } });
+			lights.push_back(JSON{ { "intensity", 100.0 }, { "range", -5.0 }, { "type", "point" } });
+			constexpr uint32_t LightCount = 3;
+			Testing::GltfDocument document;
+			document.GetJSON()["extensionsUsed"] = JSON::array({ "KHR_lights_punctual" });
+			document.GetJSON()["extensions"]["KHR_lights_punctual"]["lights"] = std::move(lights);
+			for (uint32_t light = 0; light < LightCount; ++light)
+			{
+				const JSON extensions = { { "KHR_lights_punctual", { { "light", light } } } };
+				document.AddNode(JSON{ { "extensions", extensions }, { "name", "Light " + std::to_string(light) } });
+			}
+			// A znear beyond 1e30 m without zfar, a zfar below znear, and an orthographic zfar equal to znear
+			const JSON distant = { { "yfov", 0.8 }, { "znear", 1.0e35 } };
+			const JSON inverted = { { "yfov", 0.8 }, { "zfar", 5.0 }, { "znear", 10.0 } };
+			const JSON flat = { { "xmag", 1.0 }, { "ymag", 1.0 }, { "zfar", 2.0 }, { "znear", 2.0 } };
+			document.GetJSON()["cameras"] = JSON::array({ JSON{ { "perspective", distant }, { "type", "perspective" } },
+				JSON{ { "perspective", inverted }, { "type", "perspective" } },
+				JSON{ { "orthographic", flat }, { "type", "orthographic" } } });
+			constexpr uint32_t CameraCount = 3;
+			for (uint32_t camera = 0; camera < CameraCount; ++camera)
+				document.AddNode(JSON{ { "camera", camera }, { "name", "Camera " + std::to_string(camera) } });
+
+			const Testing::ImportCapture capture = ImportModel(document.ToGltf());
+			REQUIRE(capture.Succeeded);
+			const ModelData model = Testing::ReadModelProduct(capture);
+			REQUIRE(model.Nodes.size() == LightCount + CameraCount);
+
+			// The color is clamped, then encoded; its valid range stays
+			REQUIRE(model.Nodes[0].Light.has_value());
+			const ModelLight tinted = model.Nodes[0].Light.value_or(ModelLight{});
+			CHECK(Testing::IsNear(tinted.Color, Testing::EncodeSRGB(glm::dvec3(1.0, 0.0, 0.5)), 2e-6f));
+			CHECK(tinted.Range == 8.0f);
+			constexpr std::string_view LightsPointer = "/extensions/KHR_lights_punctual/lights/";
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, std::string(LightsPointer) + "0/color")
+				!= nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, std::string(LightsPointer) + "0/range")
+				== nullptr);
+			// A range of 0 or below takes the default of 100 cd: sqrt(100 / 0.01) = 100 m
+			for (uint32_t light = 1; light < LightCount; ++light)
+			{
+				CAPTURE(light);
+				REQUIRE(model.Nodes[light].Light.has_value());
+				CHECK(model.Nodes[light].Light.value_or(ModelLight{}).Range == doctest::Approx(100.0));
+				const std::string rangePointer = std::string(LightsPointer) + std::to_string(light) + "/range";
+				CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, rangePointer) != nullptr);
+			}
+
+			for (uint32_t camera = 0; camera < CameraCount; ++camera)
+				REQUIRE(model.Nodes[LightCount + camera].Camera.has_value());
+			// NearClip at most 1e30 m; the absent zfar is the infinite projection, which takes 1000 x NearClip quietly
+			const ModelCamera distantCamera = model.Nodes[LightCount].Camera.value_or(ModelCamera{});
+			CHECK(distantCamera.NearClip == 1.0e30f);
+			CHECK(distantCamera.FarClip == doctest::Approx(1.0e33).epsilon(1.0e-6));
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/cameras/0/perspective/znear") != nullptr);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/cameras/0/perspective/zfar") == nullptr);
+			// A zfar that is not above znear: max(1000, 1000 x NearClip)
+			const ModelCamera invertedCamera = model.Nodes[LightCount + 1].Camera.value_or(ModelCamera{});
+			CHECK(invertedCamera.NearClip == 10.0f);
+			CHECK(invertedCamera.FarClip == 10000.0f);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/cameras/1/perspective/zfar") != nullptr);
+			const ModelCamera flatCamera = model.Nodes[LightCount + 2].Camera.value_or(ModelCamera{});
+			CHECK(flatCamera.NearClip == 2.0f);
+			CHECK(flatCamera.FarClip == 2000.0f);
+			CHECK(capture.FindDiagnosticUnder(DiagnosticSeverity::Warning, "/cameras/2/orthographic/zfar") != nullptr);
+			CHECK(capture.FindDiagnostic(DiagnosticSeverity::Error) == nullptr);
+		}
 	}
 
 }

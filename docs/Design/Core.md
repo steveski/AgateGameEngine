@@ -40,6 +40,7 @@ CSPRNG, libraries, processes, console and signals, error dialog, window, input).
 `Core/{Reflection,Timestep,Profiler,Buffer,Image,DebugDrawList,ColorSpace,KeyCodes,RenderTypes,CoverageDump,BuildInfo}.h`,
 `Core/Reflection/{AggregateMembers,Declarations}.h` (the member-count probe of §2.6; the `DescribeType` and
 `GetEnumNames` declarations a reflected type's own header includes), `Core/Events/Event.h` (2.0, 2.2; hooks: 2.4);
+`Core/JSONOrder.h` (2.amend-6; public since 3.amend-5, §2.6);
 `Platform/{FileSystem,Paths,VirtualFileSystem,PakFile,SecureRandom,DynamicLibrary,Process,Console,Termination,ErrorDialog}.h`
 (2.0, 2.4), `OnyxTools/…/Pak/PakWriter.h` (2.4); `Core/Events/{WindowEvents,KeyEvents,MouseEvents}.h`,
 `Platform/{Window,InputState}.h` (5.0, 5.1). **Non-goals (v1):** a job system (Arch D3), custom allocators, async I/O
@@ -451,10 +452,11 @@ std::string MakeDisplayName(std::string_view name, std::string_view units); // "
 - **JSON.** `FromJSON` assigns present keys only and may leave a partly updated instance on error (callers read into a
   temporary); `ValidateJSON` reads into a default instance. Without `ResolveAssetPath`, asset paths fail. `Unique`
   compares string, handle and UUID elements by their values, and struct-list elements as the JSON values they were
-  read from, through the module-private `Utils::CompareJSON` (`Core/Internal/JSONOrder.h`), an exact total order under
-  which two values are equivalent exactly when JSON Schema 2020-12 calls the instances equal (its `uniqueItems`
-  equality): `1` repeats `1.0` and `-0` repeats `0`, while `18446744073709551615` and `-1`, or `9007199254740993` and
-  `9007199254740992.0`, are distinct (docs/Decisions.md, 2.amend-6, N-a; never nlohmann's own `<`, Arch §1).
+  read from, through `Utils::CompareJSON` (`Core/JSONOrder.h`, a public Core API since 3.amend-5, Q-u), an exact total
+  order under which two values are equivalent exactly when JSON Schema 2020-12 calls the instances equal (its
+  `uniqueItems` equality): `1` repeats `1.0` and `-0` repeats `0`, while `18446744073709551615` and `-1`, or
+  `9007199254740993` and `9007199254740992.0`, are distinct (docs/Decisions.md, 2.amend-6, N-a; never nlohmann's own
+  `<`, Arch §1).
 - **Schema.** Object root, `additionalProperties: false`, `required` only when non-empty, `default` from the default
   instance; keywords of the Arch D39 subset (`type`, `properties`, `required`, `additionalProperties`, `enum`,
   `minimum`, `maximum`, `exclusiveMinimum`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `uniqueItems`,
@@ -558,7 +560,8 @@ namespace FileSystem {
 }
 // FilePermissions {Default (0644), OwnerOnly (0600 / owner-only DACL), Executable (0755; no-op on Windows)}.
 // Move and RemoveAll retry Windows sharing, access and lock violations like atomic writes (20 × 50 ms), then IOError.
-class AtomicFileWriter; // Create(path, permissions), Write(span), Commit(); destroyed before the rename → temp removed
+class AtomicFileWriter; // Create(path, permissions), Write(span), Close(), Commit(); Close flushes and releases the
+                        // file, keeping the temp file for Commit; destroyed before the rename → temp removed
 class File;             // OpenRead(path) → Result<Scope<File>>; ReadAt(offset, span) is thread-safe (pread, OVERLAPPED)
 class ProjectPathSet;   // Case-folded index of paths and their directories; Insert(path): Conflict naming spellings
 // ProjectPathSet::FindEquivalent(path): the set's spelling of path (a path or a directory of one; itself when alike),
@@ -575,11 +578,15 @@ declared only without `OX_DIST`, runs before each step (`Create`, `Write`, `Flus
 atomic write (`WriteFileAtomic`, `AtomicFileWriter`, `Copy`): returning true fails the step with `IOError`, and a helper
 child may `_Exit` inside it. Its `Write` step runs before every `AtomicFileWriter::Write`, once for `WriteFileAtomic`
 and before each 1 MiB block of `Copy`, which copies the size its source had when it was opened and fails with `IOError`
-if the source shrinks. A temporary name carries at most 200 bytes of the target's name, cut at a UTF-8 boundary, and a
-taken one (a stale file of an earlier process with the same ID) moves on to the next counter, at most 100 times. When
-only making the rename durable fails (`SyncDirectory`), the target already holds the new bytes and the error is
-returned. A reader that holds the old file open keeps reading the old bytes, on Windows too (decision H-a), where every
-Onyx reader shares deletion.
+if the source shrinks. `AtomicFileWriter::Close` runs the `Flush` step and closes the temporary file, which stays for
+`Commit`; a `Commit` after `Close` runs only the `Replace` and `SyncDirectory` steps, so a caller that stages many files
+before it commits them holds one open at a time (`AssetCooker`, Assets.md §3.1). A `Close` that fails, with the `Flush`
+step's error or with an earlier `Write`'s, which it returns, removes the temporary file at once, and a writer destroyed
+before its rename removes it whether or not it was closed (docs/Decisions.md, 3.amend-5, Q-f). A temporary name carries
+at most 200 bytes of the target's name, cut at a UTF-8 boundary, and a taken one (a stale file of an earlier process
+with the same ID) moves on to the next counter, at most 100 times. When only making the rename durable fails
+(`SyncDirectory`), the target already holds the new bytes and the error is returned. A reader that holds the old file
+open keeps reading the old bytes, on Windows too (decision H-a), where every Onyx reader shares deletion.
 
 | Step | Linux, macOS | Windows |
 |---|---|---|
@@ -981,6 +988,7 @@ on that OS only.
 | 2.amend-6 JSON order | `CompareJSON: arrays and objects whose elements differ only in value are ordered by those values` (the two waypoints of `Reflection: ToJSON output passes ValidateJSON` included); `CompareJSON: numbers compare by their exact values, whatever their representation` (1, 1u and 1.0 alike, and -0 and 0; 2^64 - 1 against -1; 2^53 + 1, ±2^63 and 2^64 - 1 against the doubles beside them; fractions on both sides of 0; ±infinity; NaN against NaN and every representation); `CompareJSON: types order null to discarded, and every pair of a sorted corpus agrees` (34 classes of equivalent values from null to a discarded value, every value against every value); `Reflection: a Unique struct list repeats only elements that JSON Schema calls equal` (`ValidateJSON` and `FromJSON` of `TestNested.Waypoints`); each `CompareJSON` case logs the standard library, `__cpp_lib_three_way_comparison`, nlohmann's effective `JSON_HAS_THREE_WAY_COMPARISON` and the category of `JSON <=> JSON` with a failure (decisions N-a and N-c) |
 | 3.amend-2 POSIX-semantics deletion | `FileSystem: RemoveAll removes a tree while a reader holds one of its files` (decision K-a: a `File`, a directory mount's `VFSFile` and a `PakFile` hold files in subdirectories one and two levels below the removed directory, `RemoveAll` succeeds, nothing is left in the case's `TempDirectory`, and each reader still reads the bytes it opened); `FileSystem: Remove frees the name of a file that a reader holds` (the name is gone at once, a new file takes it while the reader keeps the old bytes, and the emptied directory goes while the reader lives); `FileSystem: Remove and RemoveAll remove read-only files` (`FILE_ATTRIBUTE_READONLY` on Windows, which both clear through the deleting handle, `Remove` on a handle that asks for `FILE_WRITE_ATTRIBUTES` only for a read-only entry; mode 0444 on POSIX). They pass on Linux, where `unlink` and `rmdir` behave so; the `macos`, `windows` and `windows-min` CI jobs first run them at the first push after `3.amend-2`. On Windows the first is K-a's regression test (the legacy delete leaves the held files in their directories, so `RemoveAll` fails), the second checks `Remove`'s contract, which the old `DeleteFileW` may already have met (unverified), and the third, which the old code passes too, guards `Remove`'s new handle path |
 | 3.amend-1 Shared ASCII rule | `IsASCIILetter: exactly the 52 letters A-Z and a-z pass, among all 256 byte values` (the module-private `Platform/Internal/ASCII.h`, whose one definition `FileSystem.cpp`, `TestWriteGuard.cpp`, `Internal/ExtendedLengthPath.cpp` and `Windows/FileSystemWindows.cpp` share; also at compile time) |
+| 3.amend-5 `AtomicFileWriter::Close` | `FileSystem: AtomicFileWriter::Close releases the file and Commit still publishes` (the fault hook's steps are `Create`, `Write`, `Write`, `Flush` after `Close` and add only `Replace` and `SyncDirectory` at `Commit`; the closed temporary file holds the bytes beside the unchanged target, on Windows no handle of the writer is left, `Write` after `Close`, a second `Close` and `Close` after `Commit` assert, and 200 files staged and closed before their commits fit below an open-file soft limit of 128 on POSIX); `FileSystem: a failed step of a closed AtomicFileWriter leaves the old file and no temporary file` (each step failed through `Detail::SetAtomicWriteFaultHook`: a failed `Write` or `Flush` makes `Close` return it and removes the temporary file at once, and `Commit` returns that first error); `FileSystem: a closed AtomicFileWriter destroyed before Commit removes its temporary file` (an existing target keeps its bytes, a new target is not created, and a writer closed without a byte written leaves nothing; decision Q-f) |
 | 3.amend-1 Hook contracts | `PlatformHooks: OpenFileForAppend returns the rollover's InvalidArgument for a last segment ".."` (`GetInfo`'s refusal, returned as it is, while without a rollover the open fails with `IOError` on the directory); `PlatformHooks: OpenFileForAppend refuses a path no OS call can take before the test write guard` (U+0000: `IOError` on POSIX, `InvalidArgument` on Windows, where a path that is not well-formed UTF-8 is `InvalidArgument` too); `TestWriteGuard: OpenFileForAppend, and Install on Windows, refuse an empty path before the guard` (helper children confined to the case's `TempDirectory`: the hook's `IOError`, on Windows `Termination::Install`'s `InvalidArgument`, while on POSIX `Install` leaves the empty path to the guard, which ends the child); and the WP 2.4 case `PlatformHooks: OpenFileForAppend rolls a file over at rolloverBytes or more, and never with 0` now first opens a missing file with a limit, which the open creates, since `GetInfo`'s `NotFound` is no error |
 | 5.1 Input | `InputState: ApplyInjected Press then Release gives one Pressed and one Released edge`; `InputEvent: forbidden value combinations (HoldFrames 3 on Press, Move with a null Position, Key Left on Mouse) fail with pointers`; `InputEvent: every valid event round-trips through the canonical writer and the strict reader` (all fields written, defaults included); `InputState: press and release in one frame give both edges`; `InputState: OS and injected levels combine, and focus loss releases OS keys`; `InputState: SetViewport maps framebuffer positions to logical pixels (pixel ratio 2, letterbox offset), and delta and scroll reset at EndFrame`; `KeyCodes: every enumerator maps to a unique GLFW key` (Tap semantics and frame scheduling are Runtime's `InputPlayback` tests, Runtime.md §15) |
 | 5.1 Window (`unit`, GLFW Null, no Vulkan) | `Window: the Null platform reports window size, framebuffer size, content scale and pixel ratio`; `Window: a resize on Null emits WindowResize and FramebufferResize`; `Window: Auto selects X11 when DISPLAY is set, also with XDG_SESSION_TYPE=wayland and WAYLAND_DISPLAY set` (platform resolution as a pure function of the environment); `Window: ONYX_WINDOW_PLATFORM=Null selects GLFW Null and an unknown value fails naming the accepted ones`; `Window: GLFW_FEATURE_UNAVAILABLE and GLFW_FEATURE_UNIMPLEMENTED log one warning per message and no error, while other GLFW errors log errors`; the RHI's surface and 150-frame swapchain tests with two live resizes run on this `Window` in WP 5.2, which merges after 5.1 (Phase 5 acceptance) |

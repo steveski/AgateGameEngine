@@ -138,6 +138,52 @@ namespace Onyx {
 			return document.ToGltf();
 		}
 
+		// The rig: Assets/Models/Rig.gltf, one self-contained file
+		constexpr std::string_view RigPath = "Assets/Models/Rig.gltf";
+
+		// The rig's sub-assets by name, with their indices in the first file; the reordered file reverses each list
+		struct RigSubAsset
+		{
+			AssetType Kind = AssetType::None;
+			std::string_view Name = {};
+			std::string_view Path = {};
+			uint32_t Index = 0;
+		};
+		constexpr std::array<RigSubAsset, 4> RigSubAssets = { {
+			{ AssetType::Mesh, "Hull", "Assets/Models/Rig.gltf/Mesh/Hull", 0 },
+			{ AssetType::Mesh, "Mast", "Assets/Models/Rig.gltf/Mesh/Mast", 1 },
+			{ AssetType::Material, "Paint", "Assets/Models/Rig.gltf/Material/Paint", 0 },
+			{ AssetType::Material, "Rope", "Assets/Models/Rig.gltf/Material/Rope", 1 },
+		} };
+
+		// The rig: the one-triangle meshes Hull and Mast, drawn with the materials Paint and Rope, each mesh under a
+		// root node of its own. reordered lists the materials, meshes and nodes in reverse, so every sub-asset keeps
+		// its name, mesh and material, and changes its index.
+		Buffer MakeRig(bool reordered)
+		{
+			constexpr std::array<std::string_view, 2> MaterialNames = { "Paint", "Rope" };
+			constexpr std::array<std::string_view, 2> MeshNames = { "Hull", "Mast" };
+			constexpr std::array<float, 9> Positions = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f };
+			constexpr std::array<uint32_t, 3> Indices = { 0, 1, 2 };
+			Testing::GltfDocument document;
+			const uint32_t positionAccessor = document.AddFloatAccessor(Positions, "VEC3");
+			const uint32_t indexAccessor = document.AddIndexAccessor(Indices);
+			for (uint32_t slot = 0; slot < 2; ++slot)
+				document.Add("materials", JSON{ { "name", MaterialNames[reordered ? 1 - slot : slot] } });
+			for (uint32_t slot = 0; slot < 2; ++slot)
+			{
+				// Materials and meshes are reversed together, so the material in the same slot draws the mesh: Hull
+				// uses Paint and Mast uses Rope in both files
+				const std::string_view name = MeshNames[reordered ? 1 - slot : slot];
+				JSON primitive =
+					Testing::GltfDocument::MakePrimitive(JSON{ { "POSITION", positionAccessor } }, indexAccessor);
+				primitive["material"] = slot;
+				const uint32_t mesh = document.AddMesh(std::move(primitive), name);
+				document.AddNode(JSON{ { "mesh", mesh }, { "name", std::string(name) } });
+			}
+			return document.ToGltf();
+		}
+
 		// One AssetCooker::Cook and the files it published
 		struct CookRun
 		{
@@ -568,6 +614,67 @@ namespace Onyx {
 			CHECK(entriesAfterFailure == entries);
 			const Buffer metaAfter = project.ReadFile(FleetMetaPath);
 			CHECK(HaveEqualBytes(metaAfter, meta));
+		}
+
+		TEST_CASE(
+			"AssetCooker: re-importing a glTF with reordered nodes and meshes keeps the recorded sub-asset handles"
+			* OX_TEST_PENDING("3.2"))
+		{
+			// Sub-asset handle stability (Assets.md section 2.3, MatchSubAssets): a recorded entry matches by (Kind,
+			// Name) first, so a file that lists its meshes, materials and nodes in another order keeps every handle,
+			// and only the indices change
+			CookProject project;
+			project.WriteFile(RigPath, MakeRig(false));
+			const CookRun first = project.Cook(RigPath);
+			REQUIRE(first.Outcome.Succeeded);
+			const AssetRegistry before = project.Scan();
+			std::array<AssetHandle, RigSubAssets.size()> handles = {};
+			for (size_t item = 0; item < RigSubAssets.size(); ++item)
+			{
+				CAPTURE(RigSubAssets[item].Path);
+				handles[item] = before.FindByPath(RigSubAssets[item].Path);
+				REQUIRE(handles[item].IsValid());
+				const AssetMetadata* metadata = before.Find(handles[item]);
+				REQUIRE(metadata != nullptr);
+				CHECK(metadata->SubAssetIndex == RigSubAssets[item].Index);
+			}
+
+			project.WriteFile(RigPath, MakeRig(true));
+			const CookRun reordered = project.Cook(RigPath);
+			REQUIRE(reordered.Outcome.Succeeded);
+			CHECK_FALSE(HasError(reordered.Outcome.Diagnostics));
+			// Every entry is Reindexed: its handle and name kept, its index the other one
+			REQUIRE(reordered.Outcome.SubAssetChanges.size() == RigSubAssets.size());
+			for (const SubAssetChange& change : reordered.Outcome.SubAssetChanges)
+			{
+				CAPTURE(change.Name);
+				CHECK(change.Status == SubAssetStatus::Reindexed);
+				CHECK(change.Path == RigPath);
+				CHECK(change.PreviousName == change.Name);
+				size_t matches = 0;
+				for (size_t item = 0; item < RigSubAssets.size(); ++item)
+				{
+					const RigSubAsset& subAsset = RigSubAssets[item];
+					if (subAsset.Kind != change.Kind || subAsset.Name != change.Name)
+						continue;
+					++matches;
+					CHECK(change.Handle == handles[item]);
+					CHECK(change.PreviousIndex == subAsset.Index);
+					CHECK(change.Index == 1 - subAsset.Index);
+				}
+				CHECK(matches == 1);
+			}
+
+			// The rewritten .meta keeps the handles under the same paths, now at the new indices
+			const AssetRegistry after = project.Scan();
+			for (size_t item = 0; item < RigSubAssets.size(); ++item)
+			{
+				CAPTURE(RigSubAssets[item].Path);
+				CHECK(after.FindByPath(RigSubAssets[item].Path) == handles[item]);
+				const AssetMetadata* metadata = after.Find(handles[item]);
+				REQUIRE(metadata != nullptr);
+				CHECK(metadata->SubAssetIndex == 1 - RigSubAssets[item].Index);
+			}
 		}
 	}
 

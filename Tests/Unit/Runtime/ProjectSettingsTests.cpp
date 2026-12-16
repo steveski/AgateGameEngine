@@ -254,6 +254,73 @@ namespace Onyx {
 			REQUIRE(unchecked.IsOk());
 			CHECK(handlesOnly.Warnings.empty());
 		}
+
+		TEST_CASE("ProjectSettings: with InvalidArgument an unknown StartScene handle fails only when the patch sets it"
+			* OX_TEST_PENDING("3.4"))
+		{
+			// project.set_settings reads its patched copy with InvalidArgument (Scene.md section 9): an unknown handle
+			// that its patch sets is NotFound, while a stored one whose asset is gone never fails an unrelated patch,
+			// because the copy is then read with null assets
+			AssetRegistry registry;
+			AssetMetadata scene;
+			scene.Handle = MainSceneHandle;
+			scene.Type = AssetType::Scene;
+			scene.Path = "Assets/Scenes/Main.oxscene";
+			const Result<void> sceneAdded = registry.Add(std::move(scene));
+			REQUIRE(sceneAdded.IsOk());
+			const JSON unknownDocument = PatchDefaults(R"({"StartScene": "0123456789abcdef"})");
+
+			// The patch sets StartScene: NotFound at /StartScene
+			ReadDiagnostics setDiagnostics;
+			const Result<ProjectSettings> set = ProjectSettingsSerializer::Deserialize(
+				unknownDocument, &registry, setDiagnostics, ErrorCode::InvalidArgument);
+			REQUIRE_FALSE(set.IsOk());
+			CHECK(set.GetError().Code == ErrorCode::NotFound);
+			CHECK(set.GetError().Pointer == "/StartScene");
+
+			// The stored handle under an unrelated patch: the copy is read with null assets, and nothing is reported
+			JSON windowDocument = unknownDocument;
+			windowDocument.merge_patch(ParseDocument(R"({"Window": {"Width": 1600}})"));
+			ReadDiagnostics windowDiagnostics;
+			const Result<ProjectSettings> window = ProjectSettingsSerializer::Deserialize(
+				windowDocument, nullptr, windowDiagnostics, ErrorCode::InvalidArgument);
+			REQUIRE(window.IsOk());
+			CHECK(window.GetValue().Window.Width == 1600);
+			CHECK(window.GetValue().StartScene == AssetHandle(0x0123456789abcdef));
+			CHECK(windowDiagnostics.Errors.empty());
+			CHECK(windowDiagnostics.Warnings.empty());
+
+			// Project.oxproj itself, read with ParseError, keeps the unknown handle with a warning
+			ReadDiagnostics fileDiagnostics;
+			const Result<ProjectSettings> file =
+				ProjectSettingsSerializer::Deserialize(unknownDocument, &registry, fileDiagnostics);
+			REQUIRE(file.IsOk());
+			REQUIRE(fileDiagnostics.Warnings.size() == 1);
+			CHECK(fileDiagnostics.Warnings[0].Pointer == "/StartScene");
+
+			// The other content errors carry the caller's code, and a path that names no registered asset is NotFound
+			ReadDiagnostics nameDiagnostics;
+			const Result<ProjectSettings> name = ProjectSettingsSerializer::Deserialize(
+				PatchDefaults(R"({"Name": ""})"), &registry, nameDiagnostics, ErrorCode::InvalidArgument);
+			REQUIRE_FALSE(name.IsOk());
+			CHECK(name.GetError().Code == ErrorCode::InvalidArgument);
+			CHECK(name.GetError().Pointer == "/Name");
+			ReadDiagnostics pathDiagnostics;
+			const Result<ProjectSettings> path = ProjectSettingsSerializer::Deserialize(
+				PatchDefaults(R"({"StartScene": "Assets/Scenes/Missing.oxscene"})"), &registry, pathDiagnostics,
+				ErrorCode::InvalidArgument);
+			REQUIRE_FALSE(path.IsOk());
+			CHECK(path.GetError().Code == ErrorCode::NotFound);
+			CHECK(path.GetError().Pointer == "/StartScene");
+
+			// The registered scene reads as its handle under InvalidArgument too
+			ReadDiagnostics knownDiagnostics;
+			const Result<ProjectSettings> known =
+				ProjectSettingsSerializer::Deserialize(PatchDefaults(R"({"StartScene": "Assets/Scenes/Main.oxscene"})"),
+					&registry, knownDiagnostics, ErrorCode::InvalidArgument);
+			REQUIRE(known.IsOk());
+			CHECK(known.GetValue().StartScene == MainSceneHandle);
+		}
 	}
 
 }

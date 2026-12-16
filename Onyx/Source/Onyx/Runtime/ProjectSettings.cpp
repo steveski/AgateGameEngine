@@ -50,7 +50,8 @@ namespace Onyx {
 		return {};
 	}
 
-	Result<ProjectSettings> ProjectSettingsSerializer::Deserialize(const JSON&, const AssetRegistry*, ReadDiagnostics&)
+	Result<ProjectSettings> ProjectSettingsSerializer::Deserialize(
+		const JSON&, const AssetRegistry*, ReadDiagnostics&, ErrorCode)
 	{
 		return Error{ .Code = ErrorCode::Unsupported,
 			.Message = "ProjectSettingsSerializer::Deserialize is unsupported: the project settings reader is a stub",

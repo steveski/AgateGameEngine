@@ -1,6 +1,6 @@
 #include "oxpch.h"
 
-#include "Onyx/Core/Internal/JSONOrder.h"
+#include "Onyx/Core/JSONOrder.h"
 
 #include "Onyx/Core/Assert.h"
 

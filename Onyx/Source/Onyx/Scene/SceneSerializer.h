@@ -39,7 +39,14 @@ namespace Onyx {
 		ScriptFieldTypeResolver ResolveScriptFieldType = {};    // Empty until Phase 9 (§7)
 		const DocumentMigrations* Migrations = nullptr;         // Null = the production table (§6.4); tests inject one
 		std::string SourceName = {};                            // "Assets/Scenes/Main.oxscene"
-		ReadDiagnostics Diagnostics = {};                       // Appended to by every read that uses the context
+		// The code of every content error that a read with this context reports (Arch D33; Scene.md §4). ParseError for
+		// documents, PrefabLibrary and undo and redo restores: a well-formed handle that names no registered asset is
+		// kept with a warning. InvalidArgument for command and Lua input: such a handle is NotFound only where the
+		// caller's input supplies it, that is every reference of a FromJSON payload and, for ApplyMergePatch and
+		// ApplyComponentsPatch, only the values that the patch sets, so a handle that a component already held keeps
+		// its warning. A path that names no registered asset is NotFound under either code.
+		ErrorCode Code = ErrorCode::ParseError;
+		ReadDiagnostics Diagnostics = {}; // Appended to by every read that uses the context
 	};
 
 	// Canonical writer and strict reader of the entity schema. Pure: no file I/O. Main thread.

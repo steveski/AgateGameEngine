@@ -104,11 +104,11 @@ description: Configure, build and test Onyx with the CMake presets and Scripts/R
 ## Registering tests
 
 - Test files mirror their sources (`Tests/Unit/<Module>/<Type>Tests.cpp`, `TEST_SUITE("<Module>")`, cases
-  `"<Type>: <behaviour>"`, unique, printable ASCII and free of `*`, `?` and `;`, Testing.md §2.4: write `x`, `->`,
-  `...` and `section` for `×`, `→`, `…` and `§`, since Windows CMake can garble other characters); a case name is
-  string literals only, and no project macro wraps a case macro, since `Lint: files` (rule F18) fails on a `;` in a
-  name, on any other form and on a directive that names a case macro. The executables glob their directories, so a new
-  file needs no edit.
+  `"<Type>: <behaviour>"`, unique, printable ASCII and free of `*`, `?` and `;`, Testing.md §2.4: write `->`, `...` and
+  `section` for `→`, `…` and `§`, `x` for `×` only in a dimension (`5x5`) and `times` for a product
+  (`Rz times Ry times Rx`), since Windows CMake can garble other characters); a case name is string literals only, and
+  no project macro wraps a case macro, since `Lint: files` (rule F18) fails on a `;` in a name, on any other form and on
+  a directive that names a case macro. The executables glob their directories, so a new file needs no edit.
 - Other tests go into the directory's `Tests.cmake` (sorted glob): `ox_add_script_test`, `ox_add_helper_test`, or
   `add_test` followed by `ox_apply_test_label`, which gives the label's properties and environment (Testing.md §2.2).
   List-valued properties never pass through `doctest_discover_tests` (D82); `Lint: DoctestProperties` proves it.

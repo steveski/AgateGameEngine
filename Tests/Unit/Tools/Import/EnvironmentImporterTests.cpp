@@ -245,6 +245,18 @@ namespace Onyx {
 			CHECK(capture.FindDiagnosticNaming(DiagnosticSeverity::Info, "384") != nullptr);
 			CHECK(capture.CountDiagnostics(DiagnosticSeverity::Warning) == 1);
 		}
+
+		TEST_CASE("HalfFloat: NaN and negative values become 0 and values above 65,504 or +Inf become 65,504"
+			* OX_TEST_PENDING("3.2"))
+		{
+			// The per-channel rule of Assets.md section 3.3 for the values that no RGBE file can carry: stb_image
+			// decodes every RGBE component as 0 or a positive finite value, so the importer never meets NaN, a
+			// negative value or +Inf, and the importer cases above cover the values above 65,504. Only the half-float
+			// conversion of WP 3.2's Internal/ header, which does not exist before it, takes such values, so WP 3.2
+			// replaces this body; until then the case fails instead of passing without a check.
+			FAIL("WP 3.2 checks its half-float conversion here: NaN and negative values give 0, and values above "
+				 "65,504 and +Inf give 65,504");
+		}
 	}
 
 }

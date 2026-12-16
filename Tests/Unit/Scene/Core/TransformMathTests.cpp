@@ -12,10 +12,14 @@
 #include <glm/mat4x4.hpp>
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace Onyx {
 
@@ -46,6 +50,18 @@ namespace Onyx {
 			{
 				const float scale = std::max(1.0f, std::abs(expected[axis]));
 				if (std::abs(actual[axis] - expected[axis]) > tolerance * scale)
+					return false;
+			}
+			return true;
+		}
+
+		// Whether every value that transform holds is finite; never throws, so a CHECK may call it
+		bool IsFinite(const TransformComponent& transform)
+		{
+			for (glm::length_t axis = 0; axis < 3; axis++)
+			{
+				if (!std::isfinite(transform.Translation[axis]) || !std::isfinite(transform.Rotation[axis])
+					|| !std::isfinite(transform.Scale[axis]))
 					return false;
 			}
 			return true;
@@ -186,6 +202,59 @@ namespace Onyx {
 			CHECK(DecomposeTransform(glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)) * rotated, decomposed));
 			CHECK(IsNear(decomposed.Rotation, glm::vec3(0.0f, 0.0f, 45.0f), 1.0e-4f));
 			CHECK(IsNear(decomposed.Scale, glm::vec3(3.0f), 1.0e-5f));
+		}
+
+		TEST_CASE("TransformMath: a Scale of 1e20 and degenerate matrices decompose to finite values"
+			* OX_TEST_PENDING("3.3"))
+		{
+			// Column lengths are computed without overflow (Scene.md section 5.1): the square of an entry near 1e20
+			// overflows a float, so each column is divided by its largest absolute entry first
+			constexpr std::array<glm::vec3, 2> Scales = { glm::vec3(1.0e20f), glm::vec3(1.0e20f, 2.0f, 1.0e20f) };
+			for (const glm::vec3& scale : Scales)
+			{
+				CAPTURE(scale.y);
+				TransformComponent original;
+				original.Translation = { 1.0f, -2.0f, 3.0f };
+				original.Rotation = { 10.0f, 20.0f, 30.0f };
+				original.Scale = scale;
+				TransformComponent decomposed;
+				CHECK(DecomposeTransform(ComputeLocalMatrix(original), decomposed));
+				CHECK(IsFinite(decomposed));
+				CHECK(IsNear(decomposed.Translation, original.Translation, 1.0e-6f));
+				CHECK(IsNear(decomposed.Rotation, original.Rotation, 1.0e-4f));
+				CHECK(IsNear(decomposed.Scale, original.Scale, 1.0e-5f));
+			}
+
+			// A column longer than FLT_MAX gives FLT_MAX: (FLT_MAX, FLT_MAX, 0) is sqrt(2) times FLT_MAX long
+			constexpr float Largest = std::numeric_limits<float>::max();
+			glm::mat4 longest(1.0f);
+			longest[0] = glm::vec4(Largest, Largest, 0.0f, 0.0f);
+			longest[1] = glm::vec4(-1.0f, 1.0f, 0.0f, 0.0f);
+			TransformComponent clamped;
+			CHECK(DecomposeTransform(longest, clamped));
+			CHECK(IsFinite(clamped));
+			CHECK(clamped.Scale.x == Largest);
+			CHECK(IsNear(clamped.Scale, glm::vec3(Largest, std::sqrt(2.0f), 1.0f), 1.0e-5f));
+			CHECK(IsNear(clamped.Rotation, glm::vec3(0.0f, 0.0f, 45.0f), 1.0e-4f));
+
+			// A degenerate matrix, a zero column or two parallel ones, still gives finite values, keeps its translation
+			// and returns false
+			glm::mat4 zeroColumn(1.0f);
+			zeroColumn[0] = glm::vec4(0.0f);
+			glm::mat4 parallel(1.0f);
+			parallel[1] = glm::vec4(2.0f, 0.0f, 0.0f, 0.0f);
+			const glm::mat4 translationOnly(0.0f);
+			const std::array<glm::mat4, 3> degenerate = { zeroColumn, parallel, translationOnly };
+			for (size_t index = 0; index < degenerate.size(); ++index)
+			{
+				CAPTURE(index);
+				glm::mat4 matrix = degenerate[index];
+				matrix[3] = glm::vec4(4.0f, 5.0f, 6.0f, 1.0f);
+				TransformComponent transform;
+				CHECK_FALSE(DecomposeTransform(matrix, transform));
+				CHECK(IsFinite(transform));
+				CHECK(transform.Translation == glm::vec3(4.0f, 5.0f, 6.0f));
+			}
 		}
 	}
 

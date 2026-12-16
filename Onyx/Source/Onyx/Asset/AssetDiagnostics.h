@@ -2,9 +2,12 @@
 
 #include "Onyx/Asset/AssetType.h"
 #include "Onyx/Core/Base.h"
+#include "Onyx/Core/Hash.h"
 #include "Onyx/Core/Reflection/Declarations.h"
 #include "Onyx/Core/UUID.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -89,12 +92,15 @@ namespace Onyx {
 	// directory's creation aside. Publishing several files cannot be atomic, so it stops at its first Error, discards
 	// the products not yet published and keeps the entries already committed, each complete and named by its key.
 	// After an Error while publishing or writing the .meta, the .meta keeps its old table unless only making its
-	// rewrite durable failed (AssetCooker::Cook has the details).
+	// rewrite durable failed (AssetCooker::Cook has the details). SourceDigest is the SHA-256 of the source bytes that
+	// the cook read, whatever the outcome, so a caller can tell which bytes a validation judged (the font gate of
+	// AssetDataSource::ReadRuntimeData, Design/Assets.md §6); all zero when the cook read none.
 	struct CookResult
 	{
 		bool Succeeded = false;
 		std::vector<AssetDiagnostic> Diagnostics = {};
-		std::vector<SubAssetChange> SubAssetChanges = {}; // Entries whose Status is not Kept, in .meta order
+		std::vector<SubAssetChange> SubAssetChanges = {};            // Entries whose Status is not Kept, in .meta order
+		std::array<std::byte, SHA256::DigestSize> SourceDigest = {}; // SHA-256 of the source bytes read; zero if none
 	};
 
 	// The result of a scan or AssetManager::Refresh (§6), so equal projects give equal reports: Changes sorted by Path
