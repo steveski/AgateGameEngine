@@ -4,6 +4,7 @@
 #include "Onyx/Core/Log.h"
 #include "Onyx/Core/Random.h"
 #include "Onyx/Core/RenderTypes.h"
+#include "Onyx/Core/Result.h"
 #include "Onyx/Core/UUID.h"
 #include "Onyx/Scene/Components.h"
 #include "Onyx/Scene/Entity.h"
@@ -18,7 +19,10 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -145,8 +149,7 @@ namespace Onyx {
 	TEST_SUITE("Scene")
 	{
 		TEST_CASE("ModelInstantiation: one root plus one entity per node, with TRS, MeshRenderer materials, lights and "
-				  "cameras (Primary false)"
-			* OX_TEST_PENDING("3.4"))
+				  "cameras (Primary false)")
 		{
 			const ModelData model = MakeShip();
 			Scene scene("Main");
@@ -258,8 +261,7 @@ namespace Onyx {
 
 		TEST_CASE(
 			"ModelInstantiation: invalid names become Node <i> and out-of-range lights and cameras are clamped with "
-			"warnings"
-			* OX_TEST_PENDING("3.4"))
+			"warnings")
 		{
 			// An .oxmodel is data that its reader checks for structure only, so instantiation checks each record again
 			// and never asserts (Scene.md section 8): a name that ValidateEntityName rejects becomes "Node <i>", i
@@ -364,6 +366,270 @@ namespace Onyx {
 
 			std::string failure;
 			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE("ModelInstantiation: a name that ValidateEntityName rejects becomes Node <i> with one warning and no "
+				  "assert")
+		{
+			// The cooked reader does not check names against the entity name rule, so instantiation does (Scene.md
+			// section 8): the empty name, a control character, invalid UTF-8 and 257 code points fall back to
+			// "Node <i>", while 256 code points and a valid name that equals a fallback are kept
+			ModelData model;
+			model.Name = "Scene 0";
+			model.Nodes.push_back(MakeNode("Keel", std::nullopt));
+			model.Nodes.push_back(MakeNode("", 0));
+			model.Nodes.push_back(MakeNode("Bell\x07", 0));
+			model.Nodes.push_back(MakeNode("Broken \xc3\x28", std::nullopt));
+			model.Nodes.push_back(MakeNode(std::string(257, 'x'), 3));
+			model.Nodes.push_back(MakeNode(std::string(256, 'y'), 3));
+			model.Nodes.push_back(MakeNode("Node 1", std::nullopt));
+
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			InstantiateOptions options;
+			options.Generator = &generator;
+			Entity root;
+			std::vector<LogEntry> warnings;
+			{
+				// One warning per renamed node, naming its index, its new name and the rule that its name breaks
+				Testing::LogCapture capture;
+				capture.Expect(LogLevel::Warning, "is no valid entity name", 4);
+				for (const size_t index : { size_t{ 1 }, size_t{ 2 }, size_t{ 3 }, size_t{ 4 } })
+				{
+					const Result<void> valid = Scene::ValidateEntityName(model.Nodes[index].Name);
+					REQUIRE_FALSE(valid.IsOk());
+					capture.Expect(LogLevel::Warning,
+						fmt::format(
+							"node {} is named 'Node {}' instead, since its own name is no valid entity name. {}", index,
+							index, valid.GetError().Message));
+				}
+				root = scene.InstantiateModel(model, "Wreck", Entity(), options);
+				warnings = capture.GetEntries(LogLevel::Warning);
+			}
+			REQUIRE(root.IsValid());
+			CHECK(GetNames(scene.GetSceneOrder())
+				== std::vector<std::string>{
+					"Wreck", "Keel", "Node 1", "Node 2", "Node 3", "Node 4", std::string(256, 'y'), "Node 1" });
+			// The warnings never repeat the rejected bytes
+			for (const LogEntry& warning : warnings)
+			{
+				CAPTURE(warning.Message);
+				CHECK(warning.Message.find("Bell") == std::string::npos);
+				CHECK(warning.Message.find("Broken") == std::string::npos);
+				CHECK(warning.Message.find("xxxx") == std::string::npos);
+			}
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE("ModelInstantiation: an empty model gives only the root")
+		{
+			ModelData model;
+			model.Name = "Scene 0";
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			const Entity dock = scene.CreateEntity("Dock", generator.Next());
+			CreationObserver observer;
+			scene.SetObserver(&observer);
+			InstantiateOptions options;
+			options.Generator = &generator;
+			const Entity root = scene.InstantiateModel(model, "Raft", dock, options);
+			scene.SetObserver(nullptr);
+
+			REQUIRE(root.IsValid());
+			CHECK(root.GetName() == "Raft");
+			CHECK(root.GetParent() == dock);
+			CHECK(scene.GetChildren(root).empty());
+			CHECK(scene.GetEntityCount() == 2);
+			CHECK(observer.GetCreations() == std::vector<std::vector<std::string>>{ { "Raft" } });
+			CHECK(GetMappedComponents(root).empty());
+			const TransformComponent& transform = root.GetComponent<TransformComponent>();
+			CHECK(transform.Translation == glm::vec3(0.0f));
+			CHECK(transform.Rotation == glm::vec3(0.0f));
+			CHECK(transform.Scale == glm::vec3(1.0f));
+			CHECK(root.IsActive());
+			CHECK(root.IsActiveInHierarchy());
+		}
+
+		TEST_CASE("ModelInstantiation: RootID, the sibling index and the root overrides apply to the root only")
+		{
+			const ModelData model = MakeShip();
+			Scene scene("Main");
+			UUIDGenerator sceneGenerator(Random(1235).GetState());
+			const Entity dock = scene.CreateEntity("Dock", sceneGenerator.Next());
+			const Entity buoy = scene.CreateEntity("Buoy", sceneGenerator.Next());
+			REQUIRE(scene.SetParent(buoy, dock, false).IsOk());
+
+			// RootID equals the generator's first draw, which the nodes therefore draw again
+			UUIDGenerator reference(Random(1234).GetState());
+			const UUID rootID = reference.Next();
+			UUIDGenerator generator(Random(1234).GetState());
+			InstantiateOptions options;
+			options.Generator = &generator;
+			options.RootID = rootID;
+			options.SiblingIndex = 0;
+			options.Translation = glm::vec3(4.0f, 5.0f, 6.0f);
+			options.Rotation = glm::vec3(0.0f, 90.0f, 0.0f);
+			Entity root;
+			{
+				Testing::LogCapture capture;
+				capture.Expect(LogLevel::Warning, "Speck");
+				root = scene.InstantiateModel(model, "Ship", dock, options);
+			}
+			REQUIRE(root.IsValid());
+			CHECK(root.GetUUID() == rootID);
+			CHECK(scene.GetChildren(dock) == std::vector<Entity>{ root, buoy });
+			const TransformComponent& rootTransform = root.GetComponent<TransformComponent>();
+			CHECK(rootTransform.Translation == glm::vec3(4.0f, 5.0f, 6.0f));
+			CHECK(rootTransform.Rotation == glm::vec3(0.0f, 90.0f, 0.0f));
+			CHECK(rootTransform.Scale == glm::vec3(1.0f));
+
+			// The nodes keep their own transforms and draw their UUIDs in node order, which is scene order
+			const std::vector<Entity> order = scene.GetSceneOrder();
+			REQUIRE(order.size() == 3 + model.Nodes.size());
+			CHECK(GetNames(order)
+				== std::vector<std::string>{ "Dock", "Ship", "Hull", "Lamp", "Spot", "Eye", "Sun", "Speck", "Buoy" });
+			CHECK(order[2].GetComponent<TransformComponent>().Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+			for (size_t index = 2; index < 2 + model.Nodes.size(); index++)
+			{
+				CAPTURE(order[index].GetName());
+				CHECK(order[index].GetUUID() == reference.Next());
+			}
+			CHECK(generator.GetState() == reference.GetState());
+
+			std::string failure;
+			CHECK_MESSAGE(scene.CheckInvariants(failure), failure);
+		}
+
+		TEST_CASE("ModelInstantiation: the light and camera mappings clamp out-of-range and non-finite values as an "
+				  "import does")
+		{
+			// Assets.md section 3.2's rules, which the cooked records may break: each value outside its component rule
+			// is clamped, NaN takes the component's default and an infinity the bound (a Range or FarClip that is not
+			// usable is derived instead), and the values that a light's type does not use are ignored
+			constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+			constexpr float Infinity = std::numeric_limits<float>::infinity();
+
+			const ModelLight flare = {
+				.Type = ModelLightType::Point, .Color = { NaN, 1.5f, -0.5f }, .Intensity = NaN, .Range = Infinity
+			};
+			const PointLightComponent flareLight = MapModelPointLight(flare);
+			CHECK(flareLight.Color == glm::vec3(1.0f, 1.0f, 0.0f));
+			CHECK(flareLight.Intensity == PointLightComponent().Intensity);
+			CHECK(flareLight.Range == doctest::Approx(std::sqrt(1000.0 / 0.01)));
+			CHECK(IsModelLightClamped(flare));
+
+			const ModelLight glare = { .Type = ModelLightType::Point, .Intensity = Infinity, .Range = 0.0f };
+			CHECK(MapModelPointLight(glare).Intensity == 1.0e7f);
+			CHECK(MapModelPointLight(glare).Range == doctest::Approx(std::sqrt(1.0e7 / 0.01)));
+			const ModelLight dark = { .Type = ModelLightType::Point, .Intensity = 0.0f, .Range = -Infinity };
+			CHECK(MapModelPointLight(dark).Range == doctest::Approx(0.1));
+
+			// Spot cones: Outer to [1, 89] (NaN: the default 45), then Inner to [0, Outer - 1]
+			const ModelLight wide = {
+				.Type = ModelLightType::Spot, .Intensity = 10.0f, .InnerConeAngle = 50.0f, .OuterConeAngle = NaN
+			};
+			CHECK(MapModelSpotLight(wide).OuterConeAngle == 45.0f);
+			CHECK(MapModelSpotLight(wide).InnerConeAngle == 44.0f);
+			const ModelLight narrow = {
+				.Type = ModelLightType::Spot, .Intensity = 10.0f, .InnerConeAngle = -3.0f, .OuterConeAngle = 0.5f
+			};
+			CHECK(MapModelSpotLight(narrow).OuterConeAngle == 1.0f);
+			CHECK(MapModelSpotLight(narrow).InnerConeAngle == 0.0f);
+			const ModelLight close = {
+				.Type = ModelLightType::Spot, .Intensity = 10.0f, .InnerConeAngle = 29.5f, .OuterConeAngle = 30.0f
+			};
+			CHECK(MapModelSpotLight(close).InnerConeAngle == 29.0f);
+			CHECK(IsModelLightClamped(close));
+
+			// A directional light uses neither Range nor the cones, so their values do not count
+			const ModelLight sun = {
+				.Type = ModelLightType::Directional, .Intensity = -Infinity, .Range = -1.0f, .InnerConeAngle = 200.0f
+			};
+			CHECK(MapModelDirectionalLight(sun).Intensity == 0.0f);
+			CHECK(IsModelLightClamped(sun));
+			const ModelLight moon = { .Type = ModelLightType::Directional,
+				.Intensity = 0.5f,
+				.Range = -1.0f,
+				.InnerConeAngle = 200.0f,
+				.OuterConeAngle = -5.0f };
+			CHECK_FALSE(IsModelLightClamped(moon));
+			CHECK(MapModelDirectionalLight(moon).Intensity == 0.5f);
+			const ModelLight bulb = {
+				.Type = ModelLightType::Point, .Intensity = 5.0f, .Range = 2.0f, .InnerConeAngle = -1.0f
+			};
+			CHECK_FALSE(IsModelLightClamped(bulb));
+
+			// Cameras: the field of view to [1, 179], OrthographicSize above 0 (not above 0 or NaN: the default; +Inf:
+			// the largest float), NearClip to [0.001, 1e30], and a FarClip that is not finite and above NearClip
+			// becomes max(1000, 1000 x NearClip)
+			const ModelCamera blurred = {
+				.VerticalFieldOfView = NaN, .OrthographicSize = 0.0f, .NearClip = NaN, .FarClip = NaN
+			};
+			const CameraComponent blurredCamera = MapModelCamera(blurred);
+			CHECK(blurredCamera.VerticalFieldOfView == 60.0f);
+			CHECK(blurredCamera.OrthographicSize == 10.0f);
+			CHECK(blurredCamera.NearClip == 0.1f);
+			CHECK(blurredCamera.FarClip == 1000.0f);
+			CHECK(IsModelCameraClamped(blurred));
+			const ModelCamera narrowCamera = {
+				.VerticalFieldOfView = 0.5f, .OrthographicSize = -3.0f, .NearClip = 0.0f, .FarClip = Infinity
+			};
+			const CameraComponent narrowComponent = MapModelCamera(narrowCamera);
+			CHECK(narrowComponent.VerticalFieldOfView == 1.0f);
+			CHECK(narrowComponent.OrthographicSize == 10.0f);
+			CHECK(narrowComponent.NearClip == 0.001f);
+			CHECK(narrowComponent.FarClip == 1000.0f);
+			const ModelCamera vast = {
+				.VerticalFieldOfView = Infinity, .OrthographicSize = Infinity, .NearClip = Infinity, .FarClip = 2.0e30f
+			};
+			const CameraComponent vastCamera = MapModelCamera(vast);
+			CHECK(vastCamera.VerticalFieldOfView == 179.0f);
+			CHECK(vastCamera.OrthographicSize == std::numeric_limits<float>::max());
+			CHECK(vastCamera.NearClip == 1.0e30f);
+			CHECK(vastCamera.FarClip == 2.0e30f);
+			const ModelCamera tiny = { .Projection = CameraProjection::Orthographic, .OrthographicSize = 1.0e-30f };
+			CHECK_FALSE(IsModelCameraClamped(tiny));
+			CHECK(MapModelCamera(tiny).OrthographicSize == 1.0e-30f);
+			CHECK(MapModelCamera(tiny).Projection == CameraProjection::Orthographic);
+
+			// Through InstantiateModel: one warning per clamped record, naming the node and the clamped fields
+			ModelData model;
+			model.Name = "Scene 0";
+			ModelNode flareNode = MakeNode("Flare", std::nullopt);
+			flareNode.Light = flare;
+			model.Nodes.push_back(std::move(flareNode));
+			ModelNode moonNode = MakeNode("Moon", std::nullopt);
+			moonNode.Light = moon;
+			model.Nodes.push_back(std::move(moonNode));
+			ModelNode lensNode = MakeNode("Lens", std::nullopt);
+			lensNode.Camera = narrowCamera;
+			model.Nodes.push_back(std::move(lensNode));
+			Scene scene("Main");
+			UUIDGenerator generator(Random(1234).GetState());
+			InstantiateOptions options;
+			options.Generator = &generator;
+			std::vector<LogEntry> warnings;
+			{
+				Testing::LogCapture capture;
+				capture.Expect(LogLevel::Warning,
+					"node 0 'Flare' has PointLight values outside the component's rules "
+					"(Color, Intensity and Range)");
+				capture.Expect(LogLevel::Warning,
+					"node 2 'Lens' has Camera values outside the component's rules "
+					"(VerticalFieldOfView, OrthographicSize, NearClip and FarClip)");
+				REQUIRE(scene.InstantiateModel(model, "Sky", Entity(), options).IsValid());
+				warnings = capture.GetEntries(LogLevel::Warning);
+			}
+			CHECK(warnings.size() == 2);
+			const Entity lens = scene.FindEntityByName("Lens");
+			REQUIRE(lens.IsValid());
+			CHECK(lens.GetComponent<CameraComponent>().NearClip == 0.001f);
+			CHECK_FALSE(lens.GetComponent<CameraComponent>().Primary);
+			const Entity moonEntity = scene.FindEntityByName("Moon");
+			REQUIRE(moonEntity.IsValid());
+			CHECK(moonEntity.GetComponent<DirectionalLightComponent>().Intensity == 0.5f);
 		}
 	}
 

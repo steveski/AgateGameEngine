@@ -8,11 +8,15 @@
 #include "Onyx/Asset/AssetType.h"
 #include "Onyx/Core/Base.h"
 #include "Onyx/Core/Buffer.h"
+#include "Onyx/Core/JSON.h"
 #include "Onyx/Core/Log.h"
 #include "Onyx/Core/Result.h"
 #include "Onyx/Core/UUID.h"
+#include "Onyx/Scene/Components.h"
+#include "Onyx/Scene/Entity.h"
 #include "Onyx/Scene/Prefab.h"
 #include "Onyx/Scene/PrefabLibrary.h"
+#include "Onyx/Scene/Scene.h"
 #include "Onyx/Scene/SceneSerializer.h"
 #include "Support/LogCapture.h"
 #include "Support/Testing.h"
@@ -111,8 +115,7 @@ namespace Onyx {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE(
-			"PrefabLibrary: caches per handle and drops an entry on a change notification" * OX_TEST_PENDING("3.4"))
+		TEST_CASE("PrefabLibrary: caches per handle and drops an entry on a change notification")
 		{
 			const Ref<std::vector<ProjectFile>> files = CreateRef<std::vector<ProjectFile>>();
 			files->push_back(
@@ -198,6 +201,54 @@ namespace Onyx {
 			REQUIRE(kept.IsOk());
 			CHECK(kept.GetValue() == reloaded.GetValue());
 			CHECK(crate.ReadCount == 2);
+		}
+
+		TEST_CASE(
+			"PrefabLibrary: reads as a document whatever the template's code, so an unregistered handle loads with "
+			"its warning")
+		{
+			// A prefab is a document (Scene.md section 4): the library replaces the template's Code by ParseError, so a
+			// well-formed handle that names no registered asset is kept with a warning, where the template's
+			// InvalidArgument would make it NotFound
+			const std::string text = R"({"Entities": [{"Components": {"MeshRenderer": {"Mesh": ")"
+				+ UnknownHandle.ToString()
+				+ R"("}}, "ID": "1111111111111111", "Name": "Crate"}], "FormatVersion": 1, "Name": "Crate", )"
+				+ R"("Type": "Prefab"})";
+			const Ref<std::vector<ProjectFile>> files = CreateRef<std::vector<ProjectFile>>();
+			files->push_back({ CrateHandle, AssetType::Prefab, "Assets/Prefabs/Crate.oxprefab", text });
+			AssetManager assets(CreateScope<MemorySource>(files));
+			SceneReadContext readContext;
+			readContext.Assets = &assets.GetRegistry();
+			readContext.Code = ErrorCode::InvalidArgument;
+
+			// The same document read directly: NotFound under the template's code, one warning under ParseError
+			const Result<JSON> document = ParseJSON(text);
+			REQUIRE(document.IsOk());
+			const std::string_view meshPointer = "/Entities/0/Components/MeshRenderer/Mesh";
+			SceneReadContext commandRead = readContext;
+			const Result<Ref<const Prefab>> rejected = Prefab::Load(document.GetValue(), commandRead);
+			REQUIRE_FALSE(rejected.IsOk());
+			CHECK(rejected.GetError().Code == ErrorCode::NotFound);
+			CHECK(rejected.GetError().Pointer == meshPointer);
+			SceneReadContext documentRead = readContext;
+			documentRead.Code = ErrorCode::ParseError;
+			REQUIRE(Prefab::Load(document.GetValue(), documentRead).IsOk());
+			REQUIRE(documentRead.Diagnostics.Warnings.size() == 1);
+			CHECK(documentRead.Diagnostics.Warnings[0].Pointer == meshPointer);
+			CHECK(documentRead.Diagnostics.Errors.empty());
+
+			// The library reads like documentRead: the prefab loads with the handle kept, and nothing is logged
+			PrefabLibrary library(assets, readContext);
+			Testing::LogCapture capture;
+			const Result<Ref<const Prefab>> crate = library.Get(CrateHandle);
+			REQUIRE(crate.IsOk());
+			CHECK(capture.GetEntries(LogLevel::Warning).empty());
+			Scene scene("Main");
+			InstantiateOptions options;
+			options.PreserveUUIDs = true;
+			const Entity instance = scene.Instantiate(*crate.GetValue(), Entity(), options);
+			REQUIRE(instance.IsValid());
+			CHECK(instance.GetComponent<MeshRendererComponent>().Mesh == UnknownHandle);
 		}
 	}
 

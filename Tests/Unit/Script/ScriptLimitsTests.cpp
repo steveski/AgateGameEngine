@@ -41,8 +41,7 @@ namespace Onyx {
 
 	TEST_SUITE("Script")
 	{
-		TEST_CASE(
-			"ScriptLimits: the TypeInfo describes every field with its range and default" * OX_TEST_PENDING("3.4"))
+		TEST_CASE("ScriptLimits: the TypeInfo describes every field with its range and default")
 		{
 			const std::array<LimitField, 4> expected = { {
 				{ "MemoryLimitMiB", FieldKind::UInt, sizeof(uint32_t), 65536.0, 256 },

@@ -73,8 +73,7 @@ namespace Onyx {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE(
-			"SceneMigrations: an injected Scene v0 -> v1 step runs through the serializer" * OX_TEST_PENDING("3.4"))
+		TEST_CASE("SceneMigrations: an injected Scene v0 -> v1 step runs through the serializer")
 		{
 			const JSON document = ParseDocument(R"({
 				"FormatVersion": 0,
@@ -105,8 +104,7 @@ namespace Onyx {
 			CHECK(rejected.GetError().Pointer == "/FormatVersion");
 		}
 
-		TEST_CASE("SceneMigrations: every production step has fixtures and newer versions fail with VersionTooNew"
-			* OX_TEST_PENDING("3.4"))
+		TEST_CASE("SceneMigrations: every production step has fixtures and newer versions fail with VersionTooNew")
 		{
 			const std::array<const DocumentMigrations*, 3> tables = { &GetSceneMigrations(), &GetPrefabMigrations(),
 				&GetProjectMigrations() };
