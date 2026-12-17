@@ -12,9 +12,10 @@
 #   ox_get_test_environment(<label> <outVariable>)
 #
 # Test-executable directories and globs are relative to Tests/; script paths are relative to the repository root.
-# Every registration carries its label's scalar properties (Testing.md §2.1): LABELS, TIMEOUT (multiplied by 3 under
-# ASan and UBSan and by 10 under TSan, T15), PROCESSORS or RUN_SERIAL where the label needs them, SKIP_RETURN_CODE 77
-# and, for coverage producers, FIXTURES_REQUIRED Coverage; doctest registrations also pass
+# Every registration carries its label's scalar properties (Testing.md §2.1): LABELS, TIMEOUT (multiplied by the
+# build's factor of _ox_get_test_timeout_multiplier, T15: 3 under ASan and UBSan and 10 under TSan, times 5 in an MSVC
+# Debug build), PROCESSORS or RUN_SERIAL where the label needs them, SKIP_RETURN_CODE 77 and, for coverage producers,
+# FIXTURES_REQUIRED Coverage; doctest registrations also pass
 # --no-intro=true --no-version=true. The list-valued ENVIRONMENT_MODIFICATION (Testing.md §2.3, with the sanitizer
 # option sets of §8.4) never travels through doctest_discover_tests, which flattens PROPERTIES (Arch D82): a generated
 # CTest script <build>/Tests/<Target>-<Label>-Properties.cmake sets it after discovery, and Scripts/RunTests.py checks
@@ -71,13 +72,38 @@ set(OX_TEST_RUN_SERIAL_LABELS packaging perf)
 set(OX_TEST_LAVAPIPE_LABELS gpu golden scenario feature export)
 set(OX_TEST_DEVICE_LABELS gpu golden scenario feature export packaging perf)
 
-if(OX_SANITIZE STREQUAL "Address;Undefined")
-	set(OX_TEST_TIMEOUT_MULTIPLIER 3)
-elseif(OX_SANITIZE STREQUAL "Thread")
-	set(OX_TEST_TIMEOUT_MULTIPLIER 10)
-else()
-	set(OX_TEST_TIMEOUT_MULTIPLIER 1)
+# _ox_get_test_timeout_multiplier(<sanitize> <msvcDebug> <outVariable>): the factor by which a build multiplies every
+# label's TIMEOUT, since ctest has no timeout multiplier (Design/Testing.md T15). <sanitize> is the build's OX_SANITIZE:
+# empty gives 1, Address;Undefined 3 and Thread 10, for the run time that the instrumentation adds. <msvcDebug> is a
+# CMake boolean, true in an MSVC Debug build, clang-cl included, because the Debug configuration and not the compiler
+# makes the build slow: the debug CRT (/MTd, Arch D20) with its checked iterators and debug heap, and /Od /Ob0 /RTC1.
+# In such a build the heaviest unit cases ran about 9 to 13 times as long as in Clang debug, past the 60 s unit timeout,
+# so it multiplies the factor by 5; 10 would push the feature label's run past the windows CI job's 120-minute limit,
+# its 900 s becoming 150 minutes (docs/Decisions.md, 3.amend-11). The factors multiply. Any other <sanitize> value is a
+# programmer error, since OnyxOptions.cmake refuses it: a FATAL_ERROR that names it.
+function(_ox_get_test_timeout_multiplier sanitize msvcDebug outVariable)
+	if(sanitize STREQUAL "")
+		set(multiplier 1)
+	elseif(sanitize STREQUAL "Address;Undefined")
+		set(multiplier 3)
+	elseif(sanitize STREQUAL "Thread")
+		set(multiplier 10)
+	else()
+		message(FATAL_ERROR "_ox_get_test_timeout_multiplier: \"${sanitize}\" is no OX_SANITIZE value; the values are "
+			"empty, \"Address;Undefined\" and \"Thread\" (OnyxOptions.cmake).")
+	endif()
+	if(msvcDebug)
+		math(EXPR multiplier "${multiplier} * 5")
+	endif()
+	set(${outVariable} ${multiplier} PARENT_SCOPE)
+endfunction()
+
+set(oxMsvcDebug FALSE)
+if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+	set(oxMsvcDebug TRUE)
 endif()
+_ox_get_test_timeout_multiplier("${OX_SANITIZE}" ${oxMsvcDebug} OX_TEST_TIMEOUT_MULTIPLIER)
+unset(oxMsvcDebug)
 
 function(_ox_require_test_label label)
 	if(NOT label IN_LIST OX_TEST_LABELS)

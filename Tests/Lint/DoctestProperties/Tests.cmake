@@ -1,8 +1,10 @@
-# "Lint: DoctestProperties" (docs/Design/Testing.md §18, §19; Arch D82, T19): a list-valued ENVIRONMENT_MODIFICATION
-# reaches a discovered doctest case's process whole. DoctestProperties.cmake configures, builds and runs a scratch
-# project below this build's TestOutput/Tmp/ with the repository's cmake/OnyxTesting.cmake and the pinned doctest
-# discovery, using this build's generator and C++ compiler; ox_apply_test_label gives the test the lint label's
-# properties and environment.
+# "Lint: DoctestProperties" (docs/Design/Testing.md §18, §19; Arch D82, T15, T19): a list-valued
+# ENVIRONMENT_MODIFICATION reaches a discovered doctest case's process whole; a discovered case registered under the
+# factor of an MSVC Debug build carries its label's TIMEOUT times that factor; _ox_get_test_timeout_multiplier gives
+# every pair of sanitizer value and MSVC Debug its factor and refuses an unknown sanitizer; and the module gives this
+# build the factor of its own pair. DoctestProperties.cmake configures, builds and runs a scratch project below this
+# build's TestOutput/Tmp/ with the repository's cmake/OnyxTesting.cmake and the pinned doctest discovery, using this
+# build's generator and C++ compiler; ox_apply_test_label gives the test the lint label's properties and environment.
 add_test(NAME "Lint: DoctestProperties"
 	COMMAND "${CMAKE_COMMAND}"
 		"-DOX_REPOSITORY_DIRECTORY=${CMAKE_SOURCE_DIR}"

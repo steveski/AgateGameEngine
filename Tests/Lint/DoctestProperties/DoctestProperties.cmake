@@ -1,10 +1,15 @@
-# "Lint: DoctestProperties" (docs/Design/Testing.md §2.2, §18, §19; Arch D82, T19): a list-valued
+# "Lint: DoctestProperties" (docs/Design/Testing.md §2.2, §18, §19; Arch D82, T15, T19): a list-valued
 # ENVIRONMENT_MODIFICATION, which cmake/OnyxTesting.cmake assigns after doctest's discovery through its generated
 # <Target>-<Label>-Properties.cmake (doctest_discover_tests flattens PROPERTIES, so a list there keeps only its first
-# entry), reaches each discovered test's process whole. In a fresh scratch directory this script configures and builds
-# ProbeProject.cmake with this build's generator and C++ compiler and checks:
+# entry), reaches each discovered test's process whole, and each discovered test carries its label's TIMEOUT times the
+# factor of its registration. In a fresh scratch directory this script configures ProbeProject.cmake with this build's
+# generator and C++ compiler, which checks _ox_get_test_timeout_multiplier (its factor matrix, the scratch build's own
+# factor and the refusal of an unknown sanitizer), failing the configure on a mismatch, and registers the probe's cases
+# under the factor of an MSVC Debug build, so that a registration that drops the factor fails step 1. It builds the
+# probe and checks:
 #   1. ctest --show-only=json-v1 lists the probe's two cases, under the labels lint and gpu, each with exactly the
-#      ENVIRONMENT_MODIFICATION list that ox_get_test_environment returns for its label;
+#      ENVIRONMENT_MODIFICATION list that ox_get_test_environment returns for its label and the TIMEOUT of that label,
+#      OX_TEST_TIMEOUT_<label> times the factor of the registration;
 #   2. run directly in an environment where every variable the lists set is missing and every variable they unset is
 #      present, each case fails, so its check detects an entry that did not arrive;
 #   3. ctest, in that same environment, passes both cases: every entry reached the test process through the property
@@ -32,9 +37,16 @@ file(WRITE "${oxSourceDirectory}/CMakeLists.txt"
 	"project(OnyxDoctestProperties LANGUAGES CXX)\n"
 	"include(\"\${OX_REPOSITORY_DIRECTORY}/Tests/Lint/DoctestProperties/ProbeProject.cmake\")\n")
 
-# Fails the test with what went wrong, naming the kept scratch directory.
-function(_ox_fail message)
-	message(FATAL_ERROR "${message}\nThe scratch project stays in ${OX_SCRATCH_DIRECTORY}.")
+# Fails the test with what went wrong, naming the kept scratch directory. The message's arguments are joined as
+# message() joins them, each one whole: ARGV<n> keeps an argument's semicolons, which ${ARGN} would split at.
+function(_ox_fail)
+	set(text "")
+	set(argumentIndex 0)
+	while(argumentIndex LESS ARGC)
+		string(APPEND text "${ARGV${argumentIndex}}")
+		math(EXPR argumentIndex "${argumentIndex} + 1")
+	endwhile()
+	message(FATAL_ERROR "${text}\nThe scratch project stays in ${OX_SCRATCH_DIRECTORY}.")
 endfunction()
 
 # Runs a command; a non-zero exit fails the test with its output. The output is returned in outVariable.
@@ -61,7 +73,7 @@ _ox_run("Building the probe" oxOutput "${CMAKE_COMMAND}" --build "${oxBuildDirec
 include("${oxBuildDirectory}/ExpectedEnvironment.cmake")
 file(READ "${oxBuildDirectory}/ProbeExecutable.txt" oxProbe)
 
-# 1. The registered tests, their labels and their ENVIRONMENT_MODIFICATION lists.
+# 1. The registered tests, their labels, their ENVIRONMENT_MODIFICATION lists and their TIMEOUTs.
 _ox_run("Listing the probe's tests" oxListing "${OX_CTEST_COMMAND}" --test-dir "${oxBuildDirectory}"
 	--show-only=json-v1)
 string(JSON oxTestCount ERROR_VARIABLE oxError LENGTH "${oxListing}" tests)
@@ -76,11 +88,16 @@ foreach(oxTest RANGE ${oxLastTest})
 	set(oxLabels "")
 	set(oxEnvironment "")
 	set(oxEnvironmentCount -1)
+	set(oxTimeout "")
+	set(oxTimeoutType "")
 	math(EXPR oxLastProperty "${oxPropertyCount} - 1")
 	foreach(oxProperty RANGE ${oxLastProperty})
 		string(JSON oxPropertyName GET "${oxListing}" tests ${oxTest} properties ${oxProperty} name)
 		if(oxPropertyName STREQUAL "LABELS")
 			string(JSON oxLabels GET "${oxListing}" tests ${oxTest} properties ${oxProperty} value 0)
+		elseif(oxPropertyName STREQUAL "TIMEOUT")
+			string(JSON oxTimeoutType TYPE "${oxListing}" tests ${oxTest} properties ${oxProperty} value)
+			string(JSON oxTimeout GET "${oxListing}" tests ${oxTest} properties ${oxProperty} value)
 		elseif(oxPropertyName STREQUAL "ENVIRONMENT_MODIFICATION")
 			string(JSON oxEnvironmentCount LENGTH "${oxListing}" tests ${oxTest} properties ${oxProperty} value)
 			math(EXPR oxLastEntry "${oxEnvironmentCount} - 1")
@@ -105,6 +122,19 @@ foreach(oxTest RANGE ${oxLastTest})
 		_ox_fail("\"${oxName}\" carries the ENVIRONMENT_MODIFICATION \"${oxEnvironment}\" (${oxEnvironmentCount} "
 			"entries), not the ${OX_PROBE_${oxExpectedLabel}_ENTRY_COUNT} entries of the ${oxExpectedLabel} label: "
 			"\"${OX_PROBE_${oxExpectedLabel}_ENTRIES}\".")
+	endif()
+	# ctest lists TIMEOUT as a JSON number such as 9000.0, which EQUAL compares by value; EQUAL ignores text after a
+	# leading number, so the value must be a JSON number first.
+	if(oxTimeoutType STREQUAL "")
+		_ox_fail("\"${oxName}\" carries no TIMEOUT, not the ${OX_PROBE_${oxExpectedLabel}_TIMEOUT} of the "
+			"${oxExpectedLabel} label registered under the factor ${OX_PROBE_TIMEOUT_MULTIPLIER} of an MSVC Debug "
+			"build.")
+	endif()
+	if(NOT oxTimeoutType STREQUAL "NUMBER" OR NOT oxTimeout EQUAL OX_PROBE_${oxExpectedLabel}_TIMEOUT)
+		_ox_fail("\"${oxName}\" carries the TIMEOUT ${oxTimeout} (JSON ${oxTimeoutType}), not the "
+			"${OX_PROBE_${oxExpectedLabel}_TIMEOUT} of the ${oxExpectedLabel} label registered under the factor "
+			"${OX_PROBE_TIMEOUT_MULTIPLIER} of an MSVC Debug build: OX_TEST_TIMEOUT_${oxExpectedLabel} times that "
+			"factor (Design/Testing.md T15).")
 	endif()
 	list(APPEND oxSeenLabels ${oxExpectedLabel})
 endforeach()
@@ -140,4 +170,7 @@ _ox_run("Running the probe through ctest" oxOutput ${oxHostile} "${OX_CTEST_COMM
 
 file(REMOVE_RECURSE "${OX_SCRATCH_DIRECTORY}")
 message(STATUS "Lint: DoctestProperties: the lint (${OX_PROBE_lint_ENTRY_COUNT} entries) and gpu "
-	"(${OX_PROBE_gpu_ENTRY_COUNT} entries) ENVIRONMENT_MODIFICATION lists reach their discovered tests whole")
+	"(${OX_PROBE_gpu_ENTRY_COUNT} entries) ENVIRONMENT_MODIFICATION lists reach their discovered tests whole, which, "
+	"registered under the factor ${OX_PROBE_TIMEOUT_MULTIPLIER} of an MSVC Debug build, carry the TIMEOUTs "
+	"${OX_PROBE_lint_TIMEOUT} and ${OX_PROBE_gpu_TIMEOUT}, and _ox_get_test_timeout_multiplier gives its factor "
+	"matrix, the module gives this build its own factor and an unknown sanitizer is refused")

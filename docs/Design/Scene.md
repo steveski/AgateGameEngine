@@ -911,8 +911,13 @@ files hold 76 cases. The four `MaxEntities` cases (two of them WP 3.3's) took 7.
 the gate's load in clang debug (docs/Decisions.md, WP 3.4, V-y). 3.amend-10 cut each to 5.3–5.7 s alone in clang debug
 (7.4–7.5 s before) and, alone on a loaded machine, to about 9.6 s from 12.0 s, since `CheckInvariants` looks each
 component storage up once per check (§10) and a creation looks its parent up once (docs/Decisions.md, 3.amend-10, Y-b).
-The Windows jobs run unoptimized MSVC Debug against the 60 s `unit` timeout, so the Phase 3 gate's CI run, the first
-MSVC build of this code, decides whether they need a known issue (V-y). **(A)** marks a Roadmap Phase 3 acceptance item.
+In the Phase 3 gate's CI run 49982910532, the first MSVC build of this code, the four cases and
+`SceneSerializer: a 100,000-deep chain round-trips` passed in every Linux and macOS job that runs `unit`
+(`linux-clang`, `linux-gcc13`, `linux-asan` and `macos`). In MSVC Debug they ran past the 60 s `unit` timeout: all
+five in the `windows` job and three in `windows-min`, where two of the four `MaxEntities` cases finished within it
+under MSVC 14.38. So an MSVC Debug build scales every label's timeout by 5, which gives a `unit` case 300 s, and the
+cases stay as they are (Testing.md T15; docs/Decisions.md, 3.amend-11, B-a). **(A)** marks a Roadmap Phase 3
+acceptance item.
 
 | Test cases | Prove |
 |---|---|
