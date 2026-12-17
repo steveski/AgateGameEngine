@@ -62,10 +62,9 @@ namespace Onyx {
 		}
 	}
 
-	void Scene::Implementation::InitializeActiveState(Scene& scene, entt::entity root)
+	void Scene::Implementation::InitializeActiveState(Scene& scene, entt::entity root, entt::entity parent)
 	{
 		entt::registry& registry = scene.m_Registry;
-		const entt::entity parent = GetParentHandle(scene, root);
 		PendingState next = { .Entity = root,
 			.IsParentActive = parent == entt::null || !registry.all_of<InactiveInHierarchyComponent>(parent) };
 		std::vector<PendingState> pending;

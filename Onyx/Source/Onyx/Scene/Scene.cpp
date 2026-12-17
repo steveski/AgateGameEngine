@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -47,23 +48,74 @@ namespace Onyx {
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
-		// The number of components of the list that entity holds
-		template<typename... Component>
-		size_t CountComponents(const entt::registry& registry, entt::entity entity, ComponentList<Component...>)
+		// The storage of T in a registry, looked up once: the registry's const all_of and try_get look it up on every
+		// call, which a check of a million entities would repeat some twenty times per entity. Contains and TryGet
+		// return exactly what those two do, so in a registry without the storage no entity holds T. A reader serves one
+		// check of a registry that nothing changes meanwhile, so the storage that it found stays valid.
+		template<typename T>
+		class StorageReader
 		{
-			return (static_cast<size_t>(registry.all_of<Component>(entity)) + ...);
-		}
+		public:
+			explicit StorageReader(const entt::registry& registry)
+				: m_Storage(registry.storage<T>())
+			{}
+
+			// registry.all_of<T>(entity)
+			bool Contains(entt::entity entity) const { return m_Storage != nullptr && m_Storage->contains(entity); }
+			// registry.try_get<T>(entity)
+			const T* TryGet(entt::entity entity) const { return Contains(entity) ? &m_Storage->get(entity) : nullptr; }
+		private:
+			const entt::storage_for_t<T>* m_Storage = nullptr;
+		};
+
+		template<typename List>
+		class ComponentCounter;
+
+		// Counts the components of a list that an entity holds, with one StorageReader per component
+		template<typename... Component>
+		class ComponentCounter<ComponentList<Component...>>
+		{
+		public:
+			explicit ComponentCounter(const entt::registry& registry)
+				: m_Readers(StorageReader<Component>(registry)...)
+			{}
+
+			// The number of the list's components that entity holds
+			size_t Count(entt::entity entity) const
+			{
+				return std::apply(
+					[entity](const StorageReader<Component>&... readers) {
+						return (static_cast<size_t>(readers.Contains(entity)) + ...);
+					},
+					m_Readers);
+			}
+		private:
+			std::tuple<StorageReader<Component>...> m_Readers;
+		};
 
 		// Checks Design/Scene.md §10's invariants 1-3 in O(n) on a scene whose state may be corrupted: the registry is
-		// read only through try_get, all_of and valid, the UUID map only through find, and the walk marks what it
-		// visited, so every corruption ends in a failure message, never in an assertion or an endless loop.
-		// Invariants 4 and 5 are properties of operations, which the tests prove.
+		// read only through its entity storage's live range, valid, and the contains and get of its component storages,
+		// each looked up once (StorageReader), the UUID map only through find and size, and the walk marks what it
+		// visited, so every corruption ends in a failure message, never in an assertion or an endless loop. Invariants
+		// 4 and 5 are properties of operations, which the tests prove.
 		class InvariantChecker
 		{
 		public:
 			InvariantChecker(const entt::registry& registry, const std::unordered_map<UUID, entt::entity>& entities,
 				std::span<const entt::entity> roots, std::string& failure)
-				: m_Registry(registry), m_Entities(entities), m_Roots(roots), m_Failure(failure)
+				: m_Registry(registry),
+				  m_Entities(entities),
+				  m_Roots(roots),
+				  m_Failure(failure),
+				  m_IDs(registry),
+				  m_Names(registry),
+				  m_Relationships(registry),
+				  m_Transforms(registry),
+				  m_WorldTransforms(registry),
+				  m_Disabled(registry),
+				  m_InactiveInHierarchy(registry),
+				  m_Tags(registry),
+				  m_Colliders(registry)
 			{}
 
 			// Whether the invariants hold; otherwise describes the first violation found in the failure string
@@ -108,7 +160,7 @@ namespace Onyx {
 					{
 						// The other entity may come later in this loop, so its components are not checked yet
 						const entt::entity other = mapped->second;
-						const IDComponent* otherID = IsLive(other) ? m_Registry.try_get<IDComponent>(other) : nullptr;
+						const IDComponent* otherID = IsLive(other) ? m_IDs.TryGet(other) : nullptr;
 						if (otherID != nullptr && otherID->ID == id)
 						{
 							return Fail(fmt::format(
@@ -236,8 +288,8 @@ namespace Onyx {
 					mark |= VisitedMark;
 					visitedCount++;
 
-					const bool isInactive = next.IsParentInactive || m_Registry.all_of<DisabledComponent>(next.Entity);
-					const bool hasInactive = m_Registry.all_of<InactiveInHierarchyComponent>(next.Entity);
+					const bool isInactive = next.IsParentInactive || m_Disabled.Contains(next.Entity);
+					const bool hasInactive = m_InactiveInHierarchy.Contains(next.Entity);
 					if (isInactive && !hasInactive)
 					{
 						return Fail(
@@ -277,19 +329,19 @@ namespace Onyx {
 			// |Scale| component is at least MinimumScale
 			bool CheckValues(entt::entity entity)
 			{
-				const size_t colliderCount = CountComponents(m_Registry, entity, ColliderComponents{});
+				const size_t colliderCount = m_Colliders.Count(entity);
 				if (colliderCount > 1)
 				{
 					return Fail(fmt::format("Invariant 3 (colliders): {} holds {} colliders, at most one",
 						Describe(entity), colliderCount));
 				}
-				const Result<void> name = Scene::ValidateEntityName(m_Registry.try_get<NameComponent>(entity)->Name);
+				const Result<void> name = Scene::ValidateEntityName(m_Names.TryGet(entity)->Name);
 				if (!name.IsOk())
 				{
 					return Fail(fmt::format(
 						"Invariant 3 (name): {} has an invalid name: {}", Describe(entity), name.GetError().Message));
 				}
-				if (const TagComponent* tags = m_Registry.try_get<TagComponent>(entity))
+				if (const TagComponent* tags = m_Tags.TryGet(entity))
 				{
 					std::vector<std::string_view> sorted(tags->Tags.begin(), tags->Tags.end());
 					for (const std::string_view tag : sorted)
@@ -309,7 +361,7 @@ namespace Onyx {
 							"Invariant 3 (tags): {} lists the tag '{}' twice", Describe(entity), *duplicate));
 					}
 				}
-				const TransformComponent& transform = *m_Registry.try_get<TransformComponent>(entity);
+				const TransformComponent& transform = *m_Transforms.TryGet(entity);
 				if (!IsFinite(transform.Translation) || !IsFinite(transform.Rotation) || !IsFinite(transform.Scale))
 					return Fail(fmt::format(
 						"Invariant 3 (transform): {} has a Transform that is not finite", Describe(entity)));
@@ -325,15 +377,15 @@ namespace Onyx {
 			// The name of the first core component that entity lacks; empty when it has them all
 			std::string_view FindMissingCoreComponent(entt::entity entity) const
 			{
-				if (!m_Registry.all_of<IDComponent>(entity))
+				if (!m_IDs.Contains(entity))
 					return "IDComponent";
-				if (!m_Registry.all_of<NameComponent>(entity))
+				if (!m_Names.Contains(entity))
 					return "NameComponent";
-				if (!m_Registry.all_of<RelationshipComponent>(entity))
+				if (!m_Relationships.Contains(entity))
 					return "RelationshipComponent";
-				if (!m_Registry.all_of<TransformComponent>(entity))
+				if (!m_Transforms.Contains(entity))
 					return "TransformComponent";
-				if (!m_Registry.all_of<WorldTransformComponent>(entity))
+				if (!m_WorldTransforms.Contains(entity))
 					return "WorldTransformComponent";
 				return {};
 			}
@@ -348,10 +400,10 @@ namespace Onyx {
 				return mapped->second;
 			}
 			// The accessors below read components that CheckIdentities found on every live entity
-			UUID GetID(entt::entity entity) const { return m_Registry.try_get<IDComponent>(entity)->ID; }
+			UUID GetID(entt::entity entity) const { return m_IDs.TryGet(entity)->ID; }
 			const RelationshipComponent& GetRelationship(entt::entity entity) const
 			{
-				return *m_Registry.try_get<RelationshipComponent>(entity);
+				return *m_Relationships.TryGet(entity);
 			}
 			// The mark of a live entity, whose index is at most the highest live index
 			uint8_t& GetMark(entt::entity entity) { return m_Marks[entt::to_entity(entity)]; }
@@ -361,8 +413,8 @@ namespace Onyx {
 			// stays printable UTF-8 whatever bytes a corrupted name holds.
 			std::string Describe(entt::entity entity) const
 			{
-				const NameComponent* name = m_Registry.try_get<NameComponent>(entity);
-				const IDComponent* id = m_Registry.try_get<IDComponent>(entity);
+				const NameComponent* name = m_Names.TryGet(entity);
+				const IDComponent* id = m_IDs.TryGet(entity);
 				const std::string idText = id != nullptr ? id->ID.ToString() : "<no ID>";
 				if (name == nullptr)
 					return fmt::format("<no name> ({})", idText);
@@ -389,6 +441,15 @@ namespace Onyx {
 			std::string& m_Failure;
 			std::span<const entt::entity> m_Live;
 			std::vector<uint8_t> m_Marks; // Mark bits per entity index
+			StorageReader<IDComponent> m_IDs;
+			StorageReader<NameComponent> m_Names;
+			StorageReader<RelationshipComponent> m_Relationships;
+			StorageReader<TransformComponent> m_Transforms;
+			StorageReader<WorldTransformComponent> m_WorldTransforms;
+			StorageReader<DisabledComponent> m_Disabled;
+			StorageReader<InactiveInHierarchyComponent> m_InactiveInHierarchy;
+			StorageReader<TagComponent> m_Tags;
+			ComponentCounter<ColliderComponents> m_Colliders;
 		};
 
 	}
@@ -574,9 +635,10 @@ namespace Onyx {
 		OX_CORE_ASSERT(implementation.Unannounced.contains(root), "Entity {} was announced already",
 			m_Registry.get<IDComponent>(root).ID.ToString());
 
-		Implementation::InitializeActiveState(*this, root);
-		std::vector<Implementation::PendingChild> pendingChildren;
+		// One parent lookup serves the active state and the world transforms, both of which root's parent seeds
 		const entt::entity parent = Implementation::GetParentHandle(*this, root);
+		Implementation::InitializeActiveState(*this, root, parent);
+		std::vector<Implementation::PendingChild> pendingChildren;
 		if (parent == entt::null)
 		{
 			Implementation::UpdateSubtreeWorldTransforms(*this, root, nullptr, pendingChildren);

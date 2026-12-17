@@ -1480,7 +1480,12 @@ the run's cap as `--max-budget-usd` (Arch §12.2 step 3), and every due agent ru
 orchestrator adds every other entry (a container case that `--gate release` could not run, Arch D46, which counts only
 at that gate, §10.1; a CI job that failed at a gate, Arch D108) in the `N.gate` commit of the gate at which the user
 accepted it; `--check-requirements` reads the entries from the working tree before that commit (§10.1), and no gate
-step needs them.
+step needs them. An acceptance that no proof names, such as an unverified item of a known-issue file that no test or CI
+job checks, is an entry whose `Items` name the items in words that match no proof and no CTest name, as the Phase 2
+gate's entry for the two Windows items of `KI-2.4-3` does: the entry documents the acceptance, its `Decision` heading
+must still exist, and `--check-requirements` lists it with "accepted at this gate: nothing", since it accepts no proof
+and no `NotVerified` item of a record. The orchestrator amendment that verifies an accepted item, or fixes an accepted
+CI job, removes the item from its entry, and the entry with its last item (docs/Decisions.md, 3.amend-10, Y-d).
 `Tools.ClaudeCode.Minimum` is the agent-run floor that `AgentRun.py` checks (Arch D68, WP 4.6). Ownership moves 2.3 →
 4.6 → 10.3 → 12.3 (Roadmap): WP 10.3 fills the digest and snapshot; WP 12.3 adds the CI golden-container digest and the
 LunarG Vulkan SDK version of the `macos` job; `XcodeMacOS` (16.0, whose Apple Clang 16 is the macOS floor) and

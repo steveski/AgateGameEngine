@@ -109,7 +109,9 @@ an addition (above), as cereal's `LICENSE` was (the `Cereal` entry, W-a).
   without names syncs every entry).
 - `Cereal` follows `MoltenVK`: its `Commit` is the whole content of `ExternalRevisions/cereal_repo_revision` at
   MoltenVK's pinned tag, so a MoltenVK bump also runs `update Cereal --ref <the new tag's cereal_repo_revision>` and
-  moves `Cereal`'s `URL`, `SHA256`, `Commit` and `Version` in the same commit.
+  moves `Cereal`'s `URL`, `SHA256`, `Commit` and `Version` in the same commit. That re-pin is a pin change of its own
+  (another commit of cereal's source), so the user's approval of the MoltenVK bump also names Cereal's new revision
+  (Critical rule 1).
 - `GltfSampleAssets`: one `raw.githubusercontent.com` source per kept file (`glTF/**`, `LICENSE.md`, `metadata.json` of
   each model) at one `Commit`, each with an `As` path `Models/<Model>/...`. A bump moves every URL, the `Commit` and the
   `Version` together, keeps the total at or below 30 MiB (larger needs the user's decision) and updates the CC-BY-4.0

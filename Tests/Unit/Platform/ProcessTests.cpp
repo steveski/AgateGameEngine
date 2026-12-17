@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -71,19 +72,38 @@ namespace Onyx {
 		// early when output arrives, so only the calls without output count.
 		constexpr int MaxIdlePumps = 300;
 
-		// The decimal number text, nullopt when it is not one
+		// The uint64_t that text spells in 1 to 20 decimal digits, leading zeros included; nullopt for any other text:
+		// empty, a sign, a space or another non-digit, 21 digits or more, or a value above 18446744073709551615. Every
+		// uint64_t, since CheckInheritance passes 64-bit identities: on macOS st_ino is a 64-bit value (a pipe's comes
+		// from a kernel address, so it needs 20 digits whenever it is 10^19 or more), and a negative 32-bit dev_t
+		// sign-extends when it is cast to uint64_t; on Windows a handle value is pointer-sized.
 		std::optional<uint64_t> ParseNumber(std::string_view text)
 		{
-			if (text.empty() || text.size() > 19)
+			constexpr size_t MaxDigits = 20; // The digits of 18446744073709551615
+			if (text.empty() || text.size() > MaxDigits)
 				return std::nullopt;
 			uint64_t number = 0;
 			for (const char character : text)
 			{
 				if (character < '0' || character > '9')
 					return std::nullopt;
-				number = number * 10 + static_cast<uint64_t>(character - '0');
+				const auto digit = static_cast<uint64_t>(character - '0');
+				// number * 10 + digit fits exactly when number <= (max - digit) / 10, which nothing can overflow
+				if (number > (std::numeric_limits<uint64_t>::max() - digit) / 10)
+					return std::nullopt;
+				number = number * 10 + digit;
 			}
 			return number;
+		}
+
+		// The number of times fragment occurs in text, without overlaps
+		size_t CountOccurrences(std::string_view text, std::string_view fragment)
+		{
+			size_t count = 0;
+			for (size_t position = text.find(fragment); position != std::string_view::npos;
+				position = text.find(fragment, position + fragment.size()))
+				++count;
+			return count;
 		}
 
 		// The argument at index of a helper as a number, failing the helper when it is none
@@ -836,9 +856,74 @@ namespace Onyx {
 			::close(probe[0]);
 			::close(probe[1]);
 #endif
+			// A failing child says why on its standard error, such as an argument that it could not read
+			CAPTURE(run.Stderr);
 			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
 			CHECK(run.Exit.Code == 0);
 			CHECK(run.Stdout == "pipe\npipe\npipe\nnot inherited\n");
+		}
+
+		TEST_CASE("Process: CheckInheritance reads 20-digit numbers and refuses 21 digits and values above uint64_t")
+		{
+			// The parser: every uint64_t in 1 to 20 digits, leading zeros included, and no other text
+			CHECK(ParseNumber("0") == uint64_t{ 0 });
+			CHECK(ParseNumber("00000000000000000001") == uint64_t{ 1 });
+			CHECK(ParseNumber("10000000000000000000") == uint64_t{ 10'000'000'000'000'000'000u });
+			CHECK(ParseNumber("18446744073709551615") == std::numeric_limits<uint64_t>::max());
+			const std::array<std::string_view, 11> notNumbers = { "", "18446744073709551616", "99999999999999999999",
+				"100000000000000000000", "000000000000000000001", "+1", "-1", " 1", "1 ", "1a", "0x1" };
+			for (const std::string_view text : notNumbers)
+			{
+				const std::string shown(text);
+				CAPTURE(shown);
+				CHECK_FALSE(ParseNumber(text).has_value());
+			}
+
+			// The helper in a child: 20-digit numbers give its report for an identity that it does not find, and a
+			// value above uint64_t or a 21-digit one fails it with "Argument <n> of the helper is no number"
+			constexpr std::string_view NoNumber = "of the helper is no number";
+			struct Refusal
+			{
+				std::vector<std::string> Arguments = {};
+				std::string Message = {};
+			};
+#if defined(_WIN32)
+			// A handle value that no handle has, since user-mode handle values are small; the path is never opened
+			const std::string path = fmt::format("{}/Tmp/NoInheritanceProbe", Testing::GetTestOutputDirectory());
+			const std::vector<std::string> found = { "10000000000000000000", path };
+			const std::array<Refusal, 2> refusals = {
+				Refusal{ .Arguments = { "18446744073709551616", path },
+					.Message = "CheckInheritance: Argument 1 of the helper is no number" },
+				Refusal{ .Arguments = { "100000000000000000000", path },
+					.Message = "CheckInheritance: Argument 1 of the helper is no number" }
+			};
+#else
+			// Standard input, a pipe, against the largest inode and a device number that no file has: Linux reports
+			// 32-bit device numbers, and macOS's 32-bit dev_t cast to uint64_t is below 2^31 or at least 2^64 - 2^31
+			const std::vector<std::string> found = { "0", "10000000000000000000", "18446744073709551615" };
+			const std::array<Refusal, 2> refusals = {
+				Refusal{ .Arguments = { "0", "18446744073709551616", "18446744073709551615" },
+					.Message = "CheckInheritance: Argument 2 of the helper is no number" },
+				Refusal{ .Arguments = { "0", "10000000000000000000", "100000000000000000000" },
+					.Message = "CheckInheritance: Argument 3 of the helper is no number" }
+			};
+#endif
+			const ProcessResult run = RunToEnd(MakeHelperSpecification("CheckInheritance", found));
+			CAPTURE(run.Stderr);
+			CHECK(run.Exit.Kind == ProcessExitKind::Exited);
+			CHECK(run.Exit.Code == 0);
+			CHECK(run.Stdout == "pipe\npipe\npipe\nnot inherited\n");
+			CHECK(CountOccurrences(run.Stderr, NoNumber) == 0);
+			for (const Refusal& refusal : refusals)
+			{
+				CAPTURE(refusal.Message);
+				const ProcessResult refused = RunToEnd(MakeHelperSpecification("CheckInheritance", refusal.Arguments));
+				CAPTURE(refused.Stderr);
+				CHECK(refused.Exit.Kind == ProcessExitKind::Exited);
+				CHECK(refused.Exit.Code == 1);
+				CHECK(CountOccurrences(refused.Stderr, refusal.Message) == 1);
+				CHECK(CountOccurrences(refused.Stderr, NoNumber) == 1);
+			}
 		}
 
 		TEST_CASE("Process: IsProcessAlive is true for a child until it is reaped")

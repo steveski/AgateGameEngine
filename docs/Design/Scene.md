@@ -816,11 +816,14 @@ reads cleanly, so `CON` beside an error elsewhere reports only the other error. 
 4. While deferring, `Destroy`, `RemoveComponent` and `SetActive` change nothing until the flush.
 5. `JSONWriter(Serialize(Deserialize(bytes)))` = `bytes` for canonical bytes; scene order depends on the hierarchy only.
 
-`CheckInvariants` checks rules 1–3 in O(n), with a mark array sized to the highest live index; it reads only through
-EnTT's `try_get`, `all_of`, `valid` and `find`, so it never asserts and always ends, even on a corrupted scene. Its
-message starts with "Invariant N (rule):" and names an entity as `'name' (uuid)`, an invalid name in fmt's escaped
-form (`{:?}`) and a missing one as `<no name>`; the test helper `Testing::GetComponentLabel` names a descriptor outside
-`AllComponents` "UnknownComponent" (docs/Decisions.md, WP 3.3, S-h).
+`CheckInvariants` checks rules 1–3 in O(n), with a mark array sized to the highest live index; it reads the registry
+only through the live range of its entity storage, `valid`, and the `contains` and `get` of each component storage,
+which it looks up once per check (`get` only after `contains`, so it reads what `all_of` and `try_get` would, and a
+missing storage holds nothing), and the UUID map only through `find` and `size`, so it never asserts and always ends,
+even on a corrupted scene (docs/Decisions.md, 3.amend-10, Y-b). Its message starts with "Invariant N (rule):" and names
+an entity as `'name' (uuid)`, an invalid name in fmt's escaped form (`{:?}`) and a missing one as `<no name>`; the test
+helper `Testing::GetComponentLabel` names a descriptor outside `AllComponents` "UnknownComponent" (docs/Decisions.md,
+WP 3.3, S-h).
 
 ## 11. Threading, errors, platforms
 
@@ -896,14 +899,16 @@ FeatureTest.oxscene save, load, save is byte-identical`, `Robustness: 10,000 see
 fail without crashing` and the `FeatureTest:` case) are WP 3.0 skeletons in `Tests/Unit/FeatureTest/`, pending 3.5. WP
 3.3's cases find entities by identity, never by name, and each owning WP times its million-entity case against the
 scaled `unit` label timeout (T15 has no per-case timeout). WP 3.3 added 18 cases to WP 3.0's 23 skeletons, so the Scene
-core runs 41; its two `MaxEntities` cases take about 12 s each in clang debug under the wp gate's load (7.6–7.8 s
+core runs 41; its two `MaxEntities` cases took about 12 s each in clang debug under the wp gate's load (7.6–7.8 s
 alone, against the 60 s `unit` timeout), which the Phase 3 gate's CI run checks with KI-3-1's jobs (docs/Decisions.md,
 WP 3.3, S-k). WP 3.4 removed the markers of its 36 skeletons and added 39 cases to the Scene, Runtime and Script suites
 (and the 13 `JSONSchemaValidator:` cases of `TEST_SUITE("Support")`, Testing.md §18), and 3.amend-7 added 1, so its
 files hold 76 cases. The four `MaxEntities` cases (two of them WP 3.3's) took 7.6–8.5 s alone and up to 10.7 s under
-the gate's load in clang debug; the Windows jobs run unoptimized MSVC Debug against the 60 s `unit` timeout, so the
-Phase 3 gate's CI run, the first MSVC build of this code, decides whether they need a known issue (docs/Decisions.md,
-WP 3.4, V-y). **(A)** marks a Roadmap Phase 3 acceptance item.
+the gate's load in clang debug (docs/Decisions.md, WP 3.4, V-y). 3.amend-10 cut each to 5.3–5.7 s alone in clang debug
+(7.4–7.5 s before) and, alone on a loaded machine, to about 9.6 s from 12.0 s, since `CheckInvariants` looks each
+component storage up once per check (§10) and a creation looks its parent up once (docs/Decisions.md, 3.amend-10, Y-b).
+The Windows jobs run unoptimized MSVC Debug against the 60 s `unit` timeout, so the Phase 3 gate's CI run, the first
+MSVC build of this code, decides whether they need a known issue (V-y). **(A)** marks a Roadmap Phase 3 acceptance item.
 
 | Test cases | Prove |
 |---|---|

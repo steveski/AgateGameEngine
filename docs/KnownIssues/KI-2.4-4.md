@@ -7,8 +7,9 @@
   (orchestrator decision H-a for WP 2.4); where it refuses a deletion with POSIX semantics, no other deletion takes the
   name of a file that other handles hold open, so Onyx falls back to `FileDispositionInfo` as decided on 2026-12-15
   (orchestrator decision K-a, amendment `3.amend-2`, which also gave both fallbacks one refusal set). Projects belong
-  on NTFS. The `windows` and `windows-min` CI jobs verify the NTFS rename path from the Phase 2 gate on (`KI-2.4-3`)
-  and the NTFS deletion path from the first push after `3.amend-2` on (`KI-2.4-7`).
+  on NTFS. The `windows` and `windows-min` jobs of CI runs 49466186827 and 49745456007 passed the NTFS rename path
+  (Impact); the NTFS deletion path of K-a is first run by the Phase 3 gate's CI run, the first push after `3.amend-2`
+  (`KI-2.4-7`).
 
 ## Problem
 Every replace step on Windows (`FileSystem::WriteFileAtomic`, `AtomicFileWriter::Commit`, `FileSystem::Copy` and
@@ -57,9 +58,11 @@ On a volume without POSIX semantics, writing a file that a reader holds open fai
 new file can take it, until the reader closes it, and removing a tree with such a file fails after about one second
 with `IOError` naming the file's directory, while the entries removed before stay removed. A volume that refused POSIX
 semantics with a code outside the refusal set would fail every replace and removal with `IOError`, held file or not,
-instead of falling back. NTFS volumes replace at once (unverified until the Windows CI jobs of the Phase 2 gate pass,
-`KI-2.4-3`) and remove at once (unverified until those of the first push after `3.amend-2` run, `KI-2.4-7`); Linux and
-macOS are not affected.
+instead of falling back. NTFS volumes replace at once: both Windows jobs passed `FileSystem: an atomic write replaces a
+file that a reader holds open` in CI runs 49466186827 and 49745456007. Since `3.amend-2` they also remove at once,
+unverified until the Windows jobs of the Phase 3 gate's CI run, the first push after it, pass the cases of `KI-2.4-7`.
+The fallbacks run only on a volume that refuses POSIX semantics, which no CI runner's volume is known to do, so no CI
+run has exercised them. Linux and macOS are not affected.
 
 ## Workaround
 Keep projects and exported games on NTFS volumes, or close every `File`, `VFSFile` and `PakFile` of a path before

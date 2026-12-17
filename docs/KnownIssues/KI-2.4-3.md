@@ -4,9 +4,12 @@
 - **Area:** Platform
 - **Plan:** None for the two items that the user accepted as `NotVerified` at the Phase 2 gate (`docs/Decisions.md`,
   "2026-12-16 — Phase 2 gate", O-e): the Windows test code that only a build without `_DEBUG` compiles, and
-  `GetFullPathNameW` with a rootless path longer than `MAX_PATH`. CI run 49745456007 verified every other item
-  (Problem). A later orchestrator amendment that adds a CI step building `windows-msvc-release` and running `unit`, or a
-  `unit` case that resolves such a path, verifies its item; this file closes once both are verified
+  `GetFullPathNameW` with a rootless path longer than `MAX_PATH`. CI runs 49466186827 and 49745456007 verified every
+  other item (Problem); the macOS items rest on both, since `Process: only the three pipes are inherited`, which shows
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` at work, passed on macOS only in the former. A later orchestrator amendment that adds a
+  CI step building `windows-msvc-release` and running `unit`, or a `unit` case that resolves such a path, verifies its
+  item and removes that item from the Phase 2 gate's `NotVerified` entry in `Scripts/ToolVersions.json` (Testing.md
+  §10.4), the entry going with its last item; this file closes once both are verified
 
 ## Problem
 WP 2.4 built and tested Platform and the test support only on the dev box (openSUSE Tumbleweed with glibc; Clang 23.1
@@ -70,10 +73,13 @@ against stand-ins for the Windows declarations); that `TestMainAbort`'s own `abo
 and that the debug CRT's reports reach stderr without a dialog.
 
 The third run, 49745456007 for `main` ebc676d (the Phase 2 gate), passed `windows` and `windows-min`, every `unit` case
-included, and in `macos` every `unit` case but `Process: only the three pipes are inherited`, which fails on the test's
-own argument parser (KI-2-2). It verified what the second run left open: MSVC compiled the Windows code that 2.amend-6
-added to `TestMainTests.cpp`, `TestMainAbort`'s own `abort()` ended the process with exit code 3, and the debug CRT's
-reports reached standard error without a dialog. Only the two items that no job builds or runs remain.
+included, and in `macos` every `unit` case but `Process: only the three pipes are inherited`, which failed on the test's
+own argument parser (KI-2-2, closed by 3.amend-10). That case passed on macOS in the second run, which so showed
+`POSIX_SPAWN_CLOEXEC_DEFAULT` at work; in the third its standard-output check proves nothing, since a refused argument
+reads as 0 and the child then reports `not inherited` whatever it holds. The third run verified what the second left
+open: MSVC compiled the Windows code that 2.amend-6 added to `TestMainTests.cpp`, `TestMainAbort`'s own `abort()` ended
+the process with exit code 3, and the debug CRT's reports reached standard error without a dialog. Only the two items
+that no job builds or runs remain.
 
 Neither item can be observed with a CI job or a local preset. On Windows, a build of `windows-msvc-release` that runs
 `unit` would compile and run the first, in `cmd` after `vcvarsall.bat x64`, as the Windows jobs run `RunTests.py`:
@@ -88,12 +94,14 @@ that makes such a path absolute with `FileSystem::MakeAbsolute`, which on Window
 `MAX_PATH + 1` characters and grows the buffer until the result fits.
 
 ## Impact
-Run 49745456007 passed both Windows jobs and every macOS `unit` case but KI-2-2's, so only the two accepted items stay
-unverified: the test code without `_DEBUG` and `GetFullPathNameW` with a rootless path beyond `MAX_PATH`. No local
-preset builds with MSVC or Apple Clang, so only a CI run finds a change that breaks those builds or their `unit` cases.
-Linux is verified: `linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`, `linux-clang-asan` and
-`linux-clang-tsan` build warning-free from clean directories and pass every `unit` case, the shared rules of
-`FileSystem.cpp`, `Internal/ExtendedLengthPath.cpp` (the `\\?\` form) and `Internal/ProcessOutput.cpp` included.
+Runs 49466186827 and 49745456007 verified every other item: the latter passed both Windows jobs and every macOS `unit`
+case but KI-2-2's, and the former passed that case on macOS, where it showed `POSIX_SPAWN_CLOEXEC_DEFAULT` at work. So
+only the two accepted items stay unverified: the test code without `_DEBUG` and `GetFullPathNameW` with a rootless path
+beyond `MAX_PATH`. No local preset builds with MSVC or Apple Clang, so only a CI run finds a change that breaks those
+builds or their `unit` cases. Linux is verified: `linux-clang-debug`, `linux-gcc-debug`, `linux-gcc-release`,
+`linux-clang-asan` and `linux-clang-tsan` build warning-free from clean directories and pass every `unit` case, the
+shared rules of `FileSystem.cpp`, `Internal/ExtendedLengthPath.cpp` (the `\\?\` form) and `Internal/ProcessOutput.cpp`
+included.
 
 ## Workaround
 None
@@ -101,4 +109,4 @@ None
 ## Resolution
 The user accepted the two remaining items as `NotVerified` at the Phase 2 gate (`docs/Decisions.md`,
 "2026-12-16 — Phase 2 gate", O-e), recorded with a `Scripts/ToolVersions.json` `NotVerified` entry in the `2.gate`
-commit; CI run 49745456007 verified the other items.
+commit; CI runs 49466186827 and 49745456007 verified the other items, the macOS ones on both (Impact).

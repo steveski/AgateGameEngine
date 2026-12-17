@@ -1741,6 +1741,16 @@ _HETA_JOINED: Final = (
     b"    Permission is hereby granted, free of charge.\n  </copyright>\n\n"
 )
 """Vendor/Heta/LICENSE as sync must write it, spelled out rather than computed by the code under test."""
+# San, another archaic Greek letter, has Cereal's form: a File entry whose one download is the upstream LICENSE that its
+# License.Files names, so the joined LICENSE that sync writes takes the place of the download.
+_SAN_COMMIT: Final = "5" * 40
+_SAN_URL: Final = f"https://raw.githubusercontent.com/onyx-test/san/{_SAN_COMMIT}/LICENSE"
+_SAN_LICENSE: Final = b"Copyright (c) 2026, San Authors\nAll rights reserved.\n\nRedistribution and use are permitted.\n"
+_SAN_JOINED: Final = (
+    b"----- LICENSE -----\nCopyright (c) 2026, San Authors\nAll rights reserved.\n\n"
+    b"Redistribution and use are permitted.\n\n"
+)
+"""Vendor/San/LICENSE as sync must write it, spelled out rather than computed by the code under test."""
 
 
 def _alpha_archive(top: str, commit: str, extra: bytes = b"") -> bytes:
@@ -2161,6 +2171,27 @@ def _case_sync_files_with_kept_license(fixture: _Fixture) -> None:
     )
     _expect_equal(tree["LICENSE"], expected, "the joined LICENSE carries the kept upstream LICENSE first")
     _expect_equal(tree["include/bundled/fmt.license.rst"], _SIGMA_FMT_LICENSE, "the bundled license stays as kept")
+
+
+def _case_sync_file_download_named_license(fixture: _Fixture) -> None:
+    # A repository of its own in the scratch directory, so the Good repository's entries and counts stay as they are;
+    # the fake transport serves the one download.
+    source = {"SHA256": _sha256_bytes(_SAN_LICENSE), "URL": _SAN_URL}
+    license_spec = {"Files": [LICENSE_NAME], "Spdx": "BSD-3-Clause"}
+    entry = _entry(
+        "San", "File", license_spec, [source], Commit=_SAN_COMMIT, Platforms=["macOS"], Version=_SAN_COMMIT[:7]
+    )
+    fixture.transport.serve(_SAN_URL, _SAN_LICENSE)
+    workspace = fixture._repository("San", [entry])
+    before = len(fixture.transport.requests)
+    sync(workspace, ["San"])
+    _expect_equal(fixture.transport.requests[before:], [_SAN_URL], "requests (the one download)")
+    tree = _tree(workspace, "San")
+    _expect_equal(sorted(tree), [LICENSE_NAME, VERSION_NAME], "Vendor/San files")
+    _expect_equal(tree[LICENSE_NAME], _SAN_JOINED, "the joined LICENSE, the downloaded text under its header line")
+    workspace.out = io.StringIO()
+    verify(workspace)
+    _expect("verify: all 1 entries match" in workspace.out.getvalue(), "verify summary")
 
 
 def _entry_index(document: dict[str, Any], name: str) -> int:
@@ -2874,6 +2905,10 @@ _SELF_TEST_CASES: Final[tuple[tuple[str, Callable[[_Fixture], None]], ...]] = (
     ("sync: an Archive member (own SHA256, As name) from the cache; License Files", _case_sync_archive_member),
     ("sync: License Extract range", _case_sync_extract),
     ("sync: License Files naming the kept upstream LICENSE (Spdlog's form)", _case_sync_files_with_kept_license),
+    (
+        "sync: a File entry whose one download is the LICENSE that License.Files names (Cereal's form); verify passes",
+        _case_sync_file_download_named_license,
+    ),
     (
         "sync: License Files joining a whole file and Extract ranges of two files (GLFW's form); verify takes the "
         "ranges again and rejects one changed byte and another item order",

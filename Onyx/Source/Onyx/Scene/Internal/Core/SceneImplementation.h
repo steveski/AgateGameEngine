@@ -267,8 +267,9 @@ namespace Onyx {
 		// descending only below entities whose state flipped, and appends the flipped entities in scene order
 		static void RefreshActiveState(Scene& scene, entt::entity root, std::vector<Entity>& flips);
 		// Sets InactiveInHierarchy over all of root's subtree from Disabled and the state of root's parent, reporting
-		// nothing: the first state of a created entity is no flip
-		static void InitializeActiveState(Scene& scene, entt::entity root);
+		// nothing: the first state of a created entity is no flip. parent is GetParentHandle(scene, root), which the
+		// caller has at hand already.
+		static void InitializeActiveState(Scene& scene, entt::entity root, entt::entity parent);
 		// SetActive at its turn: toggles DisabledComponent, refreshes and reports the flips; a no-op when the flag
 		// already equals active
 		static void ApplySetActive(Scene& scene, entt::entity entity, bool active);

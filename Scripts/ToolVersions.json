@@ -13,11 +13,6 @@
 		},
 		{
 			"Decision": "2026-12-16 — Phase 2 gate",
-			"Items": ["CI macos"],
-			"Reason": "The macos job of CI run 49745456007 failed only \"Process: only the three pipes are inherited\", on the test's own argument parser (KI-2-2); an orchestrator amendment early in Phase 3 fixes it and removes this entry"
-		},
-		{
-			"Decision": "2026-12-16 — Phase 2 gate",
 			"Items": ["KI-2.4-3: Windows test code that only a build without _DEBUG compiles", "KI-2.4-3: GetFullPathNameW with a rootless path longer than MAX_PATH"],
 			"Reason": "No CI job builds Windows tests without _DEBUG, and no unit case resolves such a path (KI-2.4-3)"
 		}
