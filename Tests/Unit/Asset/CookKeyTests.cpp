@@ -35,7 +35,8 @@ namespace Onyx {
 			return hash.Finalize();
 		}
 
-		// Mesh #1 of a .gltf whose first dependency is missing: the input of the committed digest
+		// Mesh #1 of a .gltf whose first dependency is missing: the input of the committed digest. Its versions are 1
+		// whatever CookedFormats.h holds, so a version bump leaves the digest as it is.
 		CookKeyInputs GetFixedInputs()
 		{
 			return { .ProductType = AssetType::Mesh,
@@ -67,7 +68,8 @@ namespace Onyx {
 			CHECK(ToHex(ComputeCookKey(GetFixedInputs()))
 				== "ea24cb4ff9c2a0e4757dc7a1e7faac2eb4c6d279733d881a6dc7b11cef6097a6");
 
-			// MakeCookKeyInputs takes the versions of CookedFormats.h and the canonical .meta texts
+			// MakeCookKeyInputs takes the versions of CookedFormats.h and the canonical .meta texts: with those
+			// versions, it builds the fixed input
 			const AssetMeta meta = { .AssetType = AssetType::Model,
 				.Handle = AssetHandle(0x8f3a6c1e2b4d5f70),
 				.Importer = GetDefaultImportSettings(AssetType::Model) };
@@ -79,7 +81,10 @@ namespace Onyx {
 			CHECK(inputs.FormatVersion == CookedFormatVersion::Mesh);
 			CHECK(inputs.CanonicalSettings == DefaultModelSettings);
 			CHECK(inputs.CanonicalSubAssets == "[]");
-			CHECK(ComputeCookKey(inputs) == ComputeCookKey(GetFixedInputs()));
+			CookKeyInputs versioned = GetFixedInputs();
+			versioned.ImporterVersion = ImporterVersion::Model;
+			versioned.FormatVersion = CookedFormatVersion::Mesh;
+			CHECK(ComputeCookKey(inputs) == ComputeCookKey(versioned));
 		}
 
 		TEST_CASE("CookKey: changes with source bytes, dependency bytes, a missing dependency, settings, importer "

@@ -33,7 +33,9 @@ namespace Onyx {
 	// vertices and MaxMeshIndices indices per mesh; every buffer view, accessor and sparse range is checked with
 	// 64-bit arithmetic before cgltf_validate (cgltf's saturating number parsing makes a count beyond LLONG_MAX arrive
 	// as LLONG_MAX, which fails these checks), and an accessor without a buffer view must have a count that fits the
-	// mesh product's uint32_t counts (else an error at "/accessors/<i>/count") before anything is allocated;
+	// mesh product's uint32_t counts (else an error at "/accessors/<i>/count") before anything is allocated; Import
+	// also refuses, before cgltf_validate, parent links that form a cycle and a node deeper than MaxGltfNodeDepth,
+	// each an error at "/nodes/<i>";
 	// extensionsRequired may name only KHR_texture_transform, KHR_mesh_quantization, KHR_materials_unlit,
 	// KHR_materials_emissive_strength and KHR_lights_punctual (any other is an error at "/extensionsRequired/<i>");
 	// sparse indices and non-finite positions are errors. Points and lines are dropped, skins import in bind pose and

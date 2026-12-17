@@ -1,11 +1,11 @@
 # KI-3.2-1: cgltf_validate takes time quadratic in a glTF's node depth, minutes at MaxGltfNodes
 
-- **Status:** Open
+- **Status:** Closed (Work-Package 3.amend-9)
 - **Area:** Tools
-- **Plan:** The orchestrator decides at the Phase 3 gate between a node-depth limit that `GltfSource::Load` checks in
-  linear time before `cgltf_validate` (a new Design/Assets.md §10 limit, recorded in docs/Decisions.md), a fix of the
-  cycle check in cgltf itself (a pin update through skill `onyx-vendor-update`, which needs the user's approval at a
-  gate, `AGENTS.md` hard rule 3), or accepting the cost as it is.
+- **Plan:** Done: at the end of Phase 3 the orchestrator chose the node-depth limit that `GltfSource::Load` checks in
+  linear time before `cgltf_validate`, and orchestrator amendment 3.amend-9 landed it (`docs/Decisions.md`,
+  "2026-12-17 — Import limits and Phase 3 notes (3.amend-9)", X-a and X-b); the cgltf fix through a pin update and
+  accepting the cost were rejected
 
 ## Problem
 Design/Assets.md §3.2 step 4 runs `cgltf_validate` on every glTF that passes the range checks, and §10 admits up to
@@ -40,7 +40,33 @@ minutes; it neither crashes nor produces wrong data, and documents with shallow 
 affected.
 
 ## Workaround
-None: a running cook cannot be cancelled. Removing the file from the project keeps later scans from cooking it again.
+None needed since the fix.
 
 ## Resolution
-None yet.
+Closed by orchestrator amendment 3.amend-9 (decisions X-a, X-b and X-v). `Onyx/Source/Onyx/Asset/CookedFormats.h` has
+`MaxGltfNodeDepth = 1024`: a node's depth is the number of nodes on its path from a root of the node forest, the root
+included. After the range checks and before `cgltf_validate`, `GltfSource::Load`
+(`OnyxTools/Source/OnyxTools/Import/Internal/GltfSource.cpp`) runs `CheckNodeHierarchy`, which climbs the parent links
+once, without recursion, in time linear in the node count (about 26 ms for 131,072 nodes in Clang Debug). Parent links
+that form a cycle are a `ParseError` at `/nodes/<i>` that names a node of the cycle, and so is the first node in index
+order that lies deeper than the limit, with its depth and the limit; such a file cooks nothing. `cgltf_validate`'s walk
+up the parents of every node then takes at most `MaxGltfNodes × MaxGltfNodeDepth` (2^30) steps for the worst file that
+passes (Design/Assets.md §3.2, §10). Real models are far shallower: a skeleton's chain is tens of bones.
+
+The reproduction above now exits 1 after 2.6 s of CPU time (4.9 s while another build ran) with one Error diagnostic at
+`/nodes/1024`, "Assets/Chain17.gltf: node 1024 lies at depth 1025, deeper than the 1024 (MaxGltfNodeDepth) that a
+model's node tree may reach", and no product. These cases of `Tests/Unit/Tools/Import/GltfImporterTests.cpp` cover the
+limit and the cycle check:
+- `GltfImporter: a chain of MaxGltfNodeDepth nodes cooks`
+- `GltfImporter: a chain of MaxGltfNodeDepth + 1 nodes is an error at node 1024 that names the limit`
+- `GltfImporter: of several nodes deeper than MaxGltfNodeDepth, the error names the first in index order`
+- `GltfImporter: a chain of 2^17 nodes is an error at node 1024, before cgltf_validate` (3.39 s alone in Clang Debug,
+  where the cook of the same chain took 12.70 s on the amendment's base and 32.6 s above; nearly all of it is the Debug
+  build's JSON handling of the 4.2 MB document)
+- `GltfImporter: a parent cycle that no root reaches is an error at one of its nodes` (a closed chain of 2^16 nodes, a
+  node that is its own child, and a chain that hangs from a cycle of three nodes)
+- `GltfImporter: a forest of chains that each reach MaxGltfNodeDepth cooks`
+
+Cached products are cooked again once: the amendment raised `ImporterVersion::Model` to 2 (X-v), so the entries that
+the old importer cooked match no key, the editor's next scan cooks every model once more, and a model deeper than the
+limit then gets this error instead of keeping its old products.

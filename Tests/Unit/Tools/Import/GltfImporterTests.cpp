@@ -24,6 +24,7 @@
 
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <array>
@@ -178,6 +179,79 @@ namespace Onyx {
 			const Testing::ImportCapture capture = ImportModel(document.ToGltf(), settings);
 			REQUIRE(capture.Succeeded);
 			return Testing::ReadMeshProduct(capture, 0);
+		}
+
+		// A document of chainCount chains of chainLength nodes without meshes, chain c holding nodes c × chainLength
+		// onwards, each node the only child of the one before it, so the last node of a chain lies at depth
+		// chainLength. Scene 0, the default scene, holds the first node of each chain. When isClosed, the last node of
+		// each chain holds the first instead, so every node has a parent, no root reaches a chain and the document has
+		// no scene, which cgltf_parse would refuse for a root with a parent.
+		JSON MakeNodeChains(uint32_t chainCount, uint32_t chainLength, bool isClosed)
+		{
+			JSON nodes = JSON::array();
+			JSON roots = JSON::array();
+			for (uint32_t chain = 0; chain < chainCount; ++chain)
+			{
+				const uint32_t first = chain * chainLength;
+				const uint32_t last = first + chainLength - 1;
+				roots.push_back(first);
+				for (uint32_t node = first; node < last; ++node)
+					nodes.push_back(JSON{ { "children", JSON::array({ node + 1 }) } });
+				nodes.push_back(isClosed ? JSON{ { "children", JSON::array({ first }) } } : JSON::object());
+			}
+			JSON document = { { "asset", { { "version", "2.0" } } }, { "nodes", std::move(nodes) } };
+			if (!isClosed)
+			{
+				document["scene"] = 0;
+				document["scenes"] = JSON::array({ JSON{ { "nodes", std::move(roots) } } });
+			}
+			return document;
+		}
+
+		// Writes document into directory as Synthetic.gltf, then reads and imports it as a cook does: ReadImportSource,
+		// which also scans its dependencies, then GltfImporter at ModelPath. A failed write or read fails the running
+		// case.
+		Testing::ImportCapture CookModelFile(const Testing::TempDirectory& directory, const JSON& document)
+		{
+			const std::string file = JoinPath(directory.GetPath(), "Synthetic.gltf");
+			const Buffer bytes = Testing::GltfDocument::WriteText(document);
+			REQUIRE(FileSystem::WriteFileAtomic(file, bytes.GetBytes()).IsOk());
+			const ImportSource source = Testing::RequireValue(ReadImportSource(
+				file, ModelPath, AssetType::Model, Testing::ImportSourceHandle, ModelImportSettings{}));
+			const GltfImporter importer{};
+			return Testing::CaptureImport(importer, source);
+		}
+
+		// The number of nodes of model whose Parent is not the node before it within its chain of chainLength nodes
+		// (none for each chain's first node), in the pre-order of MakeNodeChains' scene. Never throws, so a CHECK may
+		// call it.
+		size_t CountChainParentMismatches(const ModelData& model, uint32_t chainLength)
+		{
+			size_t mismatches = 0;
+			for (size_t node = 0; node < model.Nodes.size(); ++node)
+			{
+				const std::optional<uint32_t> expected =
+					node % chainLength == 0 ? std::nullopt : std::optional<uint32_t>(static_cast<uint32_t>(node - 1));
+				mismatches += model.Nodes[node].Parent == expected ? 0u : 1u;
+			}
+			return mismatches;
+		}
+
+		// The index of the node that the JSON Pointer "/nodes/<i>" names; nullopt for any other pointer. Never throws,
+		// so a CHECK may call it.
+		std::optional<uint32_t> GetPointerNode(std::string_view pointer)
+		{
+			constexpr std::string_view Prefix = "/nodes/";
+			if (!pointer.starts_with(Prefix) || pointer.size() == Prefix.size() || pointer.size() > Prefix.size() + 7)
+				return std::nullopt;
+			uint32_t node = 0;
+			for (const char digit : pointer.substr(Prefix.size()))
+			{
+				if (digit < '0' || digit > '9')
+					return std::nullopt;
+				node = node * 10 + static_cast<uint32_t>(digit - '0');
+			}
+			return node;
 		}
 
 	}
@@ -1971,6 +2045,138 @@ namespace Onyx {
 			CHECK(mesh.Submeshes[0].MaterialIndex == 1);
 			CHECK(mesh.Submeshes[1].IndexOffset == 3);
 			CHECK(mesh.Submeshes[1].MaterialIndex == DefaultMaterialIndex);
+		}
+
+		TEST_CASE("GltfImporter: a chain of MaxGltfNodeDepth nodes cooks")
+		{
+			// Its last node lies at depth 1024, the limit itself
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture = CookModelFile(directory, MakeNodeChains(1, MaxGltfNodeDepth, false));
+			REQUIRE(capture.Succeeded);
+			CHECK(capture.Diagnostics.empty());
+			const ModelData model = Testing::ReadModelProduct(capture);
+			REQUIRE(model.Nodes.size() == MaxGltfNodeDepth);
+			CHECK(CountChainParentMismatches(model, MaxGltfNodeDepth) == 0);
+		}
+
+		TEST_CASE("GltfImporter: a chain of MaxGltfNodeDepth + 1 nodes is an error at node 1024 that names the limit")
+		{
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture =
+				CookModelFile(directory, MakeNodeChains(1, MaxGltfNodeDepth + 1, false));
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.Products.empty());
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics[0];
+			CHECK(error.Severity == DiagnosticSeverity::Error);
+			CHECK(error.Path == ModelPath);
+			CHECK(error.Pointer == "/nodes/1024");
+			CHECK(error.Message.find("node 1024 ") != std::string::npos);
+			CHECK(error.Message.find("depth 1025") != std::string::npos);
+			CHECK(error.Message.find(fmt::format("{} (MaxGltfNodeDepth)", MaxGltfNodeDepth)) != std::string::npos);
+		}
+
+		TEST_CASE(
+			"GltfImporter: of several nodes deeper than MaxGltfNodeDepth, the error names the first in index order")
+		{
+			// A chain of 1030 nodes numbered from its leaf: node i holds node i - 1, and scene 0 holds node 1029, so
+			// nodes 0 to 5 lie at depths 1030 down to 1025
+			constexpr uint32_t ChainLength = MaxGltfNodeDepth + 6;
+			JSON nodes = JSON::array({ JSON::object() });
+			for (uint32_t node = 1; node < ChainLength; ++node)
+				nodes.push_back(JSON{ { "children", JSON::array({ node - 1 }) } });
+			const JSON document = { { "asset", { { "version", "2.0" } } }, { "scene", 0 },
+				{ "scenes", JSON::array({ JSON{ { "nodes", JSON::array({ ChainLength - 1 }) } } }) },
+				{ "nodes", std::move(nodes) } };
+
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture = CookModelFile(directory, document);
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.Products.empty());
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics[0];
+			CHECK(error.Pointer == "/nodes/0");
+			CHECK(error.Message.find("node 0 ") != std::string::npos);
+			CHECK(error.Message.find("depth 1030") != std::string::npos);
+		}
+
+		TEST_CASE("GltfImporter: a chain of 2^17 nodes is an error at node 1024, before cgltf_validate")
+		{
+			// cgltf_validate walks up from every node to its root, in time quadratic in the depth: this chain took
+			// 12.7 s to 32.6 s to cook in Clang Debug without the depth check, which is linear in the node count and
+			// refuses it before cgltf_validate runs, so the error is not cgltf's
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture = CookModelFile(directory, MakeNodeChains(1, 1u << 17u, false));
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.Products.empty());
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics[0];
+			CHECK(error.Severity == DiagnosticSeverity::Error);
+			CHECK(error.Pointer == "/nodes/1024");
+			CHECK(error.Message.find("MaxGltfNodeDepth") != std::string::npos);
+			CHECK(error.Message.find("cgltf's validation") == std::string::npos);
+		}
+
+		TEST_CASE("GltfImporter: a parent cycle that no root reaches is an error at one of its nodes")
+		{
+			// cgltf_parse refuses a node with two parents and a scene root with a parent, so a cycle is a closed chain
+			// of single parents, possibly with trees hanging from it. cgltf_validate would refuse it too, but without
+			// naming a node; the cycle check, which runs first, names one of its nodes at its JSON Pointer.
+			JSON document;
+			std::vector<uint32_t> cycle; // The nodes that form the cycle
+			SUBCASE("A closed chain of 2^16 nodes")
+			{
+				constexpr uint32_t CycleLength = 1u << 16u;
+				document = MakeNodeChains(1, CycleLength, true);
+				for (uint32_t node = 0; node < CycleLength; ++node)
+					cycle.push_back(node);
+			}
+			SUBCASE("A node that is its own child")
+			{
+				document = MakeNodeChains(1, 1, true);
+				cycle = std::vector<uint32_t>{ 0 };
+			}
+			SUBCASE("A chain that hangs from a cycle of three nodes")
+			{
+				// Nodes 2, 3 and 4 hold each other in turn; node 3 also holds node 0, which holds node 1, so the walk
+				// up from node 0, the first in index order, enters the cycle at node 3
+				document = { { "asset", { { "version", "2.0" } } },
+					{ "nodes",
+						JSON::array({ JSON{ { "children", JSON::array({ 1 }) } }, JSON::object(),
+							JSON{ { "children", JSON::array({ 3 }) } }, JSON{ { "children", JSON::array({ 4, 0 }) } },
+							JSON{ { "children", JSON::array({ 2 }) } } }) } };
+				cycle = std::vector<uint32_t>{ 2, 3, 4 };
+			}
+
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture = CookModelFile(directory, document);
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.Products.empty());
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics[0];
+			CHECK(error.Severity == DiagnosticSeverity::Error);
+			CHECK(error.Path == ModelPath);
+			CAPTURE(error.Pointer);
+			CAPTURE(error.Message);
+			const std::optional<uint32_t> pointerNode = GetPointerNode(error.Pointer);
+			REQUIRE(pointerNode.has_value());
+			const uint32_t named = pointerNode.value_or(0);
+			CHECK(std::ranges::find(cycle, named) != cycle.end());
+			CHECK(error.Message.find(fmt::format("node {} ", named)) != std::string::npos);
+			CHECK(error.Message.find("cycle") != std::string::npos);
+		}
+
+		TEST_CASE("GltfImporter: a forest of chains that each reach MaxGltfNodeDepth cooks")
+		{
+			constexpr uint32_t ChainCount = 4;
+			const Testing::TempDirectory directory;
+			const Testing::ImportCapture capture =
+				CookModelFile(directory, MakeNodeChains(ChainCount, MaxGltfNodeDepth, false));
+			REQUIRE(capture.Succeeded);
+			CHECK(capture.Diagnostics.empty());
+			const ModelData model = Testing::ReadModelProduct(capture);
+			REQUIRE(model.Nodes.size() == size_t{ ChainCount } * MaxGltfNodeDepth);
+			CHECK(CountChainParentMismatches(model, MaxGltfNodeDepth) == 0);
 		}
 	}
 

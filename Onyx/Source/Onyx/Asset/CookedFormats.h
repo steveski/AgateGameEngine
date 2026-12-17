@@ -27,10 +27,11 @@ namespace Onyx {
 	struct TextureData;
 
 	// The version of an importer's output, in every cook key: bump it when an importer's products can change for the
-	// same input (§5)
+	// same input (§5). Texture and Model are 2 since 3.amend-9, whose BMP and TGA end checks, top-down BMPs and glTF
+	// node-depth limit change their products (docs/Decisions.md, X-v).
 	struct ImporterVersion
 	{
-		static constexpr uint32_t Texture = 1, Environment = 1, Model = 1, AudioClip = 1;
+		static constexpr uint32_t Texture = 2, Environment = 1, Model = 2, AudioClip = 1;
 	};
 
 	// The version of each cooked product format, in every cook key; readers accept exactly these values (§5)
@@ -57,7 +58,11 @@ namespace Onyx {
 	inline constexpr uint32_t MaxTextureDimension = 16384;    // Texels per side (STBI_MAX_DIMENSIONS)
 	inline constexpr uint32_t MaxTextureMipCount = 15;        // The full chain of a 16384 side
 	inline constexpr uint32_t MaxGltfNodes = 1u << 20u;       // Nodes of one glTF file
-	inline constexpr uint32_t MaxSubAssets = 1u << 20u;       // Sub-assets of one glTF file
+	// A glTF node's depth is the number of nodes on its path from a root of the node forest, the root included (a
+	// root has depth 1). An import refuses a file that has a deeper node or whose parent links form a cycle, before
+	// cgltf_validate, whose parent walk then costs at most MaxGltfNodes × MaxGltfNodeDepth steps.
+	inline constexpr uint32_t MaxGltfNodeDepth = 1024;
+	inline constexpr uint32_t MaxSubAssets = 1u << 20u;                          // Sub-assets of one glTF file
 	inline constexpr uint64_t MaxGltfAllocationSize = 4ull * 1024 * 1024 * 1024; // Bytes cgltf may allocate per file
 	inline constexpr uint32_t MaxMeshVertices = 16777215;              // Vulkan's guaranteed maxDrawIndexedIndexValue
 	inline constexpr uint32_t MaxMeshIndices = 1u << 28u;              // Indices of one mesh

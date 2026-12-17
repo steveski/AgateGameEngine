@@ -1,12 +1,12 @@
 # KI-3.2-2: Truncated BMP and run-length TGA textures import without an error
 
-- **Status:** Open
+- **Status:** Closed (Work-Package 3.amend-9)
 - **Area:** Tools
-- **Plan:** The orchestrator decides at the Phase 3 gate whether the image pipeline gains end checks before decoding,
-  as `EnvironmentImporter` walks Radiance scanlines (Design/Assets.md §3.3): a BMP's pixel array size from its header,
-  a run-length TGA's packets walked to the last pixel. Either is a change to Design/Assets.md §3.3's Texture row and
-  `OnyxTools/Source/OnyxTools/Import/Internal/ImageTexture.cpp`, with a corrupt fixture each, or the user accepts the
-  limitation.
+- **Plan:** Done: at the end of Phase 3 the orchestrator chose end checks before decoding, and orchestrator amendment
+  3.amend-9 landed them in Design/Assets.md §3.3's Texture row and
+  `OnyxTools/Source/OnyxTools/Import/Internal/ImageTexture.cpp` (`docs/Decisions.md`, "2026-12-17 — Import limits and
+  Phase 3 notes (3.amend-9)", X-c to X-e); accepting the limitation was rejected, since a texture that silently turns
+  black in part is a wrong result without a diagnostic (Arch §7)
 
 ## Problem
 `stbi__get8` (`Vendor/Stb/stb_image.h` line 1677) returns 0 past the end of a memory source instead of failing, so
@@ -45,7 +45,38 @@ up, so the top of the image) or last pixels are black, and nothing reports it. E
 still holds: the size, the format and the decoded data are valid, so nothing reads out of bounds.
 
 ## Workaround
-Prefer PNG for textures, or re-save a suspect BMP or TGA in an image editor, which reports the damage.
+None needed since the fix.
 
 ## Resolution
-None yet.
+Closed by orchestrator amendment 3.amend-9 (decisions X-c to X-e and X-v). Before stb_image decodes anything,
+`Utils::DecodeImageTexture` refuses with a `ParseError` whose one diagnostic names the file, the bytes needed and the
+bytes present:
+- a BMP whose headers end past the file, or whose pixel array does: height rows of ((bits × width + 31) / 32) × 4
+  bytes from `bfOffBits`, the last row's padding included, bits being 32 for a depth above 16 other than 24, which
+  stb_image reads as 32-bit pixels;
+- a TGA shorter than its 18-byte header;
+- a run-length TGA (image types 9–11) whose packets, walked from the pixel data's start after the header, the ID field
+  and the color map, end before width × height pixels, and a color-mapped TGA (type 1) or one of 15- or 16-bit RGB
+  pixels whose data does, since stb_image reads those one pixel at a time without an end check too.
+
+The other uncompressed TGAs keep stb_image's "premature EOF". Every header field is read bounds-checked, with 64-bit
+arithmetic. A top-down BMP, which the pinned stb_image refuses, now imports from a copy with a positive height whose
+rows are flipped back (Design/Assets.md §3.3). The reproduction above now exits 1 for both files, with "the BMP pixel
+array, 4 rows of 12 bytes from byte 54 (bfOffBits), needs 102 bytes, but the file holds 78" and "the TGA run-length
+data for 4 × 4 pixels of 3 bytes from byte 18 needs at least 22 bytes, but the file holds 19". These cases of
+`Tests/Unit/Tools/Import/ImageImporterTests.cpp`, which build every byte with integer code in the test, so no corrupt
+fixture is committed, cover the checks:
+- `ImageImporter: a BMP or run-length TGA cut short is an error naming the bytes needed and present` (this file's two
+  reproductions, whose intact files cook to the expected texels)
+- `ImageImporter: a BMP must hold its pixel array, rows padded to 4 bytes from bfOffBits, at each depth that stb_image decodes`
+- `ImageImporter: a top-down BMP cooks with rows top first, and one cut short is an error`
+- `ImageImporter: a BMP whose headers end past the file is an error naming the bytes needed and present`
+- `ImageImporter: a run-length TGA that mixes run and literal packets cooks, and one whose last literal packet is cut short is an error`
+- `ImageImporter: a run-length TGA cut between packets names the fewest bytes that could complete it`
+- `ImageImporter: a TGA shorter than its 18-byte header is an error naming the bytes needed and present`
+- `ImageImporter: TGA data that stb_image reads without an end check must reach the last pixel, and other uncompressed TGAs keep stb_image's error`
+
+Cached products are cooked again once: the amendment raised `ImporterVersion::Texture` and `ImporterVersion::Model` to
+2 (X-v), so the entries that the old importers cooked match no key, the editor's next scan cooks every texture and model
+once more, and a cut file that cooked with black texels, alone or as a glTF image, then gets its error (as a glTF image,
+a warning, and the material slots that use it stay empty) instead of keeping those texels.

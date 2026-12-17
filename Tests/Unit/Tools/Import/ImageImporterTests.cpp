@@ -12,6 +12,7 @@
 #include "Unit/Tools/Import/PNGFiles.h"
 
 #include <doctest/doctest.h>
+#include <spdlog/fmt/fmt.h>
 #include <stb_image_write.h>
 
 #include <algorithm>
@@ -127,6 +128,117 @@ namespace Onyx {
 			return Buffer::Copy(std::span<const std::byte>(header));
 		}
 
+		// Appends the byteCount low bytes of value to bytes, least significant first, as BMP and TGA files store
+		// integers
+		void AppendLittleEndian(std::vector<uint8_t>& bytes, uint64_t value, size_t byteCount)
+		{
+			for (size_t index = 0; index < byteCount; ++index)
+				bytes.push_back(static_cast<uint8_t>((value >> (8u * index)) & 0xFFu));
+		}
+
+		// The header of a synthetic BMP file, which MakeBMP lays out as Microsoft's BITMAPFILEHEADER followed by a
+		// BITMAPINFOHEADER or a BITMAPCOREHEADER
+		struct BMPHeader
+		{
+			// 40 (BITMAPINFOHEADER), 12 (BITMAPCOREHEADER: 16-bit sides, no compression) or 56 (BITMAPV3INFOHEADER,
+			// whose last 16 bytes, its four color masks, are the first bytes of Extra)
+			uint32_t InfoSize = 40;
+			int32_t Width = 0;
+			int32_t Height = 0; // Negative for a top-down image
+			uint32_t BitsPerPixel = 24;
+			uint32_t Compression = 0; // BI_RGB; 3 is BI_BITFIELDS
+			// The bytes after BITMAPINFOHEADER's 40 bytes, or BITMAPCOREHEADER's 12, up to the pixel array: a V3
+			// header's masks, BI_BITFIELDS' three color masks, or the palette's colors (blue, green, red and a zero
+			// after a BITMAPINFOHEADER; blue, green and red after a BITMAPCOREHEADER)
+			std::vector<uint8_t> Extra = {};
+		};
+
+		// The BMP file of header and pixelArray, whose rows the caller pads to 4 bytes; bfOffBits names the byte after
+		// header.Extra
+		Buffer MakeBMP(const BMPHeader& header, std::span<const uint8_t> pixelArray)
+		{
+			REQUIRE((header.InfoSize == 12 || header.InfoSize == 40 || header.InfoSize == 56));
+			REQUIRE((header.InfoSize != 56 || header.Extra.size() >= 16));
+			const uint64_t pixelOffset = 14 + uint64_t{ header.InfoSize == 12 ? 12u : 40u } + header.Extra.size();
+			std::vector<uint8_t> bytes = { 'B', 'M' };
+			AppendLittleEndian(bytes, pixelOffset + pixelArray.size(), 4); // bfSize
+			AppendLittleEndian(bytes, 0, 4);                               // Two reserved fields
+			AppendLittleEndian(bytes, pixelOffset, 4);                     // bfOffBits
+			AppendLittleEndian(bytes, header.InfoSize, 4);
+			const size_t sideSize = header.InfoSize == 12 ? 2 : 4;
+			AppendLittleEndian(bytes, static_cast<uint32_t>(header.Width), sideSize);
+			AppendLittleEndian(bytes, static_cast<uint32_t>(header.Height), sideSize);
+			AppendLittleEndian(bytes, 1, 2); // Planes
+			AppendLittleEndian(bytes, header.BitsPerPixel, 2);
+			if (header.InfoSize != 12)
+			{
+				AppendLittleEndian(bytes, header.Compression, 4);
+				AppendLittleEndian(bytes, pixelArray.size(), 4); // biSizeImage
+				AppendLittleEndian(bytes, 2835, 4);              // 72 dpi as pixels per meter, horizontally
+				AppendLittleEndian(bytes, 2835, 4);              // and vertically
+				AppendLittleEndian(bytes, 0, 8);                 // All palette colors are used and important
+			}
+			bytes.insert(bytes.end(), header.Extra.begin(), header.Extra.end());
+			bytes.insert(bytes.end(), pixelArray.begin(), pixelArray.end());
+			return Buffer::Copy(std::as_bytes(std::span<const uint8_t>(bytes)));
+		}
+
+		// The header of a synthetic TGA file (Truevision TGA 2.0), which MakeTGA lays out
+		struct TGAHeader
+		{
+			uint8_t ImageType = 10; // 1 color-mapped, 2 true-color, 3 gray; 8 more for run-length data
+			uint16_t Width = 0;
+			uint16_t Height = 0;
+			uint8_t BitsPerPixel = 24;                // Of a color-map index in a color-mapped image
+			uint8_t Descriptor = 0x20;                // Bit 5: rows top first
+			std::vector<uint8_t> Identification = {}; // The ID field
+			// The color map: its first-entry index, which stb_image skips as that many bytes before the entries (the
+			// specification makes it an index), the bits per entry (0 without a color map) and the entries
+			uint16_t FirstEntry = 0;
+			uint8_t MapBits = 0;
+			std::vector<uint8_t> ColorMap = {};
+		};
+
+		// The TGA file of header and data, the pixels or run-length packets; FirstEntry zero bytes precede the color
+		// map, where stb_image looks for it
+		Buffer MakeTGA(const TGAHeader& header, std::span<const uint8_t> data)
+		{
+			REQUIRE(header.Identification.size() <= 0xFFu);
+			const bool isColorMapped = header.MapBits != 0;
+			const size_t entrySize = (header.MapBits + 7u) / 8u;
+			std::vector<uint8_t> bytes = { static_cast<uint8_t>(header.Identification.size()),
+				static_cast<uint8_t>(isColorMapped ? 1 : 0), header.ImageType };
+			AppendLittleEndian(bytes, header.FirstEntry, 2);
+			AppendLittleEndian(bytes, isColorMapped ? header.ColorMap.size() / entrySize : 0, 2);
+			bytes.push_back(header.MapBits);
+			AppendLittleEndian(bytes, 0, 4); // X and Y origin
+			AppendLittleEndian(bytes, header.Width, 2);
+			AppendLittleEndian(bytes, header.Height, 2);
+			bytes.push_back(header.BitsPerPixel);
+			bytes.push_back(header.Descriptor);
+			bytes.insert(bytes.end(), header.Identification.begin(), header.Identification.end());
+			bytes.insert(bytes.end(), header.FirstEntry, uint8_t{ 0 });
+			bytes.insert(bytes.end(), header.ColorMap.begin(), header.ColorMap.end());
+			bytes.insert(bytes.end(), data.begin(), data.end());
+			return Buffer::Copy(std::as_bytes(std::span<const uint8_t>(bytes)));
+		}
+
+		// bytes without their last count bytes
+		Buffer DropLastBytes(const Buffer& bytes, size_t count)
+		{
+			REQUIRE(count <= bytes.GetSize());
+			return Buffer::Copy(bytes.GetBytes().first(bytes.GetSize() - count));
+		}
+
+		// count copies of the RGBA texel, the expected mip 0 of a solid texture
+		std::vector<uint8_t> RepeatTexel(const std::array<uint8_t, 4>& texel, size_t count)
+		{
+			std::vector<uint8_t> texels;
+			for (size_t index = 0; index < count; ++index)
+				texels.insert(texels.end(), texel.begin(), texel.end());
+			return texels;
+		}
+
 		// Imports bytes as the texture Assets/Textures/Test.png
 		Testing::ImportCapture ImportImage(Buffer bytes, TextureColorSpace colorSpace, bool generateMips)
 		{
@@ -136,6 +248,22 @@ namespace Onyx {
 			const ImageImporter importer{};
 			return Testing::CaptureImport(
 				importer, Testing::MakeImportSource("Assets/Textures/Test.png", std::move(bytes), settings));
+		}
+
+		// Checks that capture, the import of a file whose data ends early, failed and cooked nothing, with exactly one
+		// diagnostic: an Error about the file whose message holds needs ("needs 102 bytes", or "needs at least 22
+		// bytes" for run-length data, whose length only the missing packets would tell) and the bytes it holds
+		void CheckEndError(const Testing::ImportCapture& capture, std::string_view needs, uint64_t present)
+		{
+			CHECK_FALSE(capture.Succeeded);
+			CHECK(capture.Products.empty());
+			REQUIRE(capture.Diagnostics.size() == 1);
+			const AssetDiagnostic& error = capture.Diagnostics[0];
+			CHECK(error.Severity == DiagnosticSeverity::Error);
+			CHECK(error.Path == "Assets/Textures/Test.png");
+			CAPTURE(error.Message);
+			CHECK(error.Message.find(needs) != std::string::npos);
+			CHECK(error.Message.find(fmt::format("but the file holds {}", present)) != std::string::npos);
 		}
 
 		// The bytes of mip level mip of texture; a texture without them fails the running case
@@ -476,6 +604,318 @@ namespace Onyx {
 				CHECK_FALSE(capture.Succeeded);
 				CHECK(capture.Products.empty());
 				CHECK(capture.FindDiagnosticNaming(DiagnosticSeverity::Error, "CgBI") != nullptr);
+			}
+		}
+
+		TEST_CASE("ImageImporter: a BMP or run-length TGA cut short is an error naming the bytes needed and present")
+		{
+			// stb_image reads zeros past the end of both, so each used to cook with black texels and no diagnostic
+			const std::vector<uint8_t> red = RepeatTexel({ 255, 0, 0, 255 }, 16);
+			SUBCASE("A 4 × 4 24-bit BMP without its last 24 bytes")
+			{
+				// Four rows of 12 bytes from byte 54: blue, green and red per pixel
+				std::vector<uint8_t> pixels;
+				for (size_t pixel = 0; pixel < 16; ++pixel)
+					pixels.insert(pixels.end(), { 0, 0, 255 });
+				const Buffer bmp = MakeBMP(BMPHeader{ .Width = 4, .Height = 4 }, pixels);
+				REQUIRE(bmp.GetSize() == 102);
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(bmp.GetBytes()), TextureColorSpace::SRGB, false);
+				REQUIRE(intact.Succeeded);
+				CHECK(intact.Diagnostics.empty());
+				const std::vector<uint8_t> texels = GetMipBytes(Testing::ReadTextureProduct(intact, 0), 0);
+				CHECK(texels == red);
+				CheckEndError(
+					ImportImage(DropLastBytes(bmp, 24), TextureColorSpace::SRGB, false), "needs 102 bytes", 78);
+			}
+			SUBCASE("A 4 × 4 run-length TGA of one 16-pixel run without its pixel")
+			{
+				// The header (18 bytes), the run's header byte (the high bit for a run, and 16 - 1 pixels), then its
+				// one pixel: blue, green and red
+				constexpr std::array<uint8_t, 4> Run = { 0x8F, 0, 0, 255 };
+				const Buffer tga = MakeTGA(TGAHeader{ .Width = 4, .Height = 4, .Descriptor = 0 }, Run);
+				REQUIRE(tga.GetSize() == 22);
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(tga.GetBytes()), TextureColorSpace::SRGB, false);
+				REQUIRE(intact.Succeeded);
+				CHECK(intact.Diagnostics.empty());
+				const std::vector<uint8_t> texels = GetMipBytes(Testing::ReadTextureProduct(intact, 0), 0);
+				CHECK(texels == red);
+				CheckEndError(
+					ImportImage(DropLastBytes(tga, 3), TextureColorSpace::SRGB, false), "needs at least 22 bytes", 19);
+			}
+		}
+
+		TEST_CASE(
+			"ImageImporter: a BMP must hold its pixel array, rows padded to 4 bytes from bfOffBits, at each depth "
+			"that stb_image decodes")
+		{
+			// 9 × 2 images, so most rows end in padding. The pixel arrays are zero: palette color 0, or black. The last
+			// case is a V3 header whose compression of 2^31 stb_image takes for none, at 17 bits per pixel, which it
+			// reads as 32-bit pixels through the header's masks.
+			struct DepthCase
+			{
+				uint32_t InfoSize = 40;
+				uint32_t BitsPerPixel = 24;
+				uint32_t Compression = 0;
+				size_t PaletteColors = 0;
+				size_t RowSize = 0; // The bytes of each row, padding included
+			};
+			constexpr std::array<DepthCase, 12> Cases = { { { .BitsPerPixel = 1, .PaletteColors = 2, .RowSize = 4 },
+				{ .BitsPerPixel = 4, .PaletteColors = 16, .RowSize = 8 },
+				{ .BitsPerPixel = 8, .PaletteColors = 4, .RowSize = 12 }, { .BitsPerPixel = 16, .RowSize = 20 },
+				{ .BitsPerPixel = 16, .Compression = 3, .RowSize = 20 }, { .BitsPerPixel = 24, .RowSize = 28 },
+				{ .BitsPerPixel = 32, .RowSize = 36 }, { .BitsPerPixel = 32, .Compression = 3, .RowSize = 36 },
+				{ .InfoSize = 12, .BitsPerPixel = 1, .PaletteColors = 2, .RowSize = 4 },
+				{ .InfoSize = 12, .BitsPerPixel = 8, .PaletteColors = 4, .RowSize = 12 },
+				{ .InfoSize = 12, .BitsPerPixel = 24, .RowSize = 28 },
+				{ .InfoSize = 56, .BitsPerPixel = 17, .Compression = 0x80000000u, .RowSize = 36 } } };
+			for (const DepthCase& depth : Cases)
+			{
+				CAPTURE(depth.InfoSize);
+				CAPTURE(depth.BitsPerPixel);
+				CAPTURE(depth.Compression);
+				BMPHeader header{ .InfoSize = depth.InfoSize,
+					.Width = 9,
+					.Height = 2,
+					.BitsPerPixel = depth.BitsPerPixel,
+					.Compression = depth.Compression };
+				const size_t colorSize = depth.InfoSize == 12 ? 3 : 4;
+				for (size_t color = 0; color < depth.PaletteColors; ++color)
+				{
+					for (size_t index = 0; index < colorSize; ++index)
+						header.Extra.push_back(static_cast<uint8_t>(index < 3 ? 40 * color + 10 * index : 0));
+				}
+				// Red, green and blue masks (and alpha in a V3 header): 5-6-5 for 16 bits, 8-8-8 otherwise
+				const std::array<uint64_t, 4> masks = depth.BitsPerPixel == 16
+					? std::array<uint64_t, 4>{ 0xF800u, 0x07E0u, 0x001Fu, 0 }
+					: std::array<uint64_t, 4>{ 0xFF0000u, 0x00FF00u, 0x0000FFu, 0 };
+				const size_t maskCount = depth.InfoSize == 56 ? 4 : (depth.Compression == 3 ? 3 : 0);
+				for (size_t mask = 0; mask < maskCount; ++mask)
+					AppendLittleEndian(header.Extra, masks[mask], 4);
+				const std::vector<uint8_t> pixels(depth.RowSize * 2, 0);
+				const Buffer bmp = MakeBMP(header, pixels);
+				const uint64_t needed =
+					14 + uint64_t{ depth.InfoSize == 12 ? 12u : 40u } + header.Extra.size() + pixels.size();
+				REQUIRE(bmp.GetSize() == needed);
+
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(bmp.GetBytes()), TextureColorSpace::Linear, false);
+				CAPTURE(intact.Diagnostics.empty() ? std::string() : intact.Diagnostics[0].Message);
+				REQUIRE(intact.Succeeded);
+				const TextureData texture = Testing::ReadTextureProduct(intact, 0);
+				CHECK(texture.Width == 9);
+				CHECK(texture.Height == 2);
+				// One byte short, even where that byte is the last row's padding, which stb_image skips unread: the
+				// pixel array includes it
+				CheckEndError(ImportImage(DropLastBytes(bmp, 1), TextureColorSpace::Linear, false),
+					fmt::format("needs {} bytes", needed), needed - 1);
+			}
+		}
+
+		TEST_CASE("ImageImporter: a top-down BMP cooks with rows top first, and one cut short is an error")
+		{
+			// stb_image refuses a negative height, so the importer decodes a copy whose height is positive and flips
+			// the rows back. 2 × 3 pixels, stored top row first: red and green, blue and white, then black and red;
+			// each pixel is blue, green and red, and each row ends in 2 bytes of padding. The end check counts the
+			// rows by the height's magnitude.
+			constexpr std::array<uint8_t, 24> Pixels = { 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0, 0,
+				0, 0, 0, 0, 255, 0, 0 };
+			const Buffer bmp = MakeBMP(BMPHeader{ .Width = 2, .Height = -3 }, Pixels);
+			const Testing::ImportCapture capture =
+				ImportImage(Buffer::Copy(bmp.GetBytes()), TextureColorSpace::Linear, true);
+			CAPTURE(capture.Diagnostics.empty() ? std::string() : capture.Diagnostics[0].Message);
+			REQUIRE(capture.Succeeded);
+			CHECK(capture.Diagnostics.empty());
+			const TextureData texture = Testing::ReadTextureProduct(capture, 0);
+			CHECK(texture.Width == 2);
+			CHECK(texture.Height == 3);
+			CHECK(texture.MipCount == 2);
+			const std::vector<uint8_t> texels = GetMipBytes(texture, 0);
+			CHECK(texels
+				== std::vector<uint8_t>{
+					255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255 });
+			CheckEndError(ImportImage(DropLastBytes(bmp, 1), TextureColorSpace::Linear, true), "needs 78 bytes", 77);
+		}
+
+		TEST_CASE(
+			"ImageImporter: a BMP whose headers end past the file is an error naming the bytes needed and present")
+		{
+			// stb_image reads the missing fields as zeros: here the bit count after a BITMAPCOREHEADER's planes, and
+			// the rest of a BITMAPINFOHEADER after its first 40 bytes
+			const std::vector<uint8_t> pixels(16, 0);
+			SUBCASE("A BITMAPCOREHEADER without its bit count")
+			{
+				const Buffer bmp = MakeBMP(BMPHeader{ .InfoSize = 12, .Width = 2, .Height = 2 }, pixels);
+				CheckEndError(ImportImage(Buffer::Copy(bmp.GetBytes().first(24)), TextureColorSpace::Linear, false),
+					"the BMP headers need at least 26 bytes", 24);
+			}
+			SUBCASE("A BITMAPINFOHEADER cut after 40 bytes")
+			{
+				const Buffer bmp = MakeBMP(BMPHeader{ .Width = 2, .Height = 2 }, pixels);
+				CheckEndError(ImportImage(Buffer::Copy(bmp.GetBytes().first(40)), TextureColorSpace::Linear, false),
+					"the BMP headers need 54 bytes", 40);
+			}
+		}
+
+		TEST_CASE(
+			"ImageImporter: a run-length TGA that mixes run and literal packets cooks, and one whose last literal "
+			"packet is cut short is an error")
+		{
+			SUBCASE("Runs and literal packets across a row end, after an ID field")
+			{
+				// 4 × 2 pixels, rows top first: a run of 3 red, a literal green and blue (crossing into row 1), a run
+				// of 2 white and a literal black; each pixel is blue, green and red
+				constexpr std::array<uint8_t, 19> Packets = { 0x82, 0, 0, 255, 0x01, 0, 255, 0, 255, 0, 0, 0x81, 255,
+					255, 255, 0x00, 0, 0, 0 };
+				const Buffer tga =
+					MakeTGA(TGAHeader{ .Width = 4, .Height = 2, .Identification = { 'O', 'n', 'y', 'x' } }, Packets);
+				REQUIRE(tga.GetSize() == 41);
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(tga.GetBytes()), TextureColorSpace::Linear, false);
+				REQUIRE(intact.Succeeded);
+				const std::vector<uint8_t> texels = GetMipBytes(Testing::ReadTextureProduct(intact, 0), 0);
+				CHECK(texels
+					== std::vector<uint8_t>{ 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255,
+						255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255 });
+				CheckEndError(ImportImage(DropLastBytes(tga, 1), TextureColorSpace::Linear, false),
+					"needs at least 41 bytes", 40);
+
+				// Bytes after the last packet, such as a TGA 2.0 footer, are no part of the pixel data
+				std::vector<uint8_t> footed;
+				for (const std::byte byte : tga.GetBytes())
+					footed.push_back(std::to_integer<uint8_t>(byte));
+				AppendLittleEndian(footed, 0, 8); // No extension area and no developer directory
+				constexpr std::string_view Signature = "TRUEVISION-XFILE.";
+				footed.insert(footed.end(), Signature.begin(), Signature.end());
+				footed.push_back(0);
+				const Testing::ImportCapture withFooter = ImportImage(
+					Buffer::Copy(std::as_bytes(std::span<const uint8_t>(footed))), TextureColorSpace::Linear, false);
+				REQUIRE(withFooter.Succeeded);
+				const std::vector<uint8_t> footedTexels = GetMipBytes(Testing::ReadTextureProduct(withFooter, 0), 0);
+				CHECK(footedTexels == texels);
+			}
+			SUBCASE("A last literal packet that declares more pixels than are left")
+			{
+				// 2 × 1 pixels and a literal packet of 4: stb_image reads the 2 pixels that the image has, and so does
+				// the end check
+				constexpr std::array<uint8_t, 7> Packet = { 0x03, 0, 0, 255, 0, 255, 0 };
+				const Buffer tga = MakeTGA(TGAHeader{ .Width = 2, .Height = 1 }, Packet);
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(tga.GetBytes()), TextureColorSpace::Linear, false);
+				REQUIRE(intact.Succeeded);
+				const std::vector<uint8_t> texels = GetMipBytes(Testing::ReadTextureProduct(intact, 0), 0);
+				CHECK(texels == std::vector<uint8_t>{ 255, 0, 0, 255, 0, 255, 0, 255 });
+				CheckEndError(ImportImage(DropLastBytes(tga, 1), TextureColorSpace::Linear, false),
+					"needs at least 25 bytes", 24);
+			}
+		}
+
+		TEST_CASE("ImageImporter: a run-length TGA cut between packets names the fewest bytes that could complete it")
+		{
+			// The bytes that its packets so far take, then the remaining pixels as runs of 128, each a header byte and
+			// one pixel: no shorter file holds the whole image
+			SUBCASE("Before the header of a last packet of one pixel")
+			{
+				// A run of 3 red and a run of 1 green, 3 bytes per pixel: 18 + 4 + 4 bytes
+				constexpr std::array<uint8_t, 8> Packets = { 0x82, 0, 0, 255, 0x80, 0, 255, 0 };
+				const Buffer tga = MakeTGA(TGAHeader{ .Width = 2, .Height = 2 }, Packets);
+				CheckEndError(ImportImage(DropLastBytes(tga, 4), TextureColorSpace::Linear, false),
+					"needs at least 26 bytes", 22);
+			}
+			SUBCASE("With 199 of 200 pixels left after the first packet")
+			{
+				// 20 × 10 pixels, of which a run of 1 holds the first: two more runs could hold the other 199
+				constexpr std::array<uint8_t, 4> Packet = { 0x80, 0, 0, 255 };
+				CheckEndError(ImportImage(MakeTGA(TGAHeader{ .Width = 20, .Height = 10 }, Packet),
+								  TextureColorSpace::Linear, false),
+					"needs at least 30 bytes", 22);
+			}
+		}
+
+		TEST_CASE(
+			"ImageImporter: a TGA shorter than its 18-byte header is an error naming the bytes needed and present")
+		{
+			// stb_image reads the missing image descriptor as zero; the end check refuses the file whatever its form,
+			// an uncompressed one included
+			SUBCASE("Run-length")
+			{
+				constexpr std::array<uint8_t, 4> Run = { 0x83, 64, 64, 64 };
+				const Buffer tga = MakeTGA(TGAHeader{ .Width = 2, .Height = 2 }, Run);
+				CheckEndError(ImportImage(Buffer::Copy(tga.GetBytes().first(17)), TextureColorSpace::Linear, false),
+					"the TGA header needs 18 bytes", 17);
+			}
+			SUBCASE("Uncompressed")
+			{
+				const std::vector<uint8_t> pixels(12, 64);
+				const Buffer tga = MakeTGA(TGAHeader{ .ImageType = 2, .Width = 2, .Height = 2 }, pixels);
+				CheckEndError(ImportImage(Buffer::Copy(tga.GetBytes().first(17)), TextureColorSpace::Linear, false),
+					"the TGA header needs 18 bytes", 17);
+			}
+		}
+
+		TEST_CASE("ImageImporter: TGA data that stb_image reads without an end check must reach the last pixel, and "
+				  "other uncompressed TGAs keep stb_image's error")
+		{
+			// 2 × 2 images. stb_image reads run-length packets, color-map indices and 15- and 16-bit RGB pixels one
+			// pixel at a time, filling texels past the end with zeros, so the end check measures those forms; it reads
+			// the other uncompressed forms row by row and reports their end itself. Each file is intact, and without
+			// its last byte names the bytes needed, or stb_image's "premature EOF".
+			constexpr std::array<uint8_t, 6> ColorMap = { 0, 0, 255, 255, 0, 0 }; // Red, then blue (24-bit entries)
+			struct FormCase
+			{
+				std::string_view Name = {};
+				TGAHeader Header = {};
+				std::vector<uint8_t> Data = {};
+				std::string_view Needs = {}; // Empty for stb_image's own error
+			};
+			const std::vector<uint8_t> colorMap(ColorMap.begin(), ColorMap.end());
+			const std::vector<FormCase> forms = {
+				{ "Run-length 32-bit", TGAHeader{ .BitsPerPixel = 32 }, { 0x83, 0, 0, 255, 128 },
+					"needs at least 23 bytes" },
+				{ "Run-length 16-bit", TGAHeader{ .BitsPerPixel = 16 }, { 0x83, 0x00, 0x7C },
+					"needs at least 21 bytes" },
+				{ "Run-length gray", TGAHeader{ .ImageType = 11, .BitsPerPixel = 8 }, { 0x83, 200 },
+					"needs at least 20 bytes" },
+				{ "Run-length color-mapped",
+					TGAHeader{ .ImageType = 9, .BitsPerPixel = 8, .MapBits = 24, .ColorMap = colorMap }, { 0x83, 1 },
+					"needs at least 26 bytes" },
+				{ "Run-length color-mapped from entry 2",
+					TGAHeader{
+						.ImageType = 9, .BitsPerPixel = 8, .FirstEntry = 2, .MapBits = 24, .ColorMap = colorMap },
+					{ 0x83, 1 }, "needs at least 28 bytes" },
+				{ "Color-mapped", TGAHeader{ .ImageType = 1, .BitsPerPixel = 8, .MapBits = 24, .ColorMap = colorMap },
+					{ 0, 1, 1, 0 }, "needs 28 bytes" },
+				{ "16-bit", TGAHeader{ .ImageType = 2, .BitsPerPixel = 16 },
+					{ 0x00, 0x7C, 0x1F, 0x00, 0xE0, 0x03, 0xFF, 0x7F }, "needs 26 bytes" },
+				{ "15-bit gray, which stb_image reads as RGB", TGAHeader{ .ImageType = 3, .BitsPerPixel = 15 },
+					{ 0x00, 0x7C, 0x1F, 0x00, 0xE0, 0x03, 0xFF, 0x7F }, "needs 26 bytes" },
+				{ "24-bit", TGAHeader{ .ImageType = 2 }, std::vector<uint8_t>(12, 64), {} },
+				{ "16-bit gray and alpha", TGAHeader{ .ImageType = 3, .BitsPerPixel = 16 }, std::vector<uint8_t>(8, 64),
+					{} },
+			};
+			for (FormCase form : forms)
+			{
+				CAPTURE(form.Name);
+				form.Header.Width = 2;
+				form.Header.Height = 2;
+				const Buffer tga = MakeTGA(form.Header, form.Data);
+				const Testing::ImportCapture intact =
+					ImportImage(Buffer::Copy(tga.GetBytes()), TextureColorSpace::Linear, false);
+				REQUIRE(intact.Succeeded);
+				const TextureData texture = Testing::ReadTextureProduct(intact, 0);
+				CHECK(texture.Width == 2);
+				CHECK(texture.Height == 2);
+
+				const Testing::ImportCapture cut = ImportImage(DropLastBytes(tga, 1), TextureColorSpace::Linear, false);
+				if (!form.Needs.empty())
+				{
+					CheckEndError(cut, form.Needs, tga.GetSize() - 1);
+					continue;
+				}
+				CHECK_FALSE(cut.Succeeded);
+				CHECK(cut.Products.empty());
+				CHECK(cut.FindDiagnosticNaming(DiagnosticSeverity::Error, "premature EOF") != nullptr);
 			}
 		}
 

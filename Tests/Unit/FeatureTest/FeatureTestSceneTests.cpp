@@ -543,6 +543,7 @@ namespace Onyx {
 				{
 					textCount++;
 					CHECK(IsInUnitSquare(text->Pivot));
+					// TODO(Tests): KI-3-3 measure each UIText with TextLayout::Measure (WP 6.4)
 					const glm::vec2 size = BoundTextSize(text->Text, text->FontSize * scale);
 					const ScreenRect rect = PlaceRect(viewport, scale, text->Anchor, text->Pivot, text->Position, size);
 					CHECK_MESSAGE(IsInside(rect, viewport), DescribeRect(rect, viewport));

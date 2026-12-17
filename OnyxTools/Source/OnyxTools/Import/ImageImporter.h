@@ -24,7 +24,8 @@ namespace Onyx {
 	// pow), alpha and Linear data are filtered as stored, without alpha weighting. Without it the texture has one mip.
 	//
 	// Errors: data that stb_image cannot decode, and a side above MaxTextureDimension, which stbi_info reports before
-	// anything is decoded. No sub-assets.
+	// anything is decoded; also before decoding, a BMP or TGA whose data ends past the file, naming the bytes needed
+	// and the bytes present. A top-down BMP imports like a bottom-up one. No sub-assets.
 	class ImageImporter final : public IAssetImporter
 	{
 	public:

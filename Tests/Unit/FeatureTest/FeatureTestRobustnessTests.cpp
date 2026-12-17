@@ -54,9 +54,8 @@ namespace Onyx {
 			uint32_t Last = 0;
 		};
 
-		// The cases' consecutive, disjoint ranges, one per case in the order of the cases below. One case of all
-		// 10,000 mutations takes about 23 s on linux-clang-debug, beyond the 10 s that a unit case may take, and a
-		// quarter of them took up to 9.8 s in the parallel unit run, so each case runs a fifth.
+		// The cases' consecutive, disjoint ranges, one per case in the order of the cases below. A unit case stays near
+		// 10 s on linux-clang-debug, so the 10,000 mutations run as five cases of 2,000 over consecutive ranges.
 		constexpr std::array<IterationRange, 5> IterationRanges = { IterationRange{ .First = 1, .Last = 2'000 },
 			IterationRange{ .First = 2'001, .Last = 4'000 }, IterationRange{ .First = 4'001, .Last = 6'000 },
 			IterationRange{ .First = 6'001, .Last = 8'000 }, IterationRange{ .First = 8'001, .Last = 10'000 } };

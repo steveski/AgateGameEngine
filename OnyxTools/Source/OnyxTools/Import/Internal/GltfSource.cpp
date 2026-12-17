@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -196,8 +197,11 @@ namespace Onyx::Utils {
 		if (loaded.IsOk())
 			loaded = CheckGltfRanges(*m_Data, m_Source.Path);
 		if (loaded.IsOk())
+			loaded = CheckNodeHierarchy();
+		if (loaded.IsOk())
 		{
-			// Every range that cgltf_validate computes and every component that it reads is checked above
+			// Every range that cgltf_validate computes and every component that it reads is checked above, and its
+			// walk up each node's parents ends within MaxGltfNodeDepth steps
 			const cgltf_result result = cgltf_validate(m_Data.get());
 			if (result != cgltf_result_success)
 			{
@@ -209,6 +213,55 @@ namespace Onyx::Utils {
 			return true;
 		diagnostics.push_back(MakeErrorDiagnostic(m_Source.Path, loaded.GetError()));
 		return false;
+	}
+
+	Result<void> GltfSource::CheckNodeHierarchy() const
+	{
+		constexpr uint32_t OnWalk = std::numeric_limits<uint32_t>::max(); // No depth: one is at most MaxGltfNodes
+		const size_t nodeCount = m_Data->nodes_count;
+		std::vector<uint32_t> depths(nodeCount, 0); // 0 until known, OnWalk while the current walk holds the node
+		std::vector<size_t> walk;
+		// Each walk climbs from a node through parents of unknown depth, marking them, until it meets a root, a node
+		// of known depth or a marked node, which closes a cycle; then it numbers the nodes it climbed. Every node is
+		// climbed once, so the check is linear in the node count.
+		for (size_t first = 0; first < nodeCount; ++first)
+		{
+			size_t node = first;
+			uint32_t depth = 0; // The depth of the node above the walk's top, 0 above a root
+			while (true)
+			{
+				if (depths[node] == OnWalk)
+				{
+					return MakeGltfError(fmt::format("{}: node {} is its own ancestor: the parent links form a cycle "
+													 "that no root of the node forest reaches",
+											 m_Source.Path, node),
+						AppendJSONPointer("/nodes", node));
+				}
+				if (depths[node] != 0)
+				{
+					depth = depths[node];
+					break;
+				}
+				depths[node] = OnWalk;
+				walk.push_back(node);
+				const cgltf_node* parent = m_Data->nodes[node].parent;
+				if (parent == nullptr)
+					break;
+				node = GetGltfIndex(m_Data->nodes, parent);
+			}
+			for (auto climbed = walk.rbegin(); climbed != walk.rend(); ++climbed)
+				depths[*climbed] = ++depth;
+			walk.clear();
+		}
+
+		const auto deep = std::ranges::find_if(depths, [](uint32_t depth) { return depth > MaxGltfNodeDepth; });
+		if (deep == depths.end())
+			return {};
+		const auto node = static_cast<size_t>(deep - depths.begin());
+		return MakeGltfError(fmt::format("{}: node {} lies at depth {}, deeper than the {} (MaxGltfNodeDepth) that a "
+										 "model's node tree may reach",
+								 m_Source.Path, node, *deep, MaxGltfNodeDepth),
+			AppendJSONPointer("/nodes", node));
 	}
 
 	void GltfSource::AppendRequiredExtensionErrors(std::vector<AssetDiagnostic>& diagnostics) const

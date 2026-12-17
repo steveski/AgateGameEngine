@@ -42,8 +42,8 @@ namespace Onyx::Utils {
 		// Steps 2-4: each unsupported extensionsRequired entry, then each data: buffer whose base64 text decodes to
 		// fewer bytes than its byteLength, then cgltf_load_buffers through the sandbox (a dependency that is missing
 		// or shorter than its byteLength), then the ranges and alignment of every buffer view, accessor and sparse
-		// accessor (CheckGltfRanges), then cgltf_validate. Appends the Error diagnostics of the first failing step and
-		// returns false; true when the document is safe to read.
+		// accessor (CheckGltfRanges), then the node tree (CheckNodeHierarchy), then cgltf_validate. Appends the Error
+		// diagnostics of the first failing step and returns false; true when the document is safe to read.
 		bool Load(std::vector<AssetDiagnostic>& diagnostics);
 
 		const ImportSource& GetSource() const { return m_Source; }
@@ -81,6 +81,12 @@ namespace Onyx::Utils {
 		void AppendRequiredExtensionErrors(std::vector<AssetDiagnostic>& diagnostics) const;
 		Result<void> CheckDataUris() const;
 		Result<void> LoadBuffers();
+		// The parent links that cgltf_parse set from each node's children, refusing a node with two parents and a
+		// scene root with a parent: a cycle, which no root of the node forest reaches, is a ParseError at "/nodes/<i>"
+		// naming one node of it; then a node deeper than MaxGltfNodeDepth is one at the first such node in index
+		// order, naming its depth and the limit. Linear in the node count and without recursion, so it bounds
+		// cgltf_validate's walk up each node's parents, which would otherwise cost time quadratic in the depth.
+		Result<void> CheckNodeHierarchy() const;
 		Result<std::span<const std::byte>> DecodeImageDataUri(
 			size_t index, const char* uriText, const std::string& pointer, Buffer& storage);
 		Error MakeMemoryError(cgltf_result result, std::string_view step) const;

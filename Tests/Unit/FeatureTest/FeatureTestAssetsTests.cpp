@@ -104,6 +104,19 @@ namespace Onyx {
 			return RequireValue(manager.ReadRuntimeData(handle));
 		}
 
+		// The paths of the .meta files below directory, relative to it, in path byte order (FileSystem::ListDirectory's
+		// order); a listing error fails the running case, so call it as a statement (S4)
+		std::vector<std::string> ListMetaFiles(std::string_view directory)
+		{
+			std::vector<std::string> paths;
+			for (const DirectoryEntry& entry : RequireValue(FileSystem::ListDirectory(directory, true)))
+			{
+				if (entry.Type == FileType::File && GetExtension(entry.Path) == ".meta")
+					paths.push_back(entry.Path);
+			}
+			return paths;
+		}
+
 	}
 
 	TEST_SUITE("Scene")
@@ -163,25 +176,25 @@ namespace Onyx {
 			// The committed sub-asset tables are the cooker's, so nothing was added, renamed or lost
 			CHECK(report.SubAssetChanges.empty());
 
-			// Every .meta of the copy, in path order, is still the committed file, byte for byte; a .meta that the scan
-			// had to write is missing from the tree
-			const std::vector<DirectoryEntry> entries =
-				RequireValue(FileSystem::ListDirectory(project.GetDirectory(), true));
-			size_t metaCount = 0;
-			for (const DirectoryEntry& entry : entries)
+			// The copy holds exactly the .meta files of the committed project, both listed through Platform in path
+			// byte order, and each is still the committed file, byte for byte: a .meta that the cook added, deleted or
+			// rewrote fails the case. The list comes from the committed files, so a work package that adds an asset
+			// extends it without editing this case.
+			const std::string committedDirectory =
+				JoinPath(Testing::GetRepositoryDirectory(), Testing::FeatureTestDirectory);
+			const std::vector<std::string> committedMetas = ListMetaFiles(committedDirectory);
+			const std::vector<std::string> copiedMetas = ListMetaFiles(project.GetDirectory());
+			CHECK_FALSE(committedMetas.empty());
+			CHECK(copiedMetas == committedMetas);
+			for (const std::string& path : committedMetas)
 			{
-				if (entry.Type != FileType::File || GetExtension(entry.Path) != ".meta")
-					continue;
-				CAPTURE(entry.Path);
-				++metaCount;
-				const Buffer copied = RequireValue(FileSystem::ReadFile(JoinPath(project.GetDirectory(), entry.Path)));
-				const Result<Buffer> committed = FileSystem::ReadFile(
-					JoinPath(Testing::GetRepositoryDirectory(), JoinPath(Testing::FeatureTestDirectory, entry.Path)));
-				CHECK(committed.IsOk());
-				if (committed.IsOk())
-					CHECK(copied.GetText() == committed.GetValue().GetText());
+				CAPTURE(path);
+				const Buffer committed = RequireValue(FileSystem::ReadFile(JoinPath(committedDirectory, path)));
+				const Result<Buffer> copied = FileSystem::ReadFile(JoinPath(project.GetDirectory(), path));
+				CHECK(copied.IsOk());
+				if (copied.IsOk())
+					CHECK(copied.GetValue().GetText() == committed.GetText());
 			}
-			CHECK(metaCount >= Testing::FeatureTestAssets.size());
 		}
 
 		TEST_CASE("FeatureTestAssets: the clips, the model, the environment and the texture cook to their specified "

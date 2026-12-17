@@ -30,12 +30,13 @@ records it with its own plan.
 The first CI run, 49412299157 for `main` 4f1c8e6, verified the minimum compilers of Dependencies §8 (Arch D104):
 `linux-gcc13` (GCC 13) and `linux-clang` (Clang 17) passed, so both compile every vendored library and
 `OnyxVendorSmoke` (the Onyx warning set with `-Werror`; GCC 13 with the `-Wnull-dereference` pragma around
-`<asio.hpp>` in `Tests/Vendor/VendorSmoke.cpp`), and `linux-clang` also passed the `vendor` label. `macos`, `windows`
-and `windows-min` failed in their build steps, which `docs/Decisions.md` ("2026-12-15 — First CI run fixes and
-diagnostics (2.amend-5)", which renames the files `VERSION.txt`) traces to the vendored `VERSION` files: on their
-case-insensitive file systems `#include <version>` opens `Vendor/GLM/VERSION` and the other tree roots that are
-include directories. No job log was read, so none of the MSVC and macOS items above was verified; they stay open until
-the next run.
+`<asio.hpp>` in `Tests/Vendor/VendorSmoke.cpp`, which orchestrator amendment 3.amend-7 later removed, once the warning
+set had dropped `-Wnull-dereference` for GCC: decision S-j of `docs/Decisions.md`, "2026-12-16 — WP 3.3 Scene core",
+gives the flag to Clang only), and `linux-clang` also passed the `vendor` label. `macos`, `windows` and `windows-min`
+failed in their build steps, which `docs/Decisions.md` ("2026-12-15 — First CI run fixes and diagnostics
+(2.amend-5)", which renames the files `VERSION.txt`) traces to the vendored `VERSION` files: on their case-insensitive
+file systems `#include <version>` opens `Vendor/GLM/VERSION` and the other tree roots that are include directories. No
+job log was read, so none of the MSVC and macOS items above was verified; they stay open until the next run.
 
 The second run, 49466186827 for `main` 8323778, built `all` in `macos`, `windows` (MSVC 14.4x) and `windows-min`
 (MSVC 14.38): every item above configured and built, the universal macOS build and the IMPORTED `MoltenVK::MoltenVK`
